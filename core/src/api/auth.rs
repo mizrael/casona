@@ -39,14 +39,14 @@ async fn login(
     ClientIp(ip): ClientIp,
     Json(body): Json<Login>,
 ) -> ApiResult<impl IntoResponse> {
-    if state.login_limit.blocked(ip) {
+    if !state.login_limit.attempt(ip) {
         return Err(ApiError::TooManyRequests);
     }
     let Some((user, session)) = auth::login(&state.pool, &body.name, body.password).await? else {
-        state.login_limit.fail(ip);
         tracing::info!(%ip, "login failed");
         return Err(ApiError::Unauthorized);
     };
+    state.login_limit.succeed(ip);
     Ok((
         AppendHeaders([(SET_COOKIE, cookie(&session, SESSION_TTL.as_secs()))]),
         Json(user),
@@ -55,10 +55,11 @@ async fn login(
 
 #[utoipa::path(post, path = "/auth/logout", tag = "auth", responses((status = 204)))]
 async fn logout(headers: HeaderMap, State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    if let Some(session) = auth::session_cookie(&headers) {
-        auth::logout(&state.pool, &session).await?;
-    }
-    Ok((StatusCode::NO_CONTENT, AppendHeaders([(SET_COOKIE, cookie("", 0))])))
+    let Some(session) = auth::session_cookie(&headers) else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    auth::logout(&state.pool, &session).await?;
+    Ok((StatusCode::NO_CONTENT, AppendHeaders([(SET_COOKIE, cookie("", 0))])).into_response())
 }
 
 #[utoipa::path(get, path = "/auth/me", tag = "auth", responses((status = 200, body = User), (status = 401)))]

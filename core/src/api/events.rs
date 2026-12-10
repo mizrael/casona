@@ -13,6 +13,8 @@ use crate::history;
 use crate::model::{Event, new_event, valid_user_event_type};
 use crate::state::Update;
 
+const MAX_DATA: usize = 16 * 1024;
+
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(list_events, fire_event))
 }
@@ -46,6 +48,9 @@ async fn fire_event(
 ) -> ApiResult<(StatusCode, Json<Event>)> {
     if !valid_user_event_type(&body.kind) {
         return Err(ApiError::BadRequest("type must be user.<name>".into()));
+    }
+    if body.data.to_string().len() > MAX_DATA {
+        return Err(ApiError::BadRequest("data too large".into()));
     }
     let event = new_event(&body.kind, user.source(), body.data, None, 0);
     state.hub.send(Update::Fire(event.clone())).await?;

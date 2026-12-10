@@ -12,17 +12,19 @@ use crate::state::{Envelope, Subscriber};
 const BATCH: usize = 256;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-pub fn spawn_writer(pool: SqlitePool) -> Subscriber {
+pub fn spawn_writer(pool: SqlitePool) -> (Subscriber, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel(4096);
-    tokio::spawn(write_loop(pool, rx));
-    tx
+    (tx, tokio::spawn(write_loop(pool, rx)))
 }
 
 async fn write_loop(pool: SqlitePool, mut rx: mpsc::Receiver<Arc<Envelope>>) {
     let mut batch = Vec::with_capacity(BATCH);
     while rx.recv_many(&mut batch, BATCH).await > 0 {
-        if let Err(e) = write(&pool, &batch).await {
-            tracing::error!(error = %e, count = batch.len(), "history write failed");
+        let mut backoff = Duration::from_millis(100);
+        while let Err(e) = write(&pool, &batch).await {
+            tracing::error!(error = %e, count = batch.len(), "history write failed, retrying");
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(30));
         }
         batch.clear();
     }

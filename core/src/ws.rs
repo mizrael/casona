@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::app::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{self, AuthUser, Credential};
 use crate::error::{ApiError, ApiResult};
 use crate::model::{Device, Entity, Event};
-use crate::state::{Envelope, Hub, Snapshot};
+use crate::state::{Envelope, Snapshot};
+
+const REVALIDATE: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Filter {
@@ -78,12 +80,12 @@ pub async fn upgrade(
     uri: Uri,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    if user.via_cookie && !same_origin(&headers, &uri) {
+    if user.via_cookie() && !same_origin(&headers, &uri) {
         return Err(ApiError::Forbidden);
     }
     Ok(ws
         .max_message_size(64 * 1024)
-        .on_upgrade(move |socket| session(socket, state.hub)))
+        .on_upgrade(move |socket| session(socket, state, user.credential)))
 }
 
 fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
@@ -111,7 +113,10 @@ async fn send_snapshot(socket: &mut WebSocket, snapshot: &Snapshot, filter: &Fil
     send(socket, &message).await
 }
 
-async fn session(mut socket: WebSocket, hub: Hub) {
+async fn session(mut socket: WebSocket, state: AppState, credential: Credential) {
+    let hub = state.hub;
+    let mut revalidate = tokio::time::interval(REVALIDATE);
+    revalidate.tick().await;
     let mut filter = Filter::default();
     let (mut rx, snapshot) = hub.subscribe();
     let mut floor = snapshot.revision;
@@ -124,8 +129,7 @@ async fn session(mut socket: WebSocket, hub: Hub) {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMessage>(&text) {
                     Ok(ClientMessage::Subscribe(f)) => {
                         filter = f;
-                        let (new_rx, snapshot) = hub.subscribe();
-                        rx = new_rx;
+                        let snapshot = hub.read(Clone::clone);
                         floor = snapshot.revision;
                         if !send_snapshot(&mut socket, &snapshot, &filter).await {
                             return;
@@ -139,6 +143,12 @@ async fn session(mut socket: WebSocket, hub: Hub) {
                 },
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 Some(Ok(_)) => {}
+            },
+            _ = revalidate.tick() => {
+                if !auth::still_valid(&state.pool, &credential).await {
+                    let _ = socket.send(Message::Close(None)).await;
+                    return;
+                }
             },
             outgoing = rx.recv() => match outgoing {
                 Ok(envelope) => {

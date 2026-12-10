@@ -24,7 +24,7 @@ struct TestHub {
 async fn setup() -> TestHub {
     let dir = tempfile::tempdir().unwrap();
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
-    let hub = Hub::spawn(vec![history::spawn_writer(pool.clone())]);
+    let hub = Hub::spawn(vec![history::spawn_writer(pool.clone()).0]);
     let state = AppState::new(pool.clone(), hub);
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
         .await
@@ -282,6 +282,11 @@ async fn devices_entities_and_commands() {
 async fn user_events_are_fired_and_recorded() {
     let t = setup().await;
     let bob = login(&t.router, "bob", "bob-password-12").await;
+    let big = json!({"type": "user.big", "data": {"x": "a".repeat(20_000)}});
+    assert_eq!(
+        call(&t.router, "POST", "/api/v1/events", Some(&bob), Some(big)).await.0,
+        StatusCode::BAD_REQUEST
+    );
     let bad = json!({"type": "tapo.motion_detected", "data": {}});
     assert_eq!(
         call(&t.router, "POST", "/api/v1/events", Some(&bob), Some(bad)).await.0,

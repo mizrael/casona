@@ -4,5 +4,8 @@
 - Revision bumps once per applied update that changed something; all events from one update share it. Discrete events (`user.*`) carry the current revision without bumping.
 - `device.changed` is emitted alongside `state.changed` so WS clients learn about added/removed devices without refetching.
 - WS client subscribes to the broadcast before reading the snapshot, then drops state events with revision <= snapshot revision. On lag: `gap`, then a fresh snapshot.
-- History writer is the only internal subscriber in M1; it batches up to 256 events per transaction. Retention purge runs hourly.
+- `state.changed` carries the full old/new entity, so clients can apply additions and metadata changes.
+- `subscribe` swaps the filter and sends a fresh snapshot but keeps the broadcast receiver, so queued discrete events are not lost.
+- `gap` does not wait for history to commit; lag means >1024 events behind, so missed ones are almost always already written.
+- History writer is the only internal subscriber in M1; it batches up to 256 events per transaction and retries a failed batch with backoff (stalling the bus rather than dropping). On shutdown core waits up to 10 s for it to drain. Retention purge runs hourly.
 - Events deeper than 10 are dropped in the owner task.

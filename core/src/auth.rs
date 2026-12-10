@@ -40,7 +40,10 @@ pub struct User {
     pub role: Role,
 }
 
+static ARGON2_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 pub async fn hash_password(password: String) -> anyhow::Result<String> {
+    let _slot = ARGON2_SLOTS.acquire().await?;
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .hash_password(password.as_bytes())
@@ -58,6 +61,9 @@ static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
 });
 
 async fn verify_password(password: String, hash: Option<String>) -> bool {
+    let Ok(_slot) = ARGON2_SLOTS.acquire().await else {
+        return false;
+    };
     tokio::task::spawn_blocking(move || {
         let stored = hash.as_deref().unwrap_or(DUMMY_HASH.as_str());
         let ok = PasswordHash::new(stored)
@@ -215,6 +221,26 @@ impl RateLimiter {
             .is_some_and(|(n, start)| *n >= self.max && start.elapsed() < self.window)
     }
 
+    pub fn attempt(&self, ip: IpAddr) -> bool {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(ip).or_insert((0, Instant::now()));
+        if entry.1.elapsed() >= self.window {
+            *entry = (0, Instant::now());
+        }
+        if entry.0 >= self.max {
+            return false;
+        }
+        entry.0 += 1;
+        true
+    }
+
+    pub fn succeed(&self, ip: IpAddr) {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = map.get_mut(&ip) {
+            entry.0 = entry.0.saturating_sub(1);
+        }
+    }
+
     pub fn fail(&self, ip: IpAddr) {
         let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() > 10_000 {
@@ -262,12 +288,30 @@ fn bearer(parts: &Parts) -> Option<&str> {
 }
 
 #[derive(Debug, Clone)]
+pub enum Credential {
+    Session(String),
+    Token(String),
+}
+
+#[derive(Debug, Clone)]
 pub struct AuthUser {
     pub user: User,
-    pub via_cookie: bool,
+    pub credential: Credential,
+}
+
+pub async fn still_valid(pool: &SqlitePool, credential: &Credential) -> bool {
+    let found = match credential {
+        Credential::Session(s) => user_by_session(pool, s).await,
+        Credential::Token(t) => user_by_token(pool, t).await,
+    };
+    !matches!(found, Ok(None))
 }
 
 impl AuthUser {
+    pub fn via_cookie(&self) -> bool {
+        matches!(self.credential, Credential::Session(_))
+    }
+
     pub fn source(&self) -> String {
         format!("user:{}", self.user.id)
     }
@@ -285,7 +329,7 @@ impl FromRequestParts<AppState> for AuthUser {
             return match user_by_token(&state.pool, token).await? {
                 Some(user) => Ok(AuthUser {
                     user,
-                    via_cookie: false,
+                    credential: Credential::Token(token.to_owned()),
                 }),
                 None => {
                     state.token_limit.fail(ip);
@@ -297,7 +341,10 @@ impl FromRequestParts<AppState> for AuthUser {
         let user = user_by_session(&state.pool, &session)
             .await?
             .ok_or(ApiError::Unauthorized)?;
-        Ok(AuthUser { user, via_cookie: true })
+        Ok(AuthUser {
+            user,
+            credential: Credential::Session(session),
+        })
     }
 }
 
@@ -329,6 +376,17 @@ mod tests {
         limiter.fail(a);
         assert!(limiter.blocked(a));
         assert!(!limiter.blocked(b));
+    }
+
+    #[test]
+    fn attempts_are_reserved_before_verification() {
+        let limiter = RateLimiter::new(2, Duration::from_secs(60));
+        let a: IpAddr = "10.0.0.1".parse().unwrap();
+        assert!(limiter.attempt(a));
+        assert!(limiter.attempt(a));
+        assert!(!limiter.attempt(a));
+        limiter.succeed(a);
+        assert!(limiter.attempt(a));
     }
 
     #[test]

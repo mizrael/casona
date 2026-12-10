@@ -79,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn serve(data: PathBuf, pool: sqlx::SqlitePool, listen: SocketAddr, history_days: u32) -> anyhow::Result<()> {
-    let writer = history::spawn_writer(pool.clone());
+    let (writer, history_task) = history::spawn_writer(pool.clone());
     history::spawn_retention(pool.clone(), history_days);
     let hub = Hub::spawn(vec![writer]);
     let tls = tls::load(&data.join("tls")).await?;
@@ -92,6 +92,12 @@ async fn serve(data: PathBuf, pool: sqlx::SqlitePool, listen: SocketAddr, histor
         .handle(handle)
         .serve(router.into_make_service_with_connect_info::<SocketAddr>())
         .await?;
+    if tokio::time::timeout(Duration::from_secs(10), history_task)
+        .await
+        .is_err()
+    {
+        tracing::warn!("history writer did not drain in time");
+    }
     Ok(())
 }
 

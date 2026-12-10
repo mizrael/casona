@@ -123,10 +123,6 @@ async fn run(
     }
 }
 
-fn entity_view(entity: &Entity) -> Value {
-    json!({ "state": entity.state, "available": entity.available })
-}
-
 fn state_changed(
     entity_id: &str,
     plugin: &str,
@@ -140,8 +136,8 @@ fn state_changed(
         format!("plugin:{plugin}"),
         json!({
             "entity": entity_id,
-            "old": old.map(entity_view),
-            "new": new.map(entity_view),
+            "old": old,
+            "new": new,
         }),
         cause,
         depth,
