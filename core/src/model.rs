@@ -1,0 +1,127 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Sensor,
+    Binary,
+    Switch,
+    Thermostat,
+    Camera,
+    Button,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Device {
+    pub id: String,
+    pub plugin: String,
+    pub entry: String,
+    pub key: String,
+    pub name: String,
+    pub room: Option<String>,
+    pub model: Option<String>,
+    pub manufacturer: Option<String>,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Entity {
+    pub id: String,
+    pub device: String,
+    pub key: String,
+    pub kind: Kind,
+    pub name: String,
+    #[schema(value_type = Object)]
+    pub state: Value,
+    pub unit: Option<String>,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Event {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub source: String,
+    pub time: i64,
+    #[schema(value_type = Object)]
+    pub data: Value,
+    pub cause: Option<String>,
+    pub depth: u32,
+}
+
+pub const STATE_CHANGED: &str = "state.changed";
+pub const DEVICE_CHANGED: &str = "device.changed";
+pub const MAX_DEPTH: u32 = 10;
+
+pub fn device_id(entry: &str, key: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(entry.as_bytes());
+    hasher.update([0]);
+    hasher.update(key.as_bytes());
+    hex(&hasher.finalize()[..8])
+}
+
+pub fn entity_id(device: &str, key: &str) -> String {
+    format!("{device}.{key}")
+}
+
+pub fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+pub fn valid_user_event_type(kind: &str) -> bool {
+    kind.strip_prefix("user.").is_some_and(valid_key)
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+pub fn new_event(kind: &str, source: String, data: Value, cause: Option<String>, depth: u32) -> Event {
+    Event {
+        id: uuid::Uuid::now_v7().to_string(),
+        kind: kind.to_owned(),
+        source,
+        time: now_ms(),
+        data,
+        cause,
+        depth,
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_id_is_stable_and_separates_entry_from_key() {
+        assert_eq!(device_id("a", "b"), device_id("a", "b"));
+        assert_ne!(device_id("ab", "c"), device_id("a", "bc"));
+        assert_eq!(device_id("a", "b").len(), 16);
+    }
+
+    #[test]
+    fn keys_and_user_event_types() {
+        assert!(valid_key("temperature_2"));
+        assert!(!valid_key("Temp"));
+        assert!(!valid_key("a.b"));
+        assert!(valid_user_event_type("user.doorbell"));
+        assert!(!valid_user_event_type("tapo.motion"));
+        assert!(!valid_user_event_type("user."));
+    }
+}

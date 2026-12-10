@@ -1,0 +1,17 @@
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
+services:
+  core:
+    <<: *hardened
+    image: ghcr.io/mizrael/casona-core
+    build: ../core
+    restart: unless-stopped
+    ports: ["8443:8443"]
+    volumes: [core-data:/data]
+
+volumes:
+  core-data: {}

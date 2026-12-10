@@ -1,0 +1,7 @@
+# Deploy
+
+- TLS: `/data/tls/cert.pem` + `key.pem` if present (enables HSTS), otherwise `selfsigned-*.pem` generated once with rcgen.
+- rustls uses aws-lc-rs: ring is deprecated in rustls 0.23.
+- Image: static musl build on `distroless/static:nonroot`, uid 65532; `/data` is pre-owned so the named volume is writable.
+- First admin: `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.
+- Backup: `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
