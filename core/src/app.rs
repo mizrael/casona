@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use sqlx::SqlitePool;
 
 use crate::auth::RateLimiter;
+use crate::automations::Automations;
 use crate::entries::Entries;
 use crate::plugins::Plugins;
 use crate::state::Hub;
@@ -13,6 +14,7 @@ use crate::state::Hub;
 pub struct AppState {
     pub pool: SqlitePool,
     pub hub: Hub,
+    pub automations: Automations,
     pub login_limit: Arc<RateLimiter>,
     pub token_limit: Arc<RateLimiter>,
     pub plugins: Option<(Plugins, Entries)>,
@@ -28,10 +30,11 @@ pub struct Flow {
 }
 
 impl AppState {
-    pub fn new(pool: SqlitePool, hub: Hub) -> Self {
+    pub fn new(pool: SqlitePool, hub: Hub, automations: Automations) -> Self {
         AppState {
             pool,
             hub,
+            automations,
             login_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             plugins: None,

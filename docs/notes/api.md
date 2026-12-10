@@ -6,3 +6,4 @@
 - `POST /events` accepts only `user.<key>` types; source is `user:<id>`; `data` is capped at 16 KiB so a history page stays bounded.
 - WS `/api/v1/ws`: server sends `snapshot`, `event`, `gap`, `error`; client sends `{"type":"subscribe","entities":[],"devices":[],"events":[]}` (all empty = everything).
 - Device rename (`name`, `room`) is deferred until devices exist (M2).
+- Automations (admin only): `GET /automations`, `GET/PUT/DELETE /automations/{id}`; `PUT` returns 201 created or 200 replaced, 400 invalid, 409 over the limit.

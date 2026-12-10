@@ -6,3 +6,4 @@
 - First admin: `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.
 - Backup: `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
 - MQTT: `deploy/init.sh` once; core reads `CASONA_MQTT_HOST` and the secrets `mqtt_core_password` and `master_key`. Without `CASONA_MQTT_HOST` plugins are disabled.
+- `TZ` (IANA name, default UTC) sets the zone for automation times.

@@ -14,6 +14,8 @@ services:
     volumes: [core-data:/data]
     environment:
       CASONA_MQTT_HOST: mosquitto
+      TZ: ${TZ:-UTC}
+      RUST_LOG: ${RUST_LOG:-info}
     secrets: [master_key, mqtt_core_password]
     networks: [bus]
     depends_on: [mosquitto]

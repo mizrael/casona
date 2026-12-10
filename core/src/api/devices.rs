@@ -64,7 +64,7 @@ async fn send_command(
     let Some((plugins, _)) = &state.plugins else {
         return Err(ApiError::Unavailable("no plugin".into()));
     };
-    match plugins.command(id, name, data, user.source()).await? {
+    match plugins.command(id, name, data, user.source(), None, 0).await? {
         Reply::Ok => Ok(()),
         Reply::Error { message } => Err(ApiError::Unprocessable(message)),
         _ => Err(ApiError::Unprocessable("unexpected reply".into())),

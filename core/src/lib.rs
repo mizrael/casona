@@ -1,6 +1,7 @@
 pub mod api;
 pub mod app;
 pub mod auth;
+pub mod automations;
 pub mod contract;
 pub mod db;
 pub mod entries;

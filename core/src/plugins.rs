@@ -77,6 +77,8 @@ pub enum Input {
         name: String,
         data: Value,
         source: String,
+        cause: Option<String>,
+        depth: u32,
         reply: ReplyTx,
     },
     Setup {
@@ -131,6 +133,7 @@ impl Plugins {
             entries: known,
             pending: HashMap::new(),
             commands: HashMap::new(),
+            chains: HashMap::new(),
             kinds: HashMap::new(),
             secrets: HashMap::new(),
             stopping: HashSet::new(),
@@ -158,12 +161,16 @@ impl Plugins {
         name: String,
         data: Value,
         source: String,
+        cause: Option<String>,
+        depth: u32,
     ) -> Result<Reply, RequestError> {
         self.ask(|reply| Input::Command {
             entity,
             name,
             data,
             source,
+            cause,
+            depth,
             reply,
         })
         .await
@@ -246,6 +253,7 @@ struct Actor {
     entries: HashMap<String, EntryState>,
     pending: HashMap<String, Pending>,
     commands: HashMap<String, (u32, Instant)>,
+    chains: HashMap<String, (String, u32, Instant)>,
     kinds: HashMap<String, HashMap<String, Kind>>,
     secrets: HashMap<String, HashMap<String, Value>>,
     stopping: HashSet<(String, String)>,
@@ -289,8 +297,10 @@ impl Actor {
                 name,
                 data,
                 source,
+                cause,
+                depth,
                 reply,
-            } => self.command(entity, name, data, source, reply).await,
+            } => self.command(entity, name, data, source, cause, depth, reply).await,
             Input::Setup {
                 plugin,
                 data,
@@ -801,6 +811,7 @@ impl Actor {
             return;
         }
         let mut data = msg.data;
+        let mut chain = (None, 0);
         if let Some(key) = &msg.device {
             let device = device_id(&msg.entry, key);
             let entity = msg.entity.as_ref().map(|e| entity_id(&device, e));
@@ -808,6 +819,11 @@ impl Actor {
                 tracing::warn!(plugin, name = %msg.name, "device events need object data");
                 return;
             };
+            if let Some((cause, depth, at)) = self.chains.get(&device)
+                && at.elapsed() < COMMAND_TIMEOUT
+            {
+                chain = (Some(cause.clone()), *depth);
+            }
             map.insert("device".into(), Value::String(device));
             if let Some(entity) = entity {
                 map.insert("entity".into(), Value::String(entity));
@@ -817,8 +833,8 @@ impl Actor {
             &format!("{plugin}.{}", msg.name),
             format!("plugin:{plugin}"),
             data,
-            None,
-            0,
+            chain.0,
+            chain.1,
         );
         let _ = self.hub.send(Update::Fire(event)).await;
     }
@@ -898,7 +914,20 @@ impl Actor {
         }
     }
 
-    async fn command(&mut self, entity: String, name: String, data: Value, source: String, reply: ReplyTx) {
+    #[allow(clippy::too_many_arguments)]
+    async fn command(
+        &mut self,
+        entity: String,
+        name: String,
+        data: Value,
+        source: String,
+        cause: Option<String>,
+        depth: u32,
+        reply: ReplyTx,
+    ) {
+        if reply.is_closed() {
+            return;
+        }
         let target = self.hub.read(|s| {
             s.entities
                 .get(&entity)
@@ -928,15 +957,20 @@ impl Actor {
             COMMAND_SENT,
             source,
             json!({ "entity": entity, "name": name, "data": data }),
-            None,
-            0,
+            cause,
+            depth,
         );
         let id = event.id.clone();
         let _ = self.hub.send(Update::Fire(event)).await;
         let now = Instant::now();
         self.commands
             .retain(|_, (_, at)| now.duration_since(*at) < COMMAND_MEMORY);
-        self.commands.insert(id.clone(), (0, now));
+        self.commands.insert(id.clone(), (depth, now));
+        self.chains
+            .retain(|_, (_, _, at)| now.duration_since(*at) < COMMAND_TIMEOUT);
+        if depth > 0 {
+            self.chains.insert(device.id.clone(), (id.clone(), depth, now));
+        }
         let body = CommandRequest {
             id: id.clone(),
             expires: now_ms() + COMMAND_TIMEOUT.as_millis() as i64,
@@ -1125,7 +1159,18 @@ mod tests {
         let (entry, relay) = f.ready().await;
         let plugins = f.plugins.clone();
         let r = relay.clone();
-        let call = tokio::spawn(async move { plugins.command(r, "turn_on".into(), json!({}), "user:1".into()).await });
+        let call = tokio::spawn(async move {
+            plugins
+                .command(
+                    r,
+                    "turn_on".into(),
+                    json!({}),
+                    "automation:a".into(),
+                    Some("e1".into()),
+                    3,
+                )
+                .await
+        });
         let (o, req) = f.next().await;
         assert_eq!(o.topic, "hub/plugins/esp/command");
         assert_eq!(
@@ -1145,10 +1190,26 @@ mod tests {
         assert_eq!(call.await.unwrap(), Ok(Reply::Ok));
         let changed = rx.recv().await.unwrap();
         assert_eq!(changed.event.cause.as_deref(), Some(id.as_str()));
+        assert_eq!(changed.event.depth, 3);
+        f.send(
+            "hub/plugins/esp/event",
+            json!({"entry": entry.id, "device": "aa", "name": "pressed", "data": {"n": 1}}),
+        )
+        .await;
+        let pressed = loop {
+            let e = rx.recv().await.unwrap();
+            if e.event.kind == "esp.pressed" {
+                break e;
+            }
+        };
+        assert_eq!(
+            (pressed.event.cause.as_deref(), pressed.event.depth),
+            (Some(id.as_str()), 3)
+        );
 
         let bad = f
             .plugins
-            .command(relay, "press".into(), json!({}), "user:1".into())
+            .command(relay, "press".into(), json!({}), "user:1".into(), None, 0)
             .await;
         assert!(matches!(bad, Err(RequestError::Invalid(_))));
     }
@@ -1263,7 +1324,7 @@ mod tests {
         assert!(!f.hub.read(|s| s.entities[&relay].available));
         let r = f
             .plugins
-            .command(relay, "turn_on".into(), json!({}), "user:1".into())
+            .command(relay, "turn_on".into(), json!({}), "user:1".into(), None, 0)
             .await;
         assert!(matches!(r, Err(RequestError::NotReady(_))));
     }

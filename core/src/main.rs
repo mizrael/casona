@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use casona::app::AppState;
 use casona::auth::{self, Role};
+use casona::automations::{Automations, engine};
 use casona::entries::{self, Entries, MasterKey};
 use casona::plugins::Plugins;
 use casona::state::Hub;
@@ -117,10 +118,12 @@ async fn serve(
     let (writer, history_task) = history::spawn_writer(pool.clone());
     history::spawn_retention(pool.clone(), history_days);
     let tls = tls::load(&data.join("tls")).await?;
+    let automations = Automations::load(pool.clone()).await?;
+    let (dispatcher, dispatcher_rx) = engine::channel();
     let state = match mqtt.mqtt_host {
         None => {
             tracing::warn!("CASONA_MQTT_HOST not set; plugins disabled");
-            AppState::new(pool.clone(), Hub::spawn(vec![writer]))
+            AppState::new(pool.clone(), Hub::spawn(vec![dispatcher, writer]), automations)
         }
         Some(host) => {
             let key = MasterKey::load(&mqtt.master_key_file)?;
@@ -139,12 +142,18 @@ async fn serve(
                 password,
             };
             let events = mqtt::spawn(config, inputs_tx.clone(), out_rx);
-            let hub = Hub::spawn_with(vec![writer], vec![events]);
+            let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events]);
             let plugins = Plugins::spawn(hub.clone(), entries.clone(), out, inputs_tx, inputs_rx).await?;
-            AppState::new(pool.clone(), hub).with_plugins(plugins, entries)
+            AppState::new(pool.clone(), hub, automations).with_plugins(plugins, entries)
         }
     };
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());
+    engine::spawn(
+        dispatcher_rx,
+        state.automations.subscribe(),
+        state.hub.clone(),
+        plugins.clone(),
+    );
     let router = api::router(state, tls.user_supplied);
 
     let handle = axum_server::Handle::new();

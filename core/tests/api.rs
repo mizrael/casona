@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use casona::app::AppState;
 use casona::auth::{self, Role};
+use casona::automations::{Automations, engine};
 use casona::model::{Device, Entity, Kind, device_id, entity_id};
 use casona::state::{Hub, Update};
 use casona::{api, db, history};
@@ -24,8 +25,11 @@ struct TestHub {
 async fn setup() -> TestHub {
     let dir = tempfile::tempdir().unwrap();
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
-    let hub = Hub::spawn(vec![history::spawn_writer(pool.clone()).0]);
-    let state = AppState::new(pool.clone(), hub);
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let (dispatcher, rx) = engine::channel();
+    let hub = Hub::spawn(vec![dispatcher, history::spawn_writer(pool.clone()).0]);
+    engine::spawn(rx, automations.subscribe(), hub.clone(), None);
+    let state = AppState::new(pool.clone(), hub, automations);
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
         .await
         .unwrap();
@@ -315,11 +319,123 @@ async fn user_events_are_fired_and_recorded() {
 }
 
 #[tokio::test]
+async fn automations_are_admin_only_validated_and_run() {
+    let t = setup().await;
+    let sensor = add_device(&t.state.hub).await;
+    let mut switch = sensor.clone();
+    switch.id = entity_id(&sensor.device, "relay");
+    switch.key = "relay".into();
+    switch.kind = Kind::Switch;
+    switch.state = json!(false);
+    let device = t.state.hub.read(|s| s.devices[&sensor.device].clone());
+    t.state
+        .hub
+        .send(Update::UpsertDevice {
+            device,
+            entities: vec![sensor.clone(), switch.clone()],
+        })
+        .await
+        .unwrap();
+    while !t.state.hub.read(|s| s.entities.contains_key(&switch.id)) {
+        tokio::task::yield_now().await;
+    }
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let uri = "/api/v1/automations/ring";
+    let body = json!({ "when": { "event": "user.ring" }, "do": [ { "event": "user.rang" } ] });
+
+    for (method, b) in [("GET", None), ("PUT", Some(body.clone())), ("DELETE", None)] {
+        assert_eq!(
+            call(&t.router, method, uri, Some(&bob), b).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        call(&t.router, "GET", "/api/v1/automations", Some(&bob), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    let bad = [
+        json!({ "when": { "event": "user.ring" }, "do": [ { "event": "user.rang" } ], "mode": "queued" }),
+        json!({ "when": { "event": "user.ring" }, "do": [ { "command": "nope.x", "name": "turn_on" } ] }),
+        json!({ "when": { "event": "user.ring" }, "do": [ { "command": switch.id, "name": "press" } ] }),
+        json!({ "when": { "event": "user.ring" }, "do": [ { "command": sensor.id, "name": "turn_on" } ] }),
+        json!({ "when": { "event": "user.ring" }, "do": [ { "command": switch.id, "name": "turn_on", "data": { "x": 1 } } ] }),
+    ];
+    for b in bad {
+        let (status, err, _) = call(&t.router, "PUT", uri, Some(&admin), Some(b.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{b} {err}");
+    }
+    assert_eq!(
+        call(
+            &t.router,
+            "PUT",
+            "/api/v1/automations/Bad",
+            Some(&admin),
+            Some(body.clone())
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let ok = json!({ "when": { "event": "user.ring" },
+                     "do": [ { "command": switch.id, "name": "turn_on" }, { "event": "user.rang" } ] });
+    assert_eq!(
+        call(&t.router, "PUT", uri, Some(&admin), Some(ok.clone())).await.0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        call(&t.router, "PUT", uri, Some(&admin), Some(body.clone())).await.0,
+        StatusCode::OK
+    );
+    let (_, list, _) = call(&t.router, "GET", "/api/v1/automations", Some(&admin), None).await;
+    assert_eq!(list, json!([{ "id": "ring", "when": body["when"], "do": body["do"] }]));
+    let reloaded = Automations::load(t.state.pool.clone()).await.unwrap();
+    assert_eq!(reloaded.list().await.len(), 1);
+
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/events",
+        Some(&bob),
+        Some(json!({ "type": "user.ring" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let mut rang = Value::Null;
+    for _ in 0..200 {
+        let (_, events, _) = call(&t.router, "GET", "/api/v1/events?type=user.rang", Some(&bob), None).await;
+        if let Some(e) = events.as_array().and_then(|a| a.first()) {
+            rang = e.clone();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(rang["source"], "automation:ring");
+    assert_eq!(rang["depth"], 1);
+
+    assert_eq!(
+        call(&t.router, "DELETE", uri, Some(&admin), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&t.router, "GET", uri, Some(&admin), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&t.router, "DELETE", uri, Some(&admin), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn openapi_is_served() {
     let t = setup().await;
     let (status, doc, _) = call(&t.router, "GET", "/api/v1/openapi.json", None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(doc["paths"]["/entities/{id}/commands/{name}"]["post"].is_object());
+    assert!(doc["paths"]["/automations/{id}"]["put"].is_object());
 }
 
 async fn serve(router: Router) -> SocketAddr {
@@ -424,7 +540,11 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
         .await
         .unwrap();
-    let router = api::router(AppState::new(pool, hub.clone()).with_plugins(plugins, entries), false);
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let router = api::router(
+        AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries),
+        false,
+    );
     let admin = login(&router, "admin", "admin-password-1").await;
     let msg = |topic: &str, payload: Value| Input::Message {
         topic: topic.into(),

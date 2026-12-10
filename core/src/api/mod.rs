@@ -1,4 +1,5 @@
 mod auth;
+mod automations;
 mod devices;
 mod events;
 mod plugins;
@@ -52,6 +53,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(auth::router())
+        .merge(automations::router())
         .merge(devices::router())
         .merge(events::router())
         .merge(plugins::router())
