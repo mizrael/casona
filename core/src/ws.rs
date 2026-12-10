@@ -1,0 +1,230 @@
+use axum::extract::State;
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::http::header::{HOST, ORIGIN};
+use axum::http::{HeaderMap, Uri};
+use axum::response::Response;
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::app::AppState;
+use crate::auth::{self, AuthUser, Credential};
+use crate::error::{ApiError, ApiResult};
+use crate::model::{Device, Entity, Event};
+use crate::state::{Envelope, Snapshot};
+
+const REVALIDATE: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Filter {
+    #[serde(default)]
+    pub entities: Vec<String>,
+    #[serde(default)]
+    pub devices: Vec<String>,
+    #[serde(default)]
+    pub events: Vec<String>,
+}
+
+impl Filter {
+    fn all(&self) -> bool {
+        self.entities.is_empty() && self.devices.is_empty() && self.events.is_empty()
+    }
+
+    fn device(&self, id: &str) -> bool {
+        self.all() || self.devices.iter().any(|d| d == id)
+    }
+
+    fn entity(&self, id: &str) -> bool {
+        self.all()
+            || self.entities.iter().any(|e| e == id)
+            || id
+                .split_once('.')
+                .is_some_and(|(d, _)| self.devices.iter().any(|x| x == d))
+    }
+
+    fn matches(&self, envelope: &Envelope) -> bool {
+        self.all()
+            || self.events.contains(&envelope.event.kind)
+            || envelope.entity().is_some_and(|e| self.entity(e))
+            || (envelope.entity().is_none() && envelope.device().is_some_and(|d| self.device(d)))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ClientMessage {
+    Subscribe(Filter),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ServerMessage<'a> {
+    Snapshot {
+        revision: u64,
+        devices: Vec<&'a Device>,
+        entities: Vec<&'a Entity>,
+    },
+    Event {
+        revision: u64,
+        event: &'a Event,
+    },
+    Gap,
+    Error {
+        message: &'a str,
+    },
+}
+
+pub async fn upgrade(
+    user: AuthUser,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    if user.via_cookie() && !same_origin(&headers, &uri) {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(ws
+        .max_message_size(64 * 1024)
+        .on_upgrade(move |socket| session(socket, state, user.credential)))
+}
+
+fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
+    let host = headers
+        .get(HOST)
+        .and_then(|h| h.to_str().ok())
+        .or_else(|| uri.authority().map(|a| a.as_str()));
+    let origin = headers.get(ORIGIN).and_then(|o| o.to_str().ok());
+    matches!((host, origin), (Some(h), Some(o)) if o == format!("https://{h}"))
+}
+
+async fn send(socket: &mut WebSocket, message: &ServerMessage<'_>) -> bool {
+    match serde_json::to_string(message) {
+        Ok(text) => socket.send(Message::Text(Utf8Bytes::from(text))).await.is_ok(),
+        Err(_) => false,
+    }
+}
+
+async fn send_snapshot(socket: &mut WebSocket, snapshot: &Snapshot, filter: &Filter) -> bool {
+    let message = ServerMessage::Snapshot {
+        revision: snapshot.revision,
+        devices: snapshot.devices.values().filter(|d| filter.device(&d.id)).collect(),
+        entities: snapshot.entities.values().filter(|e| filter.entity(&e.id)).collect(),
+    };
+    send(socket, &message).await
+}
+
+async fn session(mut socket: WebSocket, state: AppState, credential: Credential) {
+    let hub = state.hub;
+    let mut revalidate = tokio::time::interval(REVALIDATE);
+    revalidate.tick().await;
+    let mut filter = Filter::default();
+    let (mut rx, snapshot) = hub.subscribe();
+    let mut floor = snapshot.revision;
+    if !send_snapshot(&mut socket, &snapshot, &filter).await {
+        return;
+    }
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMessage>(&text) {
+                    Ok(ClientMessage::Subscribe(f)) => {
+                        filter = f;
+                        let snapshot = hub.read(Clone::clone);
+                        floor = snapshot.revision;
+                        if !send_snapshot(&mut socket, &snapshot, &filter).await {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        if !send(&mut socket, &ServerMessage::Error { message: "invalid message" }).await {
+                            return;
+                        }
+                    }
+                },
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            },
+            _ = revalidate.tick() => {
+                if !auth::still_valid(&state.pool, &credential).await {
+                    let _ = socket.send(Message::Close(None)).await;
+                    return;
+                }
+            },
+            outgoing = rx.recv() => match outgoing {
+                Ok(envelope) => {
+                    if envelope.is_state() && envelope.revision <= floor {
+                        continue;
+                    }
+                    if filter.matches(&envelope) {
+                        let message = ServerMessage::Event { revision: envelope.revision, event: &envelope.event };
+                        if !send(&mut socket, &message).await {
+                            return;
+                        }
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {
+                    let snapshot = hub.read(Clone::clone);
+                    floor = snapshot.revision;
+                    if !send(&mut socket, &ServerMessage::Gap).await
+                        || !send_snapshot(&mut socket, &snapshot, &filter).await
+                    {
+                        return;
+                    }
+                }
+                Err(RecvError::Closed) => return,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::new_event;
+    use serde_json::json;
+
+    fn envelope(kind: &str, data: serde_json::Value) -> Envelope {
+        Envelope {
+            revision: 1,
+            event: new_event(kind, "core".into(), data, None, 0),
+        }
+    }
+
+    #[test]
+    fn filter_matches_entity_device_and_type() {
+        let state = envelope("state.changed", json!({"entity": "dev1.temp"}));
+        let device = envelope("device.changed", json!({"device": "dev1"}));
+        let user = envelope("user.ring", json!({}));
+
+        assert!(Filter::default().matches(&state));
+        let by_device = Filter {
+            devices: vec!["dev1".into()],
+            ..Default::default()
+        };
+        assert!(by_device.matches(&state) && by_device.matches(&device) && !by_device.matches(&user));
+        let by_entity = Filter {
+            entities: vec!["dev1.temp".into()],
+            ..Default::default()
+        };
+        assert!(by_entity.matches(&state) && !by_entity.matches(&device));
+        let by_type = Filter {
+            events: vec!["user.ring".into()],
+            ..Default::default()
+        };
+        assert!(by_type.matches(&user) && !by_type.matches(&state));
+    }
+
+    #[test]
+    fn origin_must_match_host_exactly() {
+        let mut h = HeaderMap::new();
+        h.insert(HOST, "hub.local:8443".parse().unwrap());
+        h.insert(ORIGIN, "https://hub.local:8443".parse().unwrap());
+        assert!(same_origin(&h, &Uri::from_static("/api/v1/ws")));
+        h.insert(ORIGIN, "https://evil.example".parse().unwrap());
+        assert!(!same_origin(&h, &Uri::from_static("/api/v1/ws")));
+        h.insert(ORIGIN, "http://hub.local:8443".parse().unwrap());
+        assert!(!same_origin(&h, &Uri::from_static("/api/v1/ws")));
+        h.remove(ORIGIN);
+        assert!(!same_origin(&h, &Uri::from_static("/api/v1/ws")));
+    }
+}
