@@ -12,6 +12,48 @@ services:
     restart: unless-stopped
     ports: ["8443:8443"]
     volumes: [core-data:/data]
+    environment:
+      CASONA_MQTT_HOST: mosquitto
+    secrets: [master_key, mqtt_core_password]
+    networks: [bus]
+    depends_on: [mosquitto]
+
+  mosquitto:
+    <<: *hardened
+    image: eclipse-mosquitto:2
+    user: "1883:1883"
+    restart: unless-stopped
+    volumes: [./mosquitto:/mosquitto/config:ro, mosquitto-data:/mosquitto/data]
+    networks: [bus]
+
+  esphome:
+    <<: *hardened
+    profiles: [esphome]
+    image: ghcr.io/mizrael/casona-plugin-esphome
+    build:
+      context: ../plugins
+      dockerfile: esphome/Dockerfile
+    restart: unless-stopped
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: esphome
+    secrets:
+      - source: mqtt_esphome_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
+secrets:
+  master_key:
+    file: ./secrets/master_key
+  mqtt_core_password:
+    file: ./secrets/mqtt_core_password
+  mqtt_esphome_password:
+    file: ./secrets/mqtt_esphome_password
 
 volumes:
   core-data: {}
+  mosquitto-data: {}
+
+networks:
+  bus: {}

@@ -1,9 +1,12 @@
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 
 use crate::auth::RateLimiter;
+use crate::entries::Entries;
+use crate::plugins::Plugins;
 use crate::state::Hub;
 
 #[derive(Clone)]
@@ -12,6 +15,16 @@ pub struct AppState {
     pub hub: Hub,
     pub login_limit: Arc<RateLimiter>,
     pub token_limit: Arc<RateLimiter>,
+    pub plugins: Option<(Plugins, Entries)>,
+    pub flows: Arc<Mutex<HashMap<String, Flow>>>,
+}
+
+pub struct Flow {
+    pub plugin: String,
+    pub user: i64,
+    pub context: serde_json::Value,
+    pub schema: Arc<jsonschema::Validator>,
+    pub expires: Instant,
 }
 
 impl AppState {
@@ -21,6 +34,13 @@ impl AppState {
             hub,
             login_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
+            plugins: None,
+            flows: Arc::default(),
         }
+    }
+
+    pub fn with_plugins(mut self, plugins: Plugins, entries: Entries) -> Self {
+        self.plugins = Some((plugins, entries));
+        self
     }
 }

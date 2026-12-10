@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use casona::app::AppState;
 use casona::auth::{self, Role};
+use casona::entries::{self, Entries, MasterKey};
+use casona::plugins::Plugins;
 use casona::state::Hub;
-use casona::{api, db, history, tls};
+use casona::{api, db, history, mqtt, tls};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -25,6 +27,8 @@ enum Command {
         listen: SocketAddr,
         #[arg(long, env = "CASONA_HISTORY_DAYS", default_value_t = 10)]
         history_days: u32,
+        #[command(flatten)]
+        mqtt: MqttArgs,
     },
     Backup {
         file: PathBuf,
@@ -33,6 +37,24 @@ enum Command {
         #[command(subcommand)]
         command: UserCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct MqttArgs {
+    #[arg(long, env = "CASONA_MQTT_HOST")]
+    mqtt_host: Option<String>,
+    #[arg(long, env = "CASONA_MQTT_PORT", default_value_t = 1883)]
+    mqtt_port: u16,
+    #[arg(long, env = "CASONA_MQTT_USER", default_value = "core")]
+    mqtt_user: String,
+    #[arg(
+        long,
+        env = "CASONA_MQTT_PASSWORD_FILE",
+        default_value = "/run/secrets/mqtt_core_password"
+    )]
+    mqtt_password_file: PathBuf,
+    #[arg(long, env = "CASONA_MASTER_KEY_FILE", default_value = "/run/secrets/master_key")]
+    master_key_file: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -51,11 +73,18 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let cli = Cli::parse();
     let pool = db::open(&cli.data.join("casona.db")).await?;
-    match cli.command.unwrap_or(Command::Serve {
-        listen: SocketAddr::from(([0, 0, 0, 0], 8443)),
-        history_days: 10,
-    }) {
-        Command::Serve { listen, history_days } => serve(cli.data, pool, listen, history_days).await,
+    let command = match cli.command {
+        Some(command) => command,
+        None => Cli::parse_from(["casona", "serve"])
+            .command
+            .ok_or_else(|| anyhow::anyhow!("no command"))?,
+    };
+    match command {
+        Command::Serve {
+            listen,
+            history_days,
+            mqtt,
+        } => serve(cli.data, pool, listen, history_days, mqtt).await,
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
             println!("backup written to {}", file.display());
@@ -78,12 +107,45 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn serve(data: PathBuf, pool: sqlx::SqlitePool, listen: SocketAddr, history_days: u32) -> anyhow::Result<()> {
+async fn serve(
+    data: PathBuf,
+    pool: sqlx::SqlitePool,
+    listen: SocketAddr,
+    history_days: u32,
+    mqtt: MqttArgs,
+) -> anyhow::Result<()> {
     let (writer, history_task) = history::spawn_writer(pool.clone());
     history::spawn_retention(pool.clone(), history_days);
-    let hub = Hub::spawn(vec![writer]);
     let tls = tls::load(&data.join("tls")).await?;
-    let router = api::router(AppState::new(pool, hub), tls.user_supplied);
+    let state = match mqtt.mqtt_host {
+        None => {
+            tracing::warn!("CASONA_MQTT_HOST not set; plugins disabled");
+            AppState::new(pool.clone(), Hub::spawn(vec![writer]))
+        }
+        Some(host) => {
+            let key = MasterKey::load(&mqtt.master_key_file)?;
+            let password = std::fs::read_to_string(&mqtt.mqtt_password_file)
+                .map_err(|e| anyhow::anyhow!("reading {}: {e}", mqtt.mqtt_password_file.display()))?
+                .trim()
+                .to_owned();
+            let entries = Entries::new(pool.clone(), key);
+            entries::spawn_purge(entries.clone());
+            let (out, out_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (inputs_tx, inputs_rx) = tokio::sync::mpsc::channel(1024);
+            let config = mqtt::Config {
+                host,
+                port: mqtt.mqtt_port,
+                user: mqtt.mqtt_user,
+                password,
+            };
+            let events = mqtt::spawn(config, inputs_tx.clone(), out_rx);
+            let hub = Hub::spawn_with(vec![writer], vec![events]);
+            let plugins = Plugins::spawn(hub.clone(), entries.clone(), out, inputs_tx, inputs_rx).await?;
+            AppState::new(pool.clone(), hub).with_plugins(plugins, entries)
+        }
+    };
+    let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());
+    let router = api::router(state, tls.user_supplied);
 
     let handle = axum_server::Handle::new();
     tokio::spawn(shutdown(handle.clone()));
@@ -92,6 +154,9 @@ async fn serve(data: PathBuf, pool: sqlx::SqlitePool, listen: SocketAddr, histor
         .handle(handle)
         .serve(router.into_make_service_with_connect_info::<SocketAddr>())
         .await?;
+    if let Some(plugins) = plugins {
+        plugins.shutdown().await;
+    }
     if tokio::time::timeout(Duration::from_secs(10), history_task)
         .await
         .is_err()

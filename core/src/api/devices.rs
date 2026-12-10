@@ -5,6 +5,7 @@ use utoipa_axum::routes;
 
 use crate::app::AppState;
 use crate::auth::AuthUser;
+use crate::contract::Reply;
 use crate::error::{ApiError, ApiResult};
 use crate::model::{Device, Entity};
 
@@ -47,15 +48,25 @@ async fn get_entity(_: AuthUser, State(state): State<AppState>, Path(id): Path<S
 
 #[utoipa::path(post, path = "/entities/{id}/commands/{name}", tag = "entities",
     request_body(content = Object, description = "Command data"),
-    responses((status = 404), (status = 503, description = "No plugin can run the command")))]
+    responses((status = 200, description = "The plugin ran the command"), (status = 400), (status = 404),
+        (status = 422, description = "The plugin rejected the command"),
+        (status = 503, description = "The plugin is not ready"),
+        (status = 504, description = "No reply in time; outcome unknown")))]
 async fn send_command(
-    _: AuthUser,
+    user: AuthUser,
     State(state): State<AppState>,
-    Path((id, _name)): Path<(String, String)>,
-    Json(_data): Json<serde_json::Value>,
+    Path((id, name)): Path<(String, String)>,
+    Json(data): Json<serde_json::Value>,
 ) -> ApiResult<()> {
     if !state.hub.read(|s| s.entities.contains_key(&id)) {
         return Err(ApiError::NotFound);
     }
-    Err(ApiError::Unavailable("no plugin".into()))
+    let Some((plugins, _)) = &state.plugins else {
+        return Err(ApiError::Unavailable("no plugin".into()));
+    };
+    match plugins.command(id, name, data, user.source()).await? {
+        Reply::Ok => Ok(()),
+        Reply::Error { message } => Err(ApiError::Unprocessable(message)),
+        _ => Err(ApiError::Unprocessable("unexpected reply".into())),
+    }
 }

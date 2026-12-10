@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "available": {
+      "type": "boolean"
+    },
+    "device": {
+      "type": "string"
+    },
+    "entity": {
+      "type": "string"
+    },
+    "entry": {
+      "type": "string"
+    },
+    "request": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "state": true
+  },
+  "required": [
+    "entry",
+    "device",
+    "entity",
+    "state",
+    "available"
+  ],
+  "title": "StateMessage",
+  "type": "object"
+}

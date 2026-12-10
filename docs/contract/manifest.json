@@ -1,0 +1,49 @@
+{
+  "$defs": {
+    "Ui": {
+      "additionalProperties": false,
+      "properties": {
+        "element": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "element",
+        "sha256"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "events": {
+      "additionalProperties": true,
+      "default": {},
+      "type": "object"
+    },
+    "setup": true,
+    "ui": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Ui"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "setup"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

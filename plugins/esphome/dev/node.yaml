@@ -1,0 +1,49 @@
+substitutions:
+  api_key: ""
+
+esphome:
+  name: sim-node
+  friendly_name: Sim Node
+
+host:
+  mac_address: "00:00:5e:00:53:79"
+
+logger:
+
+api:
+  encryption:
+    key: ${api_key}
+
+sensor:
+  - platform: template
+    name: Counter
+    lambda: |-
+      static float count = 0;
+      return count++;
+    update_interval: 3s
+
+binary_sensor:
+  - platform: template
+    name: Blinker
+    lambda: |-
+      return (millis() / 10000) % 2 == 1;
+
+switch:
+  - platform: template
+    name: Relay
+    optimistic: true
+
+button:
+  - platform: template
+    name: Doorbell
+    on_press:
+      - event.trigger:
+          id: doorbell_event
+          event_type: pressed
+
+event:
+  - platform: template
+    name: Doorbell Pressed
+    id: doorbell_event
+    event_types:
+      - pressed

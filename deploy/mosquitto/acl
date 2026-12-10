@@ -1,0 +1,5 @@
+user core
+topic readwrite hub/plugins/#
+topic write hub/events/#
+
+pattern readwrite hub/plugins/%u/#

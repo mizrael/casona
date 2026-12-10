@@ -1,0 +1,314 @@
+use std::collections::BTreeMap;
+
+use schemars::{JsonSchema, Schema, schema_for};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::model::Kind;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub version: String,
+    pub setup: Value,
+    #[serde(default)]
+    pub events: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Ui>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    pub element: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetupRequest {
+    pub id: String,
+    pub expires: i64,
+    pub data: Value,
+    pub context: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartRequest {
+    pub id: String,
+    pub expires: i64,
+    pub entry: String,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopRequest {
+    pub id: String,
+    pub expires: i64,
+    pub entry: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommandRequest {
+    pub id: String,
+    pub expires: i64,
+    pub entry: String,
+    pub device: String,
+    pub entity: String,
+    pub name: String,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryUpdateRequest {
+    pub id: String,
+    pub expires: i64,
+    pub entry: String,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Reply {
+    Ok,
+    Error { message: String },
+    Form { schema: Value, context: Value },
+    Done { title: String, data: Value },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DevicesMessage {
+    pub entry: String,
+    #[serde(default)]
+    pub request: Option<String>,
+    pub devices: Vec<DeviceInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceInfo {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub manufacturer: Option<String>,
+    #[serde(default)]
+    pub secrets: Option<Value>,
+    pub entities: Vec<EntityInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntityInfo {
+    pub key: String,
+    pub kind: Kind,
+    pub name: String,
+    #[serde(default)]
+    pub unit: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StateMessage {
+    pub entry: String,
+    pub device: String,
+    pub entity: String,
+    pub state: Value,
+    pub available: bool,
+    #[serde(default)]
+    pub request: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EventMessage {
+    pub entry: String,
+    #[serde(default)]
+    pub device: Option<String>,
+    #[serde(default)]
+    pub entity: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThermostatMode {
+    Off,
+    Heat,
+    Cool,
+    Auto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThermostatState {
+    pub current: Option<f64>,
+    #[serde(default)]
+    pub heat_setpoint: Option<f64>,
+    #[serde(default)]
+    pub cool_setpoint: Option<f64>,
+    pub mode: ThermostatMode,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoData {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetSetpoints {
+    #[serde(default)]
+    pub heat: Option<f64>,
+    #[serde(default)]
+    pub cool: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetMode {
+    pub mode: ThermostatMode,
+}
+
+fn fits<T: DeserializeOwned>(value: &Value) -> bool {
+    T::deserialize(value).is_ok()
+}
+
+pub fn valid_state(kind: Kind, state: &Value) -> bool {
+    match kind {
+        Kind::Sensor => fits::<Option<f64>>(state),
+        Kind::Binary | Kind::Switch => fits::<Option<bool>>(state),
+        Kind::Thermostat => state.is_null() || fits::<ThermostatState>(state),
+        Kind::Camera | Kind::Button => state.is_null(),
+    }
+}
+
+pub fn check_command(kind: Kind, name: &str, data: &Value) -> Result<(), String> {
+    let ok = match (kind, name) {
+        (Kind::Switch, "turn_on" | "turn_off") | (Kind::Button, "press") => fits::<NoData>(data),
+        (Kind::Thermostat, "set_setpoints") => fits::<SetSetpoints>(data),
+        (Kind::Thermostat, "set_mode") => fits::<SetMode>(data),
+        _ => return Err(format!("unknown command {name}")),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("invalid data for {name}"))
+    }
+}
+
+fn kinds() -> Value {
+    let mut out = serde_json::Map::new();
+    let mut add = |kind: Kind, state: Schema, commands: Vec<(&str, Schema)>| {
+        let commands: serde_json::Map<String, Value> = commands
+            .into_iter()
+            .map(|(n, s)| (n.to_owned(), s.to_value()))
+            .collect();
+        out.insert(
+            serde_json::to_value(kind).unwrap().as_str().unwrap().to_owned(),
+            json!({ "state": state, "commands": commands }),
+        );
+    };
+    add(Kind::Sensor, schema_for!(Option<f64>), vec![]);
+    add(Kind::Binary, schema_for!(Option<bool>), vec![]);
+    add(
+        Kind::Switch,
+        schema_for!(Option<bool>),
+        vec![("turn_on", schema_for!(NoData)), ("turn_off", schema_for!(NoData))],
+    );
+    add(
+        Kind::Thermostat,
+        schema_for!(Option<ThermostatState>),
+        vec![
+            ("set_setpoints", schema_for!(SetSetpoints)),
+            ("set_mode", schema_for!(SetMode)),
+        ],
+    );
+    add(Kind::Camera, schema_for!(()), vec![]);
+    add(Kind::Button, schema_for!(()), vec![("press", schema_for!(NoData))]);
+    Value::Object(out)
+}
+
+pub fn schemas() -> Vec<(&'static str, Value)> {
+    vec![
+        ("manifest", schema_for!(Manifest).to_value()),
+        ("setup-request", schema_for!(SetupRequest).to_value()),
+        ("start-request", schema_for!(StartRequest).to_value()),
+        ("stop-request", schema_for!(StopRequest).to_value()),
+        ("command-request", schema_for!(CommandRequest).to_value()),
+        ("entry-update-request", schema_for!(EntryUpdateRequest).to_value()),
+        ("reply", schema_for!(Reply).to_value()),
+        ("devices", schema_for!(DevicesMessage).to_value()),
+        ("state", schema_for!(StateMessage).to_value()),
+        ("event", schema_for!(EventMessage).to_value()),
+        ("kinds", kinds()),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contract_schemas_are_current() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/contract");
+        let update = std::env::var_os("UPDATE_SCHEMAS").is_some();
+        if update {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        for (name, schema) in schemas() {
+            let path = dir.join(format!("{name}.json"));
+            let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+            if update {
+                std::fs::write(&path, text).unwrap();
+            } else {
+                let current = std::fs::read_to_string(&path).unwrap_or_default();
+                assert_eq!(
+                    current,
+                    text,
+                    "{} is stale; run UPDATE_SCHEMAS=1 cargo test contract",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kind_states_and_commands() {
+        assert!(valid_state(Kind::Sensor, &json!(21.5)));
+        assert!(valid_state(Kind::Sensor, &Value::Null));
+        assert!(!valid_state(Kind::Sensor, &json!("hot")));
+        assert!(valid_state(Kind::Switch, &json!(true)));
+        assert!(!valid_state(Kind::Button, &json!(1)));
+        assert!(valid_state(
+            Kind::Thermostat,
+            &json!({"current": 20.0, "heat_setpoint": 21.0, "mode": "heat", "unit": "°C"})
+        ));
+        assert!(!valid_state(
+            Kind::Thermostat,
+            &json!({"current": 20.0, "mode": "dry", "unit": "°C"})
+        ));
+
+        assert!(check_command(Kind::Switch, "turn_on", &json!({})).is_ok());
+        assert!(check_command(Kind::Switch, "turn_on", &json!({"x": 1})).is_err());
+        assert!(check_command(Kind::Switch, "press", &json!({})).is_err());
+        assert!(check_command(Kind::Thermostat, "set_setpoints", &json!({"heat": 20})).is_ok());
+        assert!(check_command(Kind::Sensor, "turn_on", &json!({})).is_err());
+    }
+
+    #[test]
+    fn replies_round_trip() {
+        let r: Reply = serde_json::from_value(json!({"type": "error", "message": "nope"})).unwrap();
+        assert_eq!(r, Reply::Error { message: "nope".into() });
+        assert_eq!(serde_json::to_value(Reply::Ok).unwrap(), json!({"type": "ok"}));
+    }
+}

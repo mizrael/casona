@@ -405,3 +405,152 @@ async fn websocket_accepts_bearer_without_origin() {
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     assert_eq!(next_json(&mut ws).await["type"], "snapshot");
 }
+
+#[tokio::test]
+async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
+    use casona::entries::{Entries, MasterKey};
+    use casona::plugins::{Input, Plugins};
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(64);
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx)
+        .await
+        .unwrap();
+    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+        .await
+        .unwrap();
+    let router = api::router(AppState::new(pool, hub.clone()).with_plugins(plugins, entries), false);
+    let admin = login(&router, "admin", "admin-password-1").await;
+    let msg = |topic: &str, payload: Value| Input::Message {
+        topic: topic.into(),
+        payload: match payload {
+            Value::String(s) => s.into_bytes(),
+            v => v.to_string().into_bytes(),
+        },
+    };
+    tx.send(Input::Connected).await.unwrap();
+    tx.send(msg(
+        "hub/plugins/esp/manifest",
+        json!({"version": "1", "setup": {"type": "object", "required": ["host"]}}),
+    ))
+    .await
+    .unwrap();
+    tx.send(msg("hub/plugins/esp/status", json!("online"))).await.unwrap();
+
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        "/api/v1/plugins/esp/setup",
+        Some(&admin),
+        Some(json!({"data": {}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let r = router.clone();
+    let a = admin.clone();
+    let setup = tokio::spawn(async move {
+        call(
+            &r,
+            "POST",
+            "/api/v1/plugins/esp/setup",
+            Some(&a),
+            Some(json!({"data": {"host": "h"}})),
+        )
+        .await
+    });
+    let next = async |out: &mut mpsc::UnboundedReceiver<casona::plugins::Outgoing>| -> Value {
+        let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        serde_json::from_slice(&o.payload).unwrap()
+    };
+    let req = next(&mut out).await;
+    assert_eq!(req["context"], Value::Null);
+    let id = req["id"].as_str().unwrap();
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{id}"),
+        json!({"type": "form", "schema": {"type": "object", "required": ["pin"]}, "context": {"step": 2}}),
+    ))
+    .await
+    .unwrap();
+    let (status, body, _) = setup.await.unwrap();
+    assert_eq!((status, body["type"].as_str()), (StatusCode::OK, Some("form")));
+    let flow = format!("/api/v1/setup/{}", body["flow"].as_str().unwrap());
+
+    let (status, _, _) = call(&router, "POST", &flow, Some(&admin), Some(json!({"data": {}}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let r = router.clone();
+    let a = admin.clone();
+    let f = flow.clone();
+    let setup = tokio::spawn(async move { call(&r, "POST", &f, Some(&a), Some(json!({"data": {"pin": "1"}}))).await });
+    let req = next(&mut out).await;
+    assert_eq!(req["context"], json!({"step": 2}));
+    let id = req["id"].as_str().unwrap();
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{id}"),
+        json!({"type": "done", "title": "Node", "data": {"host": "h"}}),
+    ))
+    .await
+    .unwrap();
+    let (status, body, _) = setup.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let entry = body["entry"]["id"].as_str().unwrap().to_owned();
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        &flow,
+        Some(&admin),
+        Some(json!({"data": {"pin": "1"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let start = next(&mut out).await;
+    let start_id = start["id"].as_str().unwrap();
+    tx.send(msg(
+        "hub/plugins/esp/devices",
+        json!({"entry": entry, "request": start_id, "devices": [{"key": "aa", "name": "Node",
+            "entities": [{"key": "relay", "kind": "switch", "name": "Relay"}]}]}),
+    ))
+    .await
+    .unwrap();
+    tx.send(msg(&format!("hub/plugins/esp/reply/{start_id}"), json!({"type": "ok"})))
+        .await
+        .unwrap();
+    let relay = entity_id(&device_id(&entry, "aa"), "relay");
+    for _ in 0..500 {
+        if hub.read(|s| s.entities.contains_key(&relay)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    let r = router.clone();
+    let a = admin.clone();
+    let uri = format!("/api/v1/entities/{relay}/commands/turn_on");
+    let command = tokio::spawn(async move { call(&r, "POST", &uri, Some(&a), Some(json!({}))).await });
+    let req = next(&mut out).await;
+    let id = req["id"].as_str().unwrap();
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{id}"),
+        json!({"type": "error", "message": "relay stuck"}),
+    ))
+    .await
+    .unwrap();
+    let (status, body, _) = command.await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "relay stuck");
+
+    let (status, body, _) = call(&router, "GET", "/api/v1/entries", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert!(!body.to_string().contains("\"h\""));
+}

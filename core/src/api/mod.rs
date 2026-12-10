@@ -1,6 +1,7 @@
 mod auth;
 mod devices;
 mod events;
+mod plugins;
 mod users;
 
 use axum::Json;
@@ -53,6 +54,7 @@ fn api() -> OpenApiRouter<AppState> {
         .merge(auth::router())
         .merge(devices::router())
         .merge(events::router())
+        .merge(plugins::router())
         .merge(users::router())
 }
 

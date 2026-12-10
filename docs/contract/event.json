@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "data": {
+      "default": null
+    },
+    "device": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entity": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entry": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "entry",
+    "name"
+  ],
+  "title": "EventMessage",
+  "type": "object"
+}

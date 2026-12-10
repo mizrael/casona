@@ -1,0 +1,1270 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+use utoipa::ToSchema;
+
+use crate::contract::{
+    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, Manifest, Reply, SetupRequest, StartRequest,
+    StateMessage, StopRequest, check_command, valid_state,
+};
+use crate::entries::{Entries, Entry};
+use crate::model::{Device, Entity, Kind, device_id, entity_id, new_event, now_ms, valid_key};
+use crate::state::{Hub, Update};
+
+pub const COMMAND_SENT: &str = "command.sent";
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+const COMMAND_MEMORY: Duration = Duration::from_secs(60);
+const MAX_EVENT_DATA: usize = 16 * 1024;
+const MAX_ENTRY_DATA: usize = 64 * 1024;
+const MAX_BUFFERED: usize = 4096;
+const MAX_DEVICES: usize = 1024;
+const MAX_ENTITIES: usize = 256;
+const MAX_TEXT: usize = 256;
+const RESERVED_PLUGINS: [&str; 6] = ["core", "state", "device", "command", "plugin", "user"];
+
+pub fn valid_plugin_id(id: &str) -> bool {
+    valid_key(id) && !RESERVED_PLUGINS.contains(&id)
+}
+
+fn valid_request_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outgoing {
+    pub topic: String,
+    pub payload: Vec<u8>,
+    pub correlation: Option<String>,
+    pub response_topic: Option<String>,
+    pub expiry: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RequestError {
+    NotReady(String),
+    Invalid(String),
+    Timeout,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PluginInfo {
+    pub id: String,
+    pub online: bool,
+    pub version: Option<String>,
+    #[schema(value_type = Object)]
+    pub setup: Option<Value>,
+    pub events: Vec<String>,
+}
+
+type ReplyTx = oneshot::Sender<Result<Reply, RequestError>>;
+
+pub enum Input {
+    Connected,
+    Disconnected,
+    Message {
+        topic: String,
+        payload: Vec<u8>,
+    },
+    Command {
+        entity: String,
+        name: String,
+        data: Value,
+        source: String,
+        reply: ReplyTx,
+    },
+    Setup {
+        plugin: String,
+        data: Value,
+        context: Value,
+        first: bool,
+        reply: ReplyTx,
+    },
+    EntryAdded(Entry),
+    EntryRemoved(String),
+    List(oneshot::Sender<Vec<PluginInfo>>),
+    Expired(String),
+    Retry(String),
+    Shutdown,
+}
+
+#[derive(Clone)]
+pub struct Plugins {
+    tx: mpsc::Sender<Input>,
+}
+
+impl Plugins {
+    pub async fn spawn(
+        hub: Hub,
+        entries: Entries,
+        out: mpsc::UnboundedSender<Outgoing>,
+        tx: mpsc::Sender<Input>,
+        rx: mpsc::Receiver<Input>,
+    ) -> anyhow::Result<Plugins> {
+        let known = entries
+            .list()
+            .await?
+            .into_iter()
+            .map(|e| {
+                (
+                    e.id,
+                    EntryState {
+                        plugin: e.plugin,
+                        phase: Phase::Idle,
+                    },
+                )
+            })
+            .collect();
+        let actor = Actor {
+            hub,
+            store: entries,
+            out,
+            inputs: tx.clone(),
+            connected: false,
+            plugins: BTreeMap::new(),
+            entries: known,
+            pending: HashMap::new(),
+            commands: HashMap::new(),
+            kinds: HashMap::new(),
+            secrets: HashMap::new(),
+            stopping: HashSet::new(),
+        };
+        tokio::spawn(actor.run(rx));
+        Ok(Plugins { tx })
+    }
+
+    pub fn sender(&self) -> mpsc::Sender<Input> {
+        self.tx.clone()
+    }
+
+    async fn ask(&self, make: impl FnOnce(ReplyTx) -> Input) -> Result<Reply, RequestError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(make(reply))
+            .await
+            .map_err(|_| RequestError::NotReady("plugins stopped".into()))?;
+        rx.await.unwrap_or(Err(RequestError::Timeout))
+    }
+
+    pub async fn command(
+        &self,
+        entity: String,
+        name: String,
+        data: Value,
+        source: String,
+    ) -> Result<Reply, RequestError> {
+        self.ask(|reply| Input::Command {
+            entity,
+            name,
+            data,
+            source,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn setup(&self, plugin: String, data: Value, context: Value, first: bool) -> Result<Reply, RequestError> {
+        self.ask(|reply| Input::Setup {
+            plugin,
+            data,
+            context,
+            first,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn shutdown(&self) {
+        let _ = self.tx.send(Input::Shutdown).await;
+    }
+
+    pub async fn entry_added(&self, entry: Entry) {
+        let _ = self.tx.send(Input::EntryAdded(entry)).await;
+    }
+
+    pub async fn entry_removed(&self, id: String) {
+        let _ = self.tx.send(Input::EntryRemoved(id)).await;
+    }
+
+    pub async fn list(&self) -> Vec<PluginInfo> {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(Input::List(reply)).await.is_err() {
+            return Vec::new();
+        }
+        rx.await.unwrap_or_default()
+    }
+}
+
+#[derive(Default)]
+struct Plugin {
+    manifest: Option<Manifest>,
+    setup: Option<jsonschema::Validator>,
+    events: HashMap<String, jsonschema::Validator>,
+    online: bool,
+}
+
+enum Phase {
+    Idle,
+    Starting { request: String, buffer: Vec<Buffered> },
+    Ready,
+}
+
+enum Buffered {
+    Devices(DevicesMessage),
+    State(StateMessage),
+}
+
+struct EntryState {
+    plugin: String,
+    phase: Phase,
+}
+
+enum Waiter {
+    Start(String),
+    Stop(String),
+    Reply(ReplyTx),
+}
+
+struct Pending {
+    plugin: String,
+    waiter: Waiter,
+}
+
+struct Actor {
+    hub: Hub,
+    store: Entries,
+    out: mpsc::UnboundedSender<Outgoing>,
+    inputs: mpsc::Sender<Input>,
+    connected: bool,
+    plugins: BTreeMap<String, Plugin>,
+    entries: HashMap<String, EntryState>,
+    pending: HashMap<String, Pending>,
+    commands: HashMap<String, (u32, Instant)>,
+    kinds: HashMap<String, HashMap<String, Kind>>,
+    secrets: HashMap<String, HashMap<String, Value>>,
+    stopping: HashSet<(String, String)>,
+}
+
+pub fn compile(schema: &Value) -> Result<jsonschema::Validator, String> {
+    jsonschema::options()
+        .with_pattern_options(jsonschema::PatternOptions::regex())
+        .build(schema)
+        .map_err(|e| e.to_string())
+}
+
+fn request_id() -> String {
+    uuid::Uuid::now_v7().simple().to_string()
+}
+
+fn after(input: Input, delay: Duration, tx: mpsc::Sender<Input>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        let _ = tx.send(input).await;
+    });
+}
+
+impl Actor {
+    async fn run(mut self, mut rx: mpsc::Receiver<Input>) {
+        while let Some(input) = rx.recv().await {
+            if matches!(input, Input::Shutdown) {
+                return;
+            }
+            self.handle(input).await;
+        }
+    }
+
+    async fn handle(&mut self, input: Input) {
+        match input {
+            Input::Connected => self.connected = true,
+            Input::Disconnected => self.disconnected().await,
+            Input::Message { topic, payload } => self.message(&topic, &payload).await,
+            Input::Command {
+                entity,
+                name,
+                data,
+                source,
+                reply,
+            } => self.command(entity, name, data, source, reply).await,
+            Input::Setup {
+                plugin,
+                data,
+                context,
+                first,
+                reply,
+            } => self.setup(plugin, data, context, first, reply),
+            Input::EntryAdded(entry) => {
+                let plugin = entry.plugin.clone();
+                self.entries.insert(
+                    entry.id.clone(),
+                    EntryState {
+                        plugin: plugin.clone(),
+                        phase: Phase::Idle,
+                    },
+                );
+                if self.plugin_up(&plugin) {
+                    self.start(&entry.id).await;
+                }
+            }
+            Input::EntryRemoved(id) => self.entry_removed(id).await,
+            Input::List(reply) => {
+                let _ = reply.send(self.list());
+            }
+            Input::Expired(id) => self.expired(id).await,
+            Input::Retry(entry) => {
+                let retry = self
+                    .entries
+                    .get(&entry)
+                    .is_some_and(|e| matches!(e.phase, Phase::Idle) && self.plugin_up(&e.plugin));
+                if retry {
+                    self.start(&entry).await;
+                }
+            }
+            Input::Shutdown => {}
+        }
+    }
+
+    fn plugin_up(&self, plugin: &str) -> bool {
+        self.connected && self.plugins.get(plugin).is_some_and(|p| p.online)
+    }
+
+    fn list(&self) -> Vec<PluginInfo> {
+        let mut ids: Vec<&String> = self.plugins.keys().collect();
+        for e in self.entries.values() {
+            if !self.plugins.contains_key(&e.plugin) {
+                ids.push(&e.plugin);
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        ids.into_iter()
+            .map(|id| {
+                let p = self.plugins.get(id);
+                let manifest = p.and_then(|p| p.manifest.as_ref());
+                PluginInfo {
+                    id: id.clone(),
+                    online: self.plugin_up(id),
+                    version: manifest.map(|m| m.version.clone()),
+                    setup: manifest.map(|m| m.setup.clone()),
+                    events: manifest.map(|m| m.events.keys().cloned().collect()).unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+
+    fn publish(&self, topic: String, body: &impl Serialize, correlation: Option<String>) {
+        let _ = self.out.send(Outgoing {
+            topic,
+            payload: serde_json::to_vec(body).unwrap_or_default(),
+            correlation,
+            response_topic: None,
+            expiry: None,
+        });
+    }
+
+    fn request(
+        &mut self,
+        plugin: &str,
+        topic: &str,
+        id: String,
+        body: &impl Serialize,
+        timeout: Duration,
+        waiter: Waiter,
+    ) {
+        let _ = self.out.send(Outgoing {
+            topic: format!("hub/plugins/{plugin}/{topic}"),
+            payload: serde_json::to_vec(body).unwrap_or_default(),
+            correlation: Some(id.clone()),
+            response_topic: Some(format!("hub/plugins/{plugin}/reply/{id}")),
+            expiry: Some(timeout.as_secs() as u32),
+        });
+        self.pending.insert(
+            id.clone(),
+            Pending {
+                plugin: plugin.to_owned(),
+                waiter,
+            },
+        );
+        after(Input::Expired(id), timeout, self.inputs.clone());
+    }
+
+    async fn start(&mut self, entry: &str) {
+        let Some(state) = self.entries.get(entry) else {
+            return;
+        };
+        let plugin = state.plugin.clone();
+        let data = match self.store.data(entry).await {
+            Ok(data) => data,
+            Err(e) => {
+                tracing::error!(entry, error = %e, "cannot read entry");
+                after(Input::Retry(entry.to_owned()), RETRY_AFTER, self.inputs.clone());
+                return;
+            }
+        };
+        let id = request_id();
+        if let Some(state) = self.entries.get_mut(entry) {
+            state.phase = Phase::Starting {
+                request: id.clone(),
+                buffer: Vec::new(),
+            };
+        }
+        let body = StartRequest {
+            id: id.clone(),
+            expires: now_ms() + START_TIMEOUT.as_millis() as i64,
+            entry: entry.to_owned(),
+            data,
+        };
+        self.request(
+            &plugin,
+            "start",
+            id,
+            &body,
+            START_TIMEOUT,
+            Waiter::Start(entry.to_owned()),
+        );
+    }
+
+    async fn entry_down(&mut self, entry: &str) {
+        if let Some(state) = self.entries.get_mut(entry) {
+            state.phase = Phase::Idle;
+        }
+        let _ = self
+            .hub
+            .send(Update::EntryDown {
+                entry: entry.to_owned(),
+            })
+            .await;
+    }
+
+    async fn disconnected(&mut self) {
+        self.connected = false;
+        for p in self.plugins.values_mut() {
+            p.online = false;
+        }
+        for (_, pending) in self.pending.drain() {
+            if let Waiter::Reply(tx) = pending.waiter {
+                let _ = tx.send(Err(RequestError::Timeout));
+            }
+        }
+        let ids: Vec<String> = self.entries.keys().cloned().collect();
+        for id in ids {
+            self.entry_down(&id).await;
+        }
+    }
+
+    async fn entry_removed(&mut self, id: String) {
+        let Some(state) = self.entries.remove(&id) else {
+            return;
+        };
+        if self.plugin_up(&state.plugin) {
+            self.stop(&state.plugin, &id);
+        }
+        self.kinds.remove(&id);
+        self.secrets.remove(&id);
+        let _ = self
+            .hub
+            .send(Update::ReplaceEntry {
+                entry: id,
+                devices: Vec::new(),
+            })
+            .await;
+    }
+
+    fn stop(&mut self, plugin: &str, entry: &str) {
+        if !self.stopping.insert((plugin.to_owned(), entry.to_owned())) {
+            return;
+        }
+        let rid = request_id();
+        let body = StopRequest {
+            id: rid.clone(),
+            expires: now_ms() + STOP_TIMEOUT.as_millis() as i64,
+            entry: entry.to_owned(),
+        };
+        self.request(plugin, "stop", rid, &body, STOP_TIMEOUT, Waiter::Stop(entry.to_owned()));
+    }
+
+    async fn expired(&mut self, id: String) {
+        let Some(pending) = self.pending.remove(&id) else {
+            return;
+        };
+        match pending.waiter {
+            Waiter::Reply(tx) => {
+                let _ = tx.send(Err(RequestError::Timeout));
+            }
+            Waiter::Start(entry) => {
+                tracing::warn!(plugin = %pending.plugin, entry, "start timed out");
+                self.start_failed(&entry, &id).await;
+            }
+            Waiter::Stop(entry) => {
+                tracing::warn!(plugin = %pending.plugin, entry, "stop timed out");
+                self.stopping.remove(&(pending.plugin, entry));
+            }
+        }
+    }
+
+    async fn start_failed(&mut self, entry: &str, request: &str) {
+        let current = self
+            .entries
+            .get(entry)
+            .is_some_and(|state| matches!(&state.phase, Phase::Starting { request: r, .. } if r == request));
+        if current {
+            self.entry_down(entry).await;
+            after(Input::Retry(entry.to_owned()), RETRY_AFTER, self.inputs.clone());
+        }
+    }
+
+    async fn message(&mut self, topic: &str, payload: &[u8]) {
+        let Some(rest) = topic.strip_prefix("hub/plugins/") else {
+            return;
+        };
+        let Some((plugin, suffix)) = rest.split_once('/') else {
+            return;
+        };
+        if !valid_plugin_id(plugin) {
+            return;
+        }
+        let plugin = plugin.to_owned();
+        match suffix {
+            "manifest" => self.manifest(&plugin, payload),
+            "status" => self.status(&plugin, payload).await,
+            "devices" => match serde_json::from_slice::<DevicesMessage>(payload) {
+                Ok(msg) => self.route(&plugin, msg.entry.clone(), Buffered::Devices(msg)).await,
+                Err(e) => tracing::warn!(plugin, error = %e, "invalid devices message"),
+            },
+            "state" => match serde_json::from_slice::<StateMessage>(payload) {
+                Ok(msg) => self.route(&plugin, msg.entry.clone(), Buffered::State(msg)).await,
+                Err(e) => tracing::warn!(plugin, error = %e, "invalid state message"),
+            },
+            "event" => self.event(&plugin, payload).await,
+            "entry/update" => self.entry_update(&plugin, payload).await,
+            _ => {
+                if let Some(id) = suffix.strip_prefix("reply/").filter(|id| valid_request_id(id)) {
+                    self.reply(&plugin, id, payload).await;
+                }
+            }
+        }
+    }
+
+    fn manifest(&mut self, plugin: &str, payload: &[u8]) {
+        let entry = self.plugins.entry(plugin.to_owned()).or_default();
+        if payload.is_empty() {
+            entry.manifest = None;
+            entry.setup = None;
+            entry.events.clear();
+            return;
+        }
+        let parsed = serde_json::from_slice::<Manifest>(payload)
+            .map_err(|e| e.to_string())
+            .and_then(|m| {
+                let setup = compile(&m.setup).map_err(|e| format!("setup: {e}"))?;
+                let mut events = HashMap::new();
+                for (name, schema) in &m.events {
+                    if !valid_key(name) {
+                        return Err(format!("invalid event name {name}"));
+                    }
+                    events.insert(name.clone(), compile(schema).map_err(|e| format!("event {name}: {e}"))?);
+                }
+                Ok((m, setup, events))
+            });
+        match parsed {
+            Ok((m, setup, events)) => {
+                tracing::info!(plugin, version = %m.version, "plugin manifest");
+                entry.manifest = Some(m);
+                entry.setup = Some(setup);
+                entry.events = events;
+            }
+            Err(e) => tracing::warn!(plugin, error = %e, "invalid manifest"),
+        }
+    }
+
+    async fn status(&mut self, plugin: &str, payload: &[u8]) {
+        let online = payload == b"online";
+        self.plugins.entry(plugin.to_owned()).or_default().online = online;
+        tracing::info!(plugin, online, "plugin status");
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.plugin == plugin)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if online && self.connected {
+                self.start(&id).await;
+            } else {
+                self.entry_down(&id).await;
+            }
+        }
+    }
+
+    fn owner_check(&mut self, plugin: &str, entry: &str) -> bool {
+        match self.entries.get(entry) {
+            Some(state) if state.plugin == plugin => true,
+            Some(_) => {
+                tracing::warn!(plugin, entry, "message for an entry the plugin does not own");
+                false
+            }
+            None => {
+                if self.plugin_up(plugin) {
+                    self.stop(plugin, entry);
+                }
+                false
+            }
+        }
+    }
+
+    async fn route(&mut self, plugin: &str, entry: String, msg: Buffered) {
+        if !self.owner_check(plugin, &entry) {
+            return;
+        }
+        let Some(state) = self.entries.get_mut(&entry) else {
+            return;
+        };
+        let tag = match &msg {
+            Buffered::Devices(m) => m.request.clone(),
+            Buffered::State(m) => m.request.clone(),
+        };
+        let overflow = match &mut state.phase {
+            Phase::Idle => return,
+            Phase::Starting { request, buffer } => {
+                if tag.as_ref() != Some(request) {
+                    return;
+                }
+                if buffer.len() < MAX_BUFFERED {
+                    buffer.push(msg);
+                    return;
+                }
+                request.clone()
+            }
+            Phase::Ready => {
+                self.apply(plugin, msg).await;
+                return;
+            }
+        };
+        tracing::warn!(plugin, entry, "start snapshot too large");
+        self.pending.remove(&overflow);
+        self.start_failed(&entry, &overflow).await;
+    }
+
+    async fn apply(&mut self, plugin: &str, msg: Buffered) {
+        match msg {
+            Buffered::Devices(msg) => self.apply_devices(plugin, msg).await,
+            Buffered::State(msg) => self.apply_state(plugin, msg).await,
+        }
+    }
+
+    async fn apply_devices(&mut self, plugin: &str, msg: DevicesMessage) {
+        let mut devices = Vec::new();
+        let mut secrets = Vec::new();
+        if msg.devices.len() > MAX_DEVICES {
+            tracing::warn!(plugin, "too many devices, devices rejected");
+            return;
+        }
+        for info in msg.devices {
+            let text_ok = info.name.len() <= MAX_TEXT
+                && info.model.as_ref().is_none_or(|m| m.len() <= MAX_TEXT)
+                && info.manufacturer.as_ref().is_none_or(|m| m.len() <= MAX_TEXT)
+                && info.entities.len() <= MAX_ENTITIES
+                && info
+                    .entities
+                    .iter()
+                    .all(|e| e.name.len() <= MAX_TEXT && e.unit.as_ref().is_none_or(|u| u.len() <= 32));
+            if info.key.is_empty() || info.key.len() > 128 || !text_ok {
+                tracing::warn!(plugin, "invalid device, devices rejected");
+                return;
+            }
+            let id = device_id(&msg.entry, &info.key);
+            let foreign = self.hub.read(|s| {
+                s.devices
+                    .get(&id)
+                    .is_some_and(|d| d.entry != msg.entry || d.plugin != plugin)
+            });
+            if foreign {
+                tracing::warn!(plugin, device = %id, "device id collision, devices rejected");
+                return;
+            }
+            let mut keys: Vec<&str> = info.entities.iter().map(|e| e.key.as_str()).collect();
+            keys.sort();
+            keys.dedup();
+            if keys.len() != info.entities.len() || !keys.iter().all(|k| valid_key(k)) {
+                tracing::warn!(plugin, device = %id, "invalid or duplicate entity keys, devices rejected");
+                return;
+            }
+            if devices.iter().any(|(d, _): &(Device, Vec<Entity>)| d.id == id) {
+                tracing::warn!(plugin, device = %id, "duplicate device, devices rejected");
+                return;
+            }
+            let entities = info
+                .entities
+                .into_iter()
+                .map(|e| Entity {
+                    id: entity_id(&id, &e.key),
+                    device: id.clone(),
+                    key: e.key,
+                    kind: e.kind,
+                    name: e.name,
+                    state: Value::Null,
+                    unit: e.unit,
+                    available: false,
+                })
+                .collect();
+            if let Some(s) = info.secrets {
+                secrets.push((id.clone(), s));
+            }
+            let room = self.hub.read(|s| s.devices.get(&id).and_then(|d| d.room.clone()));
+            devices.push((
+                Device {
+                    id,
+                    plugin: plugin.to_owned(),
+                    entry: msg.entry.clone(),
+                    key: info.key,
+                    name: info.name,
+                    room,
+                    model: info.model,
+                    manufacturer: info.manufacturer,
+                    available: true,
+                },
+                entities,
+            ));
+        }
+        let entry = msg.entry;
+        let kinds = devices
+            .iter()
+            .flat_map(|(_, entities)| entities.iter().map(|e| (e.id.clone(), e.kind)))
+            .collect();
+        self.kinds.insert(entry.clone(), kinds);
+        self.secrets.insert(entry.clone(), secrets.into_iter().collect());
+        let _ = self.hub.send(Update::ReplaceEntry { entry, devices }).await;
+    }
+
+    async fn apply_state(&mut self, plugin: &str, msg: StateMessage) {
+        let device = device_id(&msg.entry, &msg.device);
+        let id = entity_id(&device, &msg.entity);
+        let Some(&kind) = self.kinds.get(&msg.entry).and_then(|k| k.get(&id)) else {
+            tracing::warn!(plugin, entity = %id, "state for unknown entity");
+            return;
+        };
+        if !valid_state(kind, &msg.state) {
+            tracing::warn!(plugin, entity = %id, "state does not match its kind");
+            return;
+        }
+        let (cause, depth) = match msg.request.as_ref().and_then(|r| {
+            self.commands
+                .get(r)
+                .filter(|c| c.1.elapsed() < COMMAND_MEMORY)
+                .map(|c| (r, c.0))
+        }) {
+            Some((r, depth)) => (Some(r.clone()), depth),
+            None => (None, 0),
+        };
+        let _ = self
+            .hub
+            .send(Update::SetState {
+                entity: id,
+                state: msg.state,
+                available: msg.available,
+                cause,
+                depth,
+            })
+            .await;
+    }
+
+    async fn event(&mut self, plugin: &str, payload: &[u8]) {
+        let msg = match serde_json::from_slice::<EventMessage>(payload) {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::warn!(plugin, error = %e, "invalid event message");
+                return;
+            }
+        };
+        if !self.owner_check(plugin, &msg.entry) {
+            return;
+        }
+        if !self
+            .entries
+            .get(&msg.entry)
+            .is_some_and(|e| matches!(e.phase, Phase::Ready))
+        {
+            return;
+        }
+        let declared = self.plugins.get(plugin).and_then(|p| p.events.get(&msg.name));
+        let Some(validator) = declared else {
+            tracing::warn!(plugin, name = %msg.name, "undeclared event rejected");
+            return;
+        };
+        if payload.len() > MAX_EVENT_DATA || !validator.is_valid(&msg.data) {
+            tracing::warn!(plugin, name = %msg.name, "invalid event data rejected");
+            return;
+        }
+        let mut data = msg.data;
+        if let Some(key) = &msg.device {
+            let device = device_id(&msg.entry, key);
+            let entity = msg.entity.as_ref().map(|e| entity_id(&device, e));
+            let Value::Object(map) = &mut data else {
+                tracing::warn!(plugin, name = %msg.name, "device events need object data");
+                return;
+            };
+            map.insert("device".into(), Value::String(device));
+            if let Some(entity) = entity {
+                map.insert("entity".into(), Value::String(entity));
+            }
+        }
+        let event = new_event(
+            &format!("{plugin}.{}", msg.name),
+            format!("plugin:{plugin}"),
+            data,
+            None,
+            0,
+        );
+        let _ = self.hub.send(Update::Fire(event)).await;
+    }
+
+    async fn entry_update(&mut self, plugin: &str, payload: &[u8]) {
+        let req = match serde_json::from_slice::<EntryUpdateRequest>(payload) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(plugin, error = %e, "invalid entry/update");
+                return;
+            }
+        };
+        let now = now_ms();
+        if req.expires < now || req.expires > now + 3_600_000 || !valid_request_id(&req.id) {
+            return;
+        }
+        if payload.len() > MAX_ENTRY_DATA {
+            let reply = Reply::Error {
+                message: "entry data too large".into(),
+            };
+            self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
+            return;
+        }
+        let reply = match self.store.update(plugin, &req.id, &req.entry, &req.data).await {
+            Ok(true) => Reply::Ok,
+            Ok(false) => Reply::Error {
+                message: "unknown entry".into(),
+            },
+            Err(e) => {
+                tracing::error!(plugin, error = %e, "entry update failed");
+                Reply::Error {
+                    message: "storage failed".into(),
+                }
+            }
+        };
+        self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
+    }
+
+    async fn reply(&mut self, plugin: &str, id: &str, payload: &[u8]) {
+        if !self.pending.get(id).is_some_and(|p| p.plugin == plugin) {
+            return;
+        }
+        let Some(pending) = self.pending.remove(id) else {
+            return;
+        };
+        let reply = serde_json::from_slice::<Reply>(payload).unwrap_or_else(|_| Reply::Error {
+            message: "invalid reply".into(),
+        });
+        match pending.waiter {
+            Waiter::Reply(tx) => {
+                let _ = tx.send(Ok(reply));
+            }
+            Waiter::Stop(entry) => {
+                self.stopping.remove(&(plugin.to_owned(), entry));
+            }
+            Waiter::Start(entry) => {
+                if reply != Reply::Ok {
+                    tracing::warn!(plugin, entry, "start failed");
+                    self.start_failed(&entry, id).await;
+                    return;
+                }
+                let Some(state) = self.entries.get_mut(&entry) else {
+                    return;
+                };
+                let buffer = match std::mem::replace(&mut state.phase, Phase::Ready) {
+                    Phase::Starting { request, buffer } if request == id => buffer,
+                    other => {
+                        state.phase = other;
+                        return;
+                    }
+                };
+                tracing::info!(plugin, entry, "entry ready");
+                for msg in buffer {
+                    self.apply(plugin, msg).await;
+                }
+            }
+        }
+    }
+
+    async fn command(&mut self, entity: String, name: String, data: Value, source: String, reply: ReplyTx) {
+        let target = self.hub.read(|s| {
+            s.entities
+                .get(&entity)
+                .and_then(|e| s.devices.get(&e.device).map(|d| (e.kind, e.key.clone(), d.clone())))
+        });
+        let Some((kind, key, device)) = target else {
+            let _ = reply.send(Err(RequestError::Invalid("unknown entity".into())));
+            return;
+        };
+        if let Err(e) = check_command(kind, &name, &data) {
+            let _ = reply.send(Err(RequestError::Invalid(e)));
+            return;
+        }
+        let ready = self.plugin_up(&device.plugin)
+            && self
+                .entries
+                .get(&device.entry)
+                .is_some_and(|e| matches!(e.phase, Phase::Ready));
+        if !ready {
+            let _ = reply.send(Err(RequestError::NotReady(format!(
+                "plugin {} not ready",
+                device.plugin
+            ))));
+            return;
+        }
+        let event = new_event(
+            COMMAND_SENT,
+            source,
+            json!({ "entity": entity, "name": name, "data": data }),
+            None,
+            0,
+        );
+        let id = event.id.clone();
+        let _ = self.hub.send(Update::Fire(event)).await;
+        let now = Instant::now();
+        self.commands
+            .retain(|_, (_, at)| now.duration_since(*at) < COMMAND_MEMORY);
+        self.commands.insert(id.clone(), (0, now));
+        let body = CommandRequest {
+            id: id.clone(),
+            expires: now_ms() + COMMAND_TIMEOUT.as_millis() as i64,
+            entry: device.entry.clone(),
+            device: device.key.clone(),
+            entity: key,
+            name,
+            data,
+        };
+        self.request(
+            &device.plugin,
+            "command",
+            id,
+            &body,
+            COMMAND_TIMEOUT,
+            Waiter::Reply(reply),
+        );
+    }
+
+    fn setup(&mut self, plugin: String, data: Value, context: Value, first: bool, reply: ReplyTx) {
+        let Some(p) = self.plugins.get(&plugin).filter(|p| p.manifest.is_some()) else {
+            let _ = reply.send(Err(RequestError::NotReady(format!("plugin {plugin} unknown"))));
+            return;
+        };
+        if first && !p.setup.as_ref().is_some_and(|v| v.is_valid(&data)) {
+            let _ = reply.send(Err(RequestError::Invalid("data does not match the setup form".into())));
+            return;
+        }
+        if !self.plugin_up(&plugin) {
+            let _ = reply.send(Err(RequestError::NotReady(format!("plugin {plugin} offline"))));
+            return;
+        }
+        let id = request_id();
+        let body = SetupRequest {
+            id: id.clone(),
+            expires: now_ms() + SETUP_TIMEOUT.as_millis() as i64,
+            data,
+            context,
+        };
+        self.request(&plugin, "setup", id, &body, SETUP_TIMEOUT, Waiter::Reply(reply));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entries::MasterKey;
+
+    struct Fixture {
+        plugins: Plugins,
+        hub: Hub,
+        out: mpsc::UnboundedReceiver<Outgoing>,
+        entries: Entries,
+        _dir: tempfile::TempDir,
+    }
+
+    async fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::open(&dir.path().join("t.db")).await.unwrap();
+        let entries = Entries::new(pool, MasterKey::from_bytes(&[1; 32]).unwrap());
+        let hub = Hub::spawn(vec![]);
+        let (tx, out) = mpsc::unbounded_channel();
+        let (itx, irx) = mpsc::channel(1024);
+        let plugins = Plugins::spawn(hub.clone(), entries.clone(), tx, itx, irx)
+            .await
+            .unwrap();
+        Fixture {
+            plugins,
+            hub,
+            out,
+            entries,
+            _dir: dir,
+        }
+    }
+
+    impl Fixture {
+        async fn send(&self, topic: &str, payload: Value) {
+            let payload = match payload {
+                Value::String(s) => s.into_bytes(),
+                v => serde_json::to_vec(&v).unwrap(),
+            };
+            self.plugins
+                .sender()
+                .send(Input::Message {
+                    topic: topic.into(),
+                    payload,
+                })
+                .await
+                .unwrap();
+        }
+
+        async fn next(&mut self) -> (Outgoing, Value) {
+            let o = tokio::time::timeout(Duration::from_secs(2), self.out.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let v = serde_json::from_slice(&o.payload).unwrap();
+            (o, v)
+        }
+
+        async fn settle(&self) {
+            self.plugins.list().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        async fn online(&mut self) -> (Entry, String) {
+            let entry = self.entries.create("esp", "Node", &json!({"host": "h"})).await.unwrap();
+            self.plugins.sender().send(Input::Connected).await.unwrap();
+            self.send(
+                "hub/plugins/esp/manifest",
+                json!({"version": "1", "setup": {"type": "object"},
+                       "events": {"pressed": {"type": "object", "required": ["n"]}}}),
+            )
+            .await;
+            self.plugins.entry_added(entry.clone()).await;
+            self.send("hub/plugins/esp/status", json!("online")).await;
+            let (o, start) = self.next().await;
+            assert_eq!(o.topic, "hub/plugins/esp/start");
+            assert_eq!(start["data"], json!({"host": "h"}));
+            (entry, start["id"].as_str().unwrap().to_owned())
+        }
+
+        async fn ready(&mut self) -> (Entry, String) {
+            let (entry, start) = self.online().await;
+            self.send(
+                "hub/plugins/esp/devices",
+                json!({"entry": entry.id, "request": start, "devices": [{"key": "aa", "name": "Node",
+                    "secrets": {"url": "rtsp://x"},
+                    "entities": [{"key": "relay", "kind": "switch", "name": "Relay"}]}]}),
+            )
+            .await;
+            self.send(
+                "hub/plugins/esp/state",
+                json!({"entry": entry.id, "device": "aa", "entity": "relay", "state": false, "available": true, "request": start}),
+            )
+            .await;
+            self.settle().await;
+            assert!(self.hub.read(|s| s.entities.is_empty()));
+            self.send(&format!("hub/plugins/esp/reply/{start}"), json!({"type": "ok"}))
+                .await;
+            self.settle().await;
+            let relay = entity_id(&device_id(&entry.id, "aa"), "relay");
+            (entry, relay)
+        }
+    }
+
+    #[tokio::test]
+    async fn start_snapshot_applies_only_after_ok() {
+        let mut f = fixture().await;
+        let (_, relay) = f.ready().await;
+        let e = f.hub.read(|s| s.entities[&relay].clone());
+        assert_eq!((e.kind, e.state, e.available), (Kind::Switch, json!(false), true));
+        let snapshot = serde_json::to_string(&f.hub.read(|s| s.devices.clone())).unwrap();
+        assert!(!snapshot.contains("rtsp"));
+    }
+
+    #[tokio::test]
+    async fn offline_marks_entities_unavailable_and_online_restarts() {
+        let mut f = fixture().await;
+        let (_, relay) = f.ready().await;
+        f.send("hub/plugins/esp/status", json!("offline")).await;
+        f.settle().await;
+        assert!(!f.hub.read(|s| s.entities[&relay].available));
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        assert_eq!(f.next().await.0.topic, "hub/plugins/esp/start");
+    }
+
+    #[tokio::test]
+    async fn other_plugins_cannot_touch_an_entry() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        f.send(
+            "hub/plugins/evil/state",
+            json!({"entry": entry.id, "device": "aa", "entity": "relay", "state": true, "available": true}),
+        )
+        .await;
+        f.send("hub/plugins/evil/devices", json!({"entry": entry.id, "devices": []}))
+            .await;
+        f.settle().await;
+        assert_eq!(f.hub.read(|s| s.entities[&relay].state.clone()), json!(false));
+    }
+
+    #[tokio::test]
+    async fn command_round_trip_and_state_inherits_cause() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        let plugins = f.plugins.clone();
+        let r = relay.clone();
+        let call = tokio::spawn(async move { plugins.command(r, "turn_on".into(), json!({}), "user:1".into()).await });
+        let (o, req) = f.next().await;
+        assert_eq!(o.topic, "hub/plugins/esp/command");
+        assert_eq!(
+            (req["device"].as_str(), req["entity"].as_str()),
+            (Some("aa"), Some("relay"))
+        );
+        let id = req["id"].as_str().unwrap().to_owned();
+        assert_eq!(o.response_topic.unwrap(), format!("hub/plugins/esp/reply/{id}"));
+        let (mut rx, _) = f.hub.subscribe();
+        f.send(
+            "hub/plugins/esp/state",
+            json!({"entry": entry.id, "device": "aa", "entity": "relay", "state": true, "available": true, "request": id}),
+        )
+        .await;
+        f.send(&format!("hub/plugins/esp/reply/{id}"), json!({"type": "ok"}))
+            .await;
+        assert_eq!(call.await.unwrap(), Ok(Reply::Ok));
+        let changed = rx.recv().await.unwrap();
+        assert_eq!(changed.event.cause.as_deref(), Some(id.as_str()));
+
+        let bad = f
+            .plugins
+            .command(relay, "press".into(), json!({}), "user:1".into())
+            .await;
+        assert!(matches!(bad, Err(RequestError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn events_must_be_declared_and_valid() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        let (mut rx, _) = f.hub.subscribe();
+        let e = &entry.id;
+        f.send(
+            "hub/plugins/esp/event",
+            json!({"entry": e, "name": "unknown", "data": {}}),
+        )
+        .await;
+        f.send(
+            "hub/plugins/esp/event",
+            json!({"entry": e, "name": "pressed", "data": {}}),
+        )
+        .await;
+        f.send(
+            "hub/plugins/evil/event",
+            json!({"entry": e, "name": "pressed", "data": {"n": 1}}),
+        )
+        .await;
+        f.send(
+            "hub/plugins/esp/event",
+            json!({"entry": e, "device": "aa", "entity": "relay", "name": "pressed", "data": {"n": 1}}),
+        )
+        .await;
+        let e = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.event.data["entity"], json!(relay));
+        assert_eq!(e.event.kind, "esp.pressed");
+        assert_eq!(e.event.source, "plugin:esp");
+        f.settle().await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn entry_update_is_acked_after_commit() {
+        let mut f = fixture().await;
+        let (entry, _) = f.online().await;
+        let req = json!({"id": "u1", "expires": now_ms() + 5000, "entry": entry.id, "data": {"host": "new"}});
+        f.send("hub/plugins/esp/entry/update", req.clone()).await;
+        let (o, reply) = f.next().await;
+        assert_eq!(o.topic, "hub/plugins/esp/reply/u1");
+        assert_eq!(o.correlation.as_deref(), Some("u1"));
+        assert_eq!(reply, json!({"type": "ok"}));
+        assert_eq!(f.entries.data(&entry.id).await.unwrap(), json!({"host": "new"}));
+
+        let expired = json!({"id": "u2", "expires": 1, "entry": entry.id, "data": {}});
+        f.send("hub/plugins/esp/entry/update", expired).await;
+        let control = json!({"id": "u\u{0}", "expires": now_ms() + 5000, "entry": entry.id, "data": {}});
+        f.send("hub/plugins/esp/entry/update", control).await;
+        f.settle().await;
+        assert!(f.out.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn start_buffers_only_its_own_snapshot_and_failure_takes_entry_down() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        let (_, start) = f.next().await;
+        let id = start["id"].as_str().unwrap().to_owned();
+        f.send(
+            "hub/plugins/esp/devices",
+            json!({"entry": entry.id, "request": "stale", "devices": []}),
+        )
+        .await;
+        f.send(&format!("hub/plugins/esp/reply/{id}"), json!({"type": "ok"}))
+            .await;
+        f.settle().await;
+        assert!(f.hub.read(|s| s.entities.contains_key(&relay)));
+
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        let (_, start) = f.next().await;
+        let id = start["id"].as_str().unwrap().to_owned();
+        f.send(
+            &format!("hub/plugins/esp/reply/{id}"),
+            json!({"type": "error", "message": "node unreachable"}),
+        )
+        .await;
+        f.settle().await;
+        assert!(!f.hub.read(|s| s.entities[&relay].available));
+        assert!(!f.hub.read(|s| s.devices[&device_id(&entry.id, "aa")].available));
+    }
+
+    #[tokio::test]
+    async fn messages_for_deleted_entries_get_a_stop() {
+        let mut f = fixture().await;
+        f.ready().await;
+        let state = json!({"entry": "gone", "device": "aa", "entity": "relay", "state": true, "available": true});
+        f.send("hub/plugins/esp/state", state.clone()).await;
+        f.send("hub/plugins/esp/state", state).await;
+        let (o, stop) = f.next().await;
+        assert_eq!(o.topic, "hub/plugins/esp/stop");
+        assert_eq!(stop["entry"], "gone");
+        f.settle().await;
+        assert!(f.out.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn disconnect_takes_everything_down() {
+        let mut f = fixture().await;
+        let (_, relay) = f.ready().await;
+        f.plugins.sender().send(Input::Disconnected).await.unwrap();
+        f.settle().await;
+        assert!(!f.hub.read(|s| s.entities[&relay].available));
+        let r = f
+            .plugins
+            .command(relay, "turn_on".into(), json!({}), "user:1".into())
+            .await;
+        assert!(matches!(r, Err(RequestError::NotReady(_))));
+    }
+}

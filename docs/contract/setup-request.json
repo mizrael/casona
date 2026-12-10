@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "context": true,
+    "data": true,
+    "expires": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "expires",
+    "data",
+    "context"
+  ],
+  "title": "SetupRequest",
+  "type": "object"
+}

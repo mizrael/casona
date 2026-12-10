@@ -1,0 +1,181 @@
+import asyncio
+import json
+
+import pytest
+
+from casona_plugin import Done, Hub, Plugin, PluginError, PublishError
+from casona_plugin import hub as hub_module
+
+PREFIX = "hub/plugins/demo/"
+
+
+class Recorder:
+    def __init__(self):
+        self.messages = []
+        self.failing = False
+
+    async def __call__(self, topic, payload, **properties):
+        if self.failing and not topic.startswith(PREFIX + "reply/"):
+            raise PublishError("not connected")
+        self.messages.append((topic, json.loads(payload) if payload.startswith(b"{") else payload, properties))
+
+    def on(self, topic):
+        return [(payload, props) for t, payload, props in self.messages if t == PREFIX + topic]
+
+
+class DemoPlugin(Plugin):
+    def __init__(self):
+        self.calls = []
+
+    async def setup(self, data, context):
+        self.calls.append("setup")
+        if data.get("fail") == "plugin":
+            raise PluginError("bad host")
+        if data.get("fail") == "crash":
+            raise RuntimeError(data["secret"])
+        return Done(title="Demo", data=data)
+
+    async def start(self, entry, data, request):
+        self.calls.append("start")
+        await self.hub.publish_state(entry, "dev", "temp", data.get("temp", 21.5), True, request=request)
+
+    async def command(self, entry, device, entity, name, data, request):
+        self.calls.append(("command", request))
+
+
+def request(request_id="r1", expires_in=10_000, **fields):
+    return json.dumps({"id": request_id, "expires": hub_module.now_ms() + expires_in, **fields}).encode()
+
+
+@pytest.fixture
+def setup():
+    recorder = Recorder()
+    plugin = DemoPlugin()
+    return Hub("demo", plugin, recorder), plugin, recorder
+
+
+async def test_expired_request_is_ignored(setup):
+    hub, plugin, recorder = setup
+    await hub.dispatch(PREFIX + "setup", request(expires_in=-1, data={}), PREFIX + "reply/r1", b"r1")
+    assert plugin.calls == []
+    assert recorder.messages == []
+
+
+async def test_repeated_request_resends_cached_reply_without_calling_handler(setup):
+    hub, plugin, recorder = setup
+    for _ in range(2):
+        await hub.dispatch(PREFIX + "setup", request(data={"host": "a"}), PREFIX + "reply/r1", b"r1")
+    assert plugin.calls == ["setup"]
+    replies = recorder.on("reply/r1")
+    assert len(replies) == 2
+    assert replies[0] == replies[1]
+    assert replies[0][0] == {"type": "done", "title": "Demo", "data": {"host": "a"}}
+    assert replies[0][1]["correlation"] == b"r1"
+
+
+async def test_plugin_error_becomes_error_reply(setup):
+    hub, _, recorder = setup
+    await hub.dispatch(PREFIX + "setup", request(data={"fail": "plugin"}), PREFIX + "reply/r1", b"r1")
+    assert recorder.on("reply/r1")[0][0] == {"type": "error", "message": "bad host"}
+
+
+async def test_unexpected_exception_becomes_generic_error_reply(setup, caplog):
+    hub, _, recorder = setup
+    await hub.dispatch(
+        PREFIX + "setup", request(data={"fail": "crash", "secret": "secret-token"}), PREFIX + "reply/r1", b"r1"
+    )
+    assert recorder.on("reply/r1")[0][0] == {"type": "error", "message": "internal error"}
+    assert "secret-token" not in caplog.text
+
+
+async def test_start_tags_state_with_request_id_before_replying(setup):
+    hub, _, recorder = setup
+    await hub.dispatch(PREFIX + "start", request("s1", entry="e1", data={}), PREFIX + "reply/s1", b"s1")
+    topics = [t for t, _, _ in recorder.messages]
+    assert topics == [PREFIX + "state", PREFIX + "reply/s1"]
+    assert recorder.on("state")[0][0] == {
+        "entry": "e1",
+        "device": "dev",
+        "entity": "temp",
+        "state": 21.5,
+        "available": True,
+        "request": "s1",
+    }
+    assert recorder.on("reply/s1")[0][0] == {"type": "ok"}
+
+
+async def test_update_entry_retries_until_ok(setup):
+    hub, _, recorder = setup
+    hub.request_timeout = 0.05
+    update = asyncio.create_task(hub.update_entry("e1", {"token": "t"}))
+    while len(recorder.on("entry/update")) < 2:
+        await asyncio.sleep(0.01)
+    sent, props = recorder.on("entry/update")[-1]
+    assert sent["entry"] == "e1" and sent["data"] == {"token": "t"}
+    assert props["response_topic"] == PREFIX + "reply/" + sent["id"]
+    assert len({payload["id"] for payload, _ in recorder.on("entry/update")}) == 1
+    await hub.dispatch(PREFIX + "reply/" + sent["id"], b'{"type":"ok"}')
+    await asyncio.wait_for(update, 1)
+
+
+async def test_start_reply_is_error_when_publishing_fails(setup):
+    hub, _, recorder = setup
+    recorder.failing = True
+    await hub.dispatch(PREFIX + "start", request("s1", entry="e1", data={}), PREFIX + "reply/s1", b"s1")
+    assert recorder.on("reply/s1")[0][0] == {"type": "error", "message": "publish failed"}
+
+
+async def test_non_finite_state_is_published_as_null(setup):
+    hub, _, recorder = setup
+    await hub.dispatch(PREFIX + "start", request("s1", entry="e1", data={"temp": float("nan")}))
+    assert recorder.on("state")[0][0]["state"] is None
+
+
+async def test_command_receives_request_id(setup):
+    hub, plugin, recorder = setup
+    fields = {"entry": "e1", "device": "d", "entity": "x", "name": "turn_on", "data": {}}
+    await hub.dispatch(PREFIX + "command", request("c1", **fields), PREFIX + "reply/c1", b"c1")
+    assert plugin.calls == [("command", "c1")]
+    assert recorder.on("reply/c1")[0][0] == {"type": "ok"}
+
+
+async def test_full_cache_still_answers_duplicates_and_rejects_new_ids(setup, monkeypatch):
+    hub, plugin, recorder = setup
+    monkeypatch.setattr(hub_module, "CACHE_SIZE", 2)
+    for request_id in ("r1", "r2", "r1", "r3"):
+        await hub.dispatch(PREFIX + "setup", request(request_id, data={}), PREFIX + "reply/" + request_id)
+    assert plugin.calls == ["setup", "setup"]
+    assert recorder.on("reply/r1")[1][0]["type"] == "done"
+    assert recorder.on("reply/r3")[0][0] == {"type": "error", "message": "busy"}
+
+
+async def test_expired_replies_are_evicted(setup, monkeypatch):
+    hub, plugin, _ = setup
+    monkeypatch.setattr(hub_module, "CACHE_SIZE", 1)
+    await hub.dispatch(PREFIX + "setup", request("r1", expires_in=20, data={}))
+    await asyncio.sleep(0.03)
+    await hub.dispatch(PREFIX + "setup", request("r2", data={}))
+    assert plugin.calls == ["setup", "setup"]
+
+
+async def test_fire_includes_entry_and_optional_keys(setup):
+    hub, _, recorder = setup
+    await hub.fire("e1", "event", {"event_type": "pressed"}, device="d", entity="bell")
+    await hub.fire("e1", "ping", {})
+    assert [payload for payload, _ in recorder.on("event")] == [
+        {"entry": "e1", "device": "d", "entity": "bell", "name": "event", "data": {"event_type": "pressed"}},
+        {"entry": "e1", "name": "ping", "data": {}},
+    ]
+
+
+async def test_update_entry_gives_up_at_deadline_without_exceeding_it(setup):
+    hub, _, recorder = setup
+    hub.request_timeout = 0.05
+    hub.update_deadline = 0.12
+    started = hub_module.now_ms()
+    with pytest.raises(PluginError):
+        await hub.update_entry("e1", {})
+    sent = [payload for payload, _ in recorder.on("entry/update")]
+    assert len(sent) >= 2
+    assert len({payload["id"] for payload in sent}) == 1
+    assert all(payload["expires"] <= started + 120 + 5 for payload in sent)

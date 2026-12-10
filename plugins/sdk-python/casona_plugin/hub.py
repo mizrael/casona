@@ -1,0 +1,290 @@
+import asyncio
+import json
+import logging
+import math
+import time
+import traceback
+import uuid
+from collections.abc import Awaitable
+from dataclasses import asdict, dataclass, field
+from typing import Any, ClassVar, Protocol
+
+log = logging.getLogger("casona_plugin")
+
+REQUESTS = ("setup", "start", "stop", "command")
+CACHE_SIZE = 1024
+UPDATE_DEADLINE = 600.0
+
+
+@dataclass
+class Entity:
+    key: str
+    kind: str
+    name: str
+    unit: str | None = None
+
+
+@dataclass
+class Device:
+    key: str
+    name: str
+    entities: list[Entity] = field(default_factory=list)
+    model: str | None = None
+    manufacturer: str | None = None
+    secrets: dict[str, Any] | None = None
+
+
+@dataclass
+class Form:
+    schema: dict[str, Any]
+    context: Any = None
+
+
+@dataclass
+class Done:
+    title: str
+    data: dict[str, Any]
+
+
+class PluginError(Exception):
+    pass
+
+
+class PublishError(Exception):
+    pass
+
+
+class Publish(Protocol):
+    def __call__(
+        self,
+        topic: str,
+        payload: bytes,
+        *,
+        retain: bool = False,
+        response_topic: str | None = None,
+        correlation: bytes | None = None,
+        expiry: int | None = None,
+    ) -> Awaitable[None]: ...
+
+
+class Plugin:
+    manifest: ClassVar[dict[str, Any]] = {}
+    hub: "Hub"
+
+    async def setup(self, data: dict[str, Any], context: Any) -> Form | Done:
+        raise PluginError("setup is not supported")
+
+    async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
+        pass
+
+    async def stop(self, entry: str) -> None:
+        pass
+
+    async def command(
+        self, entry: str, device: str, entity: str, name: str, data: dict[str, Any], request: str
+    ) -> None:
+        raise PluginError("unknown command")
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def encode(message: Any) -> bytes:
+    return json.dumps(message, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _finite(value: Any) -> Any:
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+def _without_none(value: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in value.items() if v is not None}
+
+
+def _device(device: Device) -> dict[str, Any]:
+    result = _without_none(asdict(device))
+    result["entities"] = [_without_none(e) for e in result["entities"]]
+    return result
+
+
+def _setup_reply(result: Form | Done) -> dict[str, Any]:
+    if isinstance(result, Form):
+        return {"type": "form", "schema": result.schema, "context": result.context}
+    return {"type": "done", "title": result.title, "data": result.data}
+
+
+class Hub:
+    def __init__(
+        self,
+        plugin_id: str,
+        plugin: Plugin,
+        publish: Publish,
+        request_timeout: float = 10.0,
+        update_deadline: float = UPDATE_DEADLINE,
+    ):
+        self.plugin_id = plugin_id
+        self.plugin = plugin
+        self.request_timeout = request_timeout
+        self.update_deadline = update_deadline
+        self._publish = publish
+        self._prefix = f"hub/plugins/{plugin_id}/"
+        self._replies: dict[str, tuple[int, asyncio.Future[dict[str, Any]]]] = {}
+        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        plugin.hub = self
+
+    @property
+    def subscriptions(self) -> list[str]:
+        return [self._prefix + name for name in (*REQUESTS, "reply/#")]
+
+    @property
+    def status_topic(self) -> str:
+        return self._prefix + "status"
+
+    async def announce(self) -> None:
+        await self._publish(self._prefix + "manifest", encode(self.plugin.manifest), retain=True)
+        await self._publish(self.status_topic, b"online", retain=True)
+
+    async def dispatch(
+        self, topic: str, payload: bytes, response_topic: str | None = None, correlation: bytes | None = None
+    ) -> None:
+        suffix = topic.removeprefix(self._prefix)
+        if suffix.startswith("reply/"):
+            self._on_reply(suffix.removeprefix("reply/"), payload)
+            return
+        if suffix not in REQUESTS:
+            return
+        try:
+            request = json.loads(payload)
+            request_id = str(request["id"])
+            expires = int(request["expires"])
+        except (ValueError, KeyError, TypeError):
+            log.warning("dropping malformed %s request", suffix)
+            return
+        if expires <= now_ms():
+            log.info("dropping expired %s request %s", suffix, request_id)
+            return
+        reply = await self._reply(suffix, request, request_id, expires)
+        try:
+            await self._publish(
+                response_topic or f"{self._prefix}reply/{request_id}",
+                encode(reply),
+                correlation=correlation if correlation is not None else request_id.encode(),
+            )
+        except PublishError as error:
+            log.warning("reply to %s request %s not sent: %s", suffix, request_id, error)
+
+    async def publish_devices(self, entry: str, devices: list[Device], request: str | None = None) -> None:
+        message = {"entry": entry, "devices": [_device(d) for d in devices], "request": request}
+        await self._publish(self._prefix + "devices", encode(_without_none(message)))
+
+    async def publish_state(
+        self, entry: str, device: str, entity: str, state: Any, available: bool, request: str | None = None
+    ) -> None:
+        message = {"entry": entry, "device": device, "entity": entity, "state": _finite(state), "available": available}
+        if request is not None:
+            message["request"] = request
+        await self._publish(self._prefix + "state", encode(message))
+
+    async def fire(
+        self, entry: str, name: str, data: dict[str, Any], device: str | None = None, entity: str | None = None
+    ) -> None:
+        message = {"entry": entry, "device": device, "entity": entity, "name": name, "data": data}
+        await self._publish(self._prefix + "event", encode(_without_none(message)))
+
+    async def update_entry(self, entry: str, data: dict[str, Any]) -> None:
+        request_id = uuid.uuid4().hex
+        deadline = now_ms() + int(self.update_deadline * 1000)
+        future = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = future
+        try:
+            while (remaining := deadline - now_ms()) > 0:
+                expires = now_ms() + min(int(self.request_timeout * 1000), remaining)
+                try:
+                    await self._publish(
+                        self._prefix + "entry/update",
+                        encode({"id": request_id, "expires": expires, "entry": entry, "data": data}),
+                        response_topic=f"{self._prefix}reply/{request_id}",
+                        correlation=request_id.encode(),
+                        expiry=math.ceil((expires - now_ms()) / 1000),
+                    )
+                except PublishError as error:
+                    log.warning("entry/update %s not sent: %s", request_id, error)
+                try:
+                    reply = await asyncio.wait_for(asyncio.shield(future), max(expires - now_ms(), 0) / 1000)
+                except TimeoutError:
+                    log.warning("entry/update %s got no reply, retrying", request_id)
+                    continue
+                if reply.get("type") == "ok":
+                    return
+                raise PluginError(str(reply.get("message", "entry update failed")))
+            raise PluginError("entry update timed out")
+        finally:
+            self._pending.pop(request_id, None)
+
+    def _on_reply(self, request_id: str, payload: bytes) -> None:
+        future = self._pending.get(request_id)
+        if future is None or future.done():
+            return
+        try:
+            reply = json.loads(payload)
+        except ValueError:
+            log.warning("dropping malformed reply to %s", request_id)
+            return
+        if isinstance(reply, dict):
+            future.set_result(reply)
+
+    async def _reply(self, kind: str, request: dict[str, Any], request_id: str, expires: int) -> dict[str, Any]:
+        cached = self._replies.get(request_id)
+        if cached is not None:
+            return await asyncio.shield(cached[1])
+        now = now_ms()
+        for expired in [k for k, (at, _) in self._replies.items() if at <= now]:
+            del self._replies[expired]
+        if len(self._replies) >= CACHE_SIZE:
+            log.warning("reply cache full, rejecting %s request %s", kind, request_id)
+            return {"type": "error", "message": "busy"}
+        future = asyncio.get_running_loop().create_future()
+        self._replies[request_id] = (expires, future)
+        try:
+            reply = await self._handle(kind, request)
+        except BaseException:
+            future.cancel()
+            self._replies.pop(request_id, None)
+            raise
+        future.set_result(reply)
+        return reply
+
+    async def _handle(self, kind: str, request: dict[str, Any]) -> dict[str, Any]:
+        request_id = str(request["id"])
+        try:
+            match kind:
+                case "setup":
+                    return _setup_reply(await self.plugin.setup(request.get("data") or {}, request.get("context")))
+                case "start":
+                    await self.plugin.start(request["entry"], request.get("data") or {}, request_id)
+                case "stop":
+                    await self.plugin.stop(request["entry"])
+                case "command":
+                    await self.plugin.command(
+                        request["entry"],
+                        request["device"],
+                        request["entity"],
+                        request["name"],
+                        request.get("data") or {},
+                        request_id,
+                    )
+            return {"type": "ok"}
+        except PluginError as error:
+            return {"type": "error", "message": str(error)}
+        except PublishError as error:
+            log.warning("%s request %s failed to publish: %s", kind, request_id, error)
+            return {"type": "error", "message": "publish failed"}
+        except Exception as error:  # noqa: BLE001
+            log.error(
+                "%s request failed: %s\n%s",
+                kind,
+                type(error).__name__,
+                "".join(traceback.format_tb(error.__traceback__)),
+            )
+            return {"type": "error", "message": "internal error"}

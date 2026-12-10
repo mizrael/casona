@@ -1,0 +1,187 @@
+{
+  "binary": {
+    "commands": {},
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Nullable_boolean",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "button": {
+    "commands": {
+      "press": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "title": "NoData",
+        "type": "object"
+      }
+    },
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "null",
+      "type": "null"
+    }
+  },
+  "camera": {
+    "commands": {},
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "null",
+      "type": "null"
+    }
+  },
+  "sensor": {
+    "commands": {},
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "format": "double",
+      "title": "Nullable_double",
+      "type": [
+        "number",
+        "null"
+      ]
+    }
+  },
+  "switch": {
+    "commands": {
+      "turn_off": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "title": "NoData",
+        "type": "object"
+      },
+      "turn_on": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "title": "NoData",
+        "type": "object"
+      }
+    },
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Nullable_boolean",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  },
+  "thermostat": {
+    "commands": {
+      "set_mode": {
+        "$defs": {
+          "ThermostatMode": {
+            "enum": [
+              "off",
+              "heat",
+              "cool",
+              "auto"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "$ref": "#/$defs/ThermostatMode"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "SetMode",
+        "type": "object"
+      },
+      "set_setpoints": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "cool": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "heat": {
+            "default": null,
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "title": "SetSetpoints",
+        "type": "object"
+      }
+    },
+    "state": {
+      "$defs": {
+        "ThermostatMode": {
+          "enum": [
+            "off",
+            "heat",
+            "cool",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "ThermostatState": {
+          "additionalProperties": false,
+          "properties": {
+            "cool_setpoint": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "current": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "heat_setpoint": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mode": {
+              "$ref": "#/$defs/ThermostatMode"
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "unit"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ThermostatState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Nullable_ThermostatState"
+    }
+  }
+}

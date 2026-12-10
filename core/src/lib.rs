@@ -1,10 +1,14 @@
 pub mod api;
 pub mod app;
 pub mod auth;
+pub mod contract;
 pub mod db;
+pub mod entries;
 pub mod error;
 pub mod history;
 pub mod model;
+pub mod mqtt;
+pub mod plugins;
 pub mod state;
 pub mod tls;
 pub mod ws;

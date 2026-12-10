@@ -22,6 +22,13 @@ pub enum Update {
         cause: Option<String>,
         depth: u32,
     },
+    ReplaceEntry {
+        entry: String,
+        devices: Vec<(Device, Vec<Entity>)>,
+    },
+    EntryDown {
+        entry: String,
+    },
     Fire(Event),
 }
 
@@ -67,10 +74,14 @@ pub struct Hub {
 
 impl Hub {
     pub fn spawn(internal: Vec<Subscriber>) -> Hub {
+        Self::spawn_with(internal, Vec::new())
+    }
+
+    pub fn spawn_with(internal: Vec<Subscriber>, best_effort: Vec<Subscriber>) -> Hub {
         let (updates, rx) = mpsc::channel(1024);
         let snapshot = Arc::new(RwLock::new(Snapshot::default()));
         let (live, _) = broadcast::channel(1024);
-        tokio::spawn(run(rx, snapshot.clone(), internal, live.clone()));
+        tokio::spawn(run(rx, snapshot.clone(), internal, best_effort, live.clone()));
         Hub {
             updates,
             snapshot,
@@ -99,8 +110,10 @@ async fn run(
     mut rx: mpsc::Receiver<Update>,
     snapshot: Arc<RwLock<Snapshot>>,
     mut internal: Vec<Subscriber>,
+    best_effort: Vec<Subscriber>,
     live: broadcast::Sender<Arc<Envelope>>,
 ) {
+    let mut dropped: u64 = 0;
     while let Some(update) = rx.recv().await {
         let envelopes = {
             let mut state = snapshot.write().unwrap_or_else(|e| e.into_inner());
@@ -117,6 +130,14 @@ async fn run(
             for i in closed.into_iter().rev() {
                 tracing::warn!("internal subscriber stopped");
                 internal.remove(i);
+            }
+            for subscriber in &best_effort {
+                if let Err(mpsc::error::TrySendError::Full(_)) = subscriber.try_send(envelope.clone()) {
+                    dropped += 1;
+                    if dropped.is_power_of_two() {
+                        tracing::warn!(dropped, "best-effort subscriber full, events dropped");
+                    }
+                }
             }
             let _ = live.send(envelope);
         }
@@ -155,6 +176,8 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
             cause,
             depth,
         } => set_state(state, &entity, value, available, cause, depth),
+        Update::ReplaceEntry { entry, devices } => replace_entry(state, &entry, devices),
+        Update::EntryDown { entry } => entry_down(state, &entry),
         Update::Fire(event) => {
             if event.depth > MAX_DEPTH {
                 tracing::warn!(kind = %event.kind, depth = event.depth, "event chain too deep, dropped");
@@ -240,6 +263,66 @@ fn remove_device(state: &mut Snapshot, id: &str) -> Vec<Event> {
     events
 }
 
+fn replace_entry(state: &mut Snapshot, entry: &str, devices: Vec<(Device, Vec<Entity>)>) -> Vec<Event> {
+    if let Some((d, _)) = devices.iter().find(|(d, _)| {
+        state
+            .devices
+            .get(&d.id)
+            .is_some_and(|old| old.entry != entry || old.plugin != d.plugin)
+    }) {
+        tracing::warn!(device = %d.id, entry, "device id collision, devices rejected");
+        return Vec::new();
+    }
+    let stale: Vec<String> = state
+        .devices
+        .values()
+        .filter(|d| d.entry == entry && !devices.iter().any(|(n, _)| n.id == d.id))
+        .map(|d| d.id.clone())
+        .collect();
+    let mut events: Vec<Event> = stale.iter().flat_map(|id| remove_device(state, id)).collect();
+    for (mut device, entities) in devices {
+        let entities: Vec<Entity> = entities
+            .into_iter()
+            .map(|mut e| {
+                if let Some(old) = state.entities.get(&e.id).filter(|old| old.kind == e.kind) {
+                    e.state = old.state.clone();
+                    e.available = old.available;
+                }
+                e
+            })
+            .collect();
+        device.available = entities.iter().any(|e| e.available);
+        events.extend(upsert_device(state, device, entities));
+    }
+    events
+}
+
+fn entry_down(state: &mut Snapshot, entry: &str) -> Vec<Event> {
+    let ids: Vec<String> = state
+        .devices
+        .values()
+        .filter(|d| d.entry == entry)
+        .filter(|d| d.available || state.entities.values().any(|e| e.device == d.id && e.available))
+        .map(|d| d.id.clone())
+        .collect();
+    let mut events = Vec::new();
+    for id in ids {
+        let mut device = state.devices[&id].clone();
+        device.available = false;
+        let entities: Vec<Entity> = state
+            .entities
+            .values()
+            .filter(|e| e.device == id)
+            .map(|e| Entity {
+                available: false,
+                ..e.clone()
+            })
+            .collect();
+        events.extend(upsert_device(state, device, entities));
+    }
+    events
+}
+
 fn set_state(
     state: &mut Snapshot,
     id: &str,
@@ -259,12 +342,29 @@ fn set_state(
     entity.state = value;
     entity.available = available;
     let new = entity.clone();
-    let plugin = state
-        .devices
-        .get(&new.device)
-        .map(|d| d.plugin.clone())
-        .unwrap_or_default();
-    vec![state_changed(id, &plugin, Some(&old), Some(&new), cause, depth)]
+    let prefix = format!("{}.", new.device);
+    let device_available = state
+        .entities
+        .range(prefix.clone()..)
+        .take_while(|(k, _)| k.starts_with(&prefix))
+        .any(|(_, e)| e.available);
+    let Some(device) = state.devices.get_mut(&new.device) else {
+        return Vec::new();
+    };
+    let plugin = device.plugin.clone();
+    let mut events = vec![state_changed(id, &plugin, Some(&old), Some(&new), cause.clone(), depth)];
+    if device.available != device_available {
+        let old_device = device.clone();
+        device.available = device_available;
+        events.push(new_event(
+            DEVICE_CHANGED,
+            format!("plugin:{plugin}"),
+            json!({ "device": device.id, "old": old_device, "new": device }),
+            cause,
+            depth,
+        ));
+    }
+    events
 }
 
 #[cfg(test)]
@@ -374,6 +474,50 @@ mod tests {
         let deep = new_event("user.x", "user:1".into(), json!({}), None, MAX_DEPTH + 1);
         assert!(apply(&mut s, Update::Fire(deep)).is_empty());
         assert_eq!(s.revision, 7);
+    }
+
+    #[test]
+    fn replace_entry_rejects_collisions_and_keeps_known_state() {
+        let mut s = Snapshot::default();
+        let (d, mut e) = device("a");
+        e.available = true;
+        apply(
+            &mut s,
+            Update::ReplaceEntry {
+                entry: "entry".into(),
+                devices: vec![(d.clone(), vec![e.clone()])],
+            },
+        );
+        let fresh = Entity {
+            state: Value::Null,
+            available: false,
+            ..e.clone()
+        };
+        apply(
+            &mut s,
+            Update::ReplaceEntry {
+                entry: "entry".into(),
+                devices: vec![(d.clone(), vec![fresh])],
+            },
+        );
+        assert_eq!(s.entities[&e.id], e);
+
+        let foreign = Device {
+            entry: "other".into(),
+            ..d.clone()
+        };
+        let out = apply(
+            &mut s,
+            Update::ReplaceEntry {
+                entry: "other".into(),
+                devices: vec![(foreign, vec![])],
+            },
+        );
+        assert!(out.is_empty());
+        assert_eq!(s.devices[&d.id].entry, "entry");
+
+        apply(&mut s, Update::EntryDown { entry: "entry".into() });
+        assert!(!s.devices[&d.id].available && !s.entities[&e.id].available);
     }
 
     #[tokio::test]

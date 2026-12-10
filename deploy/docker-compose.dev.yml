@@ -1,0 +1,6 @@
+services:
+  sim-node:
+    image: ghcr.io/esphome/esphome:2026.10.2
+    command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "run", "node.yaml", "--no-logs"]
+    volumes: [../plugins/esphome/dev:/config]
+    networks: [bus]

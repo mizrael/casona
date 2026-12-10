@@ -1,0 +1,108 @@
+{
+  "$defs": {
+    "DeviceInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "entities": {
+          "items": {
+            "$ref": "#/$defs/EntityInfo"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "manufacturer": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "secrets": {
+          "default": null
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "entities"
+      ],
+      "type": "object"
+    },
+    "EntityInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Kind": {
+      "enum": [
+        "sensor",
+        "binary",
+        "switch",
+        "thermostat",
+        "camera",
+        "button"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "devices": {
+      "items": {
+        "$ref": "#/$defs/DeviceInfo"
+      },
+      "type": "array"
+    },
+    "entry": {
+      "type": "string"
+    },
+    "request": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "entry",
+    "devices"
+  ],
+  "title": "DevicesMessage",
+  "type": "object"
+}

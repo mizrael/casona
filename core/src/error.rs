@@ -19,7 +19,11 @@ pub enum ApiError {
     #[error("too many attempts")]
     TooManyRequests,
     #[error("{0}")]
+    Unprocessable(String),
+    #[error("{0}")]
     Unavailable(String),
+    #[error("no reply from the plugin; outcome unknown")]
+    Timeout,
     #[error("internal error")]
     Internal(#[from] anyhow::Error),
 }
@@ -44,7 +48,9 @@ impl IntoResponse for ApiError {
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            ApiError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            ApiError::Timeout => StatusCode::GATEWAY_TIMEOUT,
             ApiError::Internal(e) => {
                 tracing::error!(error = %e, "request failed");
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -57,6 +63,16 @@ impl IntoResponse for ApiError {
             }),
         )
             .into_response()
+    }
+}
+
+impl From<crate::plugins::RequestError> for ApiError {
+    fn from(e: crate::plugins::RequestError) -> Self {
+        match e {
+            crate::plugins::RequestError::NotReady(m) => ApiError::Unavailable(m),
+            crate::plugins::RequestError::Invalid(m) => ApiError::BadRequest(m),
+            crate::plugins::RequestError::Timeout => ApiError::Timeout,
+        }
     }
 }
 
