@@ -40,10 +40,11 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: plugins/*/pyproject.toml
-      - run: pip install ruff -e "plugins/sdk-python[test]" -e "plugins/esphome[test]"
+      - run: pip install ruff -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]"
       - run: ruff check plugins && ruff format --check plugins
       - run: cd plugins/sdk-python && pytest
       - run: cd plugins/esphome && pytest
+      - run: cd plugins/discovery && pytest
 
   web:
     runs-on: ubuntu-latest
@@ -72,3 +73,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t casona-core -f core/Dockerfile .
       - run: docker build -t casona-plugin-esphome -f plugins/esphome/Dockerfile plugins
+      - run: docker build -t casona-discovery -f plugins/discovery/Dockerfile plugins

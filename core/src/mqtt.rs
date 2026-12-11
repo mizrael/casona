@@ -7,6 +7,7 @@ use rumqttc::v5::mqttbytes::v5::{Filter, Packet, PublishProperties};
 use rumqttc::v5::{AsyncClient, Event, MqttOptions};
 use tokio::sync::mpsc;
 
+use crate::found;
 use crate::plugins::{Input, Outgoing};
 use crate::state::{Envelope, Subscriber};
 
@@ -29,10 +30,16 @@ fn filters() -> Vec<Filter> {
     let mut replies = Filter::new("hub/plugins/+/reply/+", QoS::AtLeastOnce);
     replies.nolocal = true;
     filters.push(replies);
+    filters.push(Filter::new(found::TOPIC, QoS::AtLeastOnce));
     filters
 }
 
-pub fn spawn(config: Config, inputs: mpsc::Sender<Input>, mut out: mpsc::UnboundedReceiver<Outgoing>) -> Subscriber {
+pub fn spawn(
+    config: Config,
+    inputs: mpsc::Sender<Input>,
+    found: mpsc::Sender<Vec<u8>>,
+    mut out: mpsc::UnboundedReceiver<Outgoing>,
+) -> Subscriber {
     let mut options = MqttOptions::new(
         format!("casona-core-{}", uuid::Uuid::now_v7().simple()),
         config.host,
@@ -62,6 +69,11 @@ pub fn spawn(config: Config, inputs: mpsc::Sender<Input>, mut out: mpsc::Unbound
                             tracing::error!(error = %e, "subscribe failed");
                         }
                     });
+                }
+                Ok(Event::Incoming(Packet::Publish(p))) if p.topic == found::TOPIC.as_bytes() => {
+                    if p.payload.len() <= found::MAX_PAYLOAD {
+                        let _ = found.try_send(p.payload.to_vec());
+                    }
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     let topic = String::from_utf8_lossy(&p.topic).into_owned();

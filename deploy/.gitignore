@@ -1,2 +1,3 @@
 secrets/
 mosquitto/passwd
+mosquitto/passwd-discovery

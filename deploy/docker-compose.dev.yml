@@ -1,3 +1,10 @@
+x-announce: &announce
+  image: ghcr.io/mizrael/casona-discovery
+  read_only: true
+  cap_drop: [ALL]
+  user: "1001:1001"
+  volumes: [../plugins/esphome/dev/announce.py:/announce.py:ro]
+
 services:
   sim-node:
     image: ghcr.io/esphome/esphome:2026.10.2
@@ -11,3 +18,13 @@ services:
       "-s", "mac", "00:00:5e:00:53:7a", "-s", "base_temp", "18", "run", "node.yaml", "--no-logs"]
     volumes: [../plugins/esphome/dev:/config]
     networks: [bus]
+
+  sim-node-mdns:
+    <<: *announce
+    network_mode: service:sim-node
+    command: ["python", "/announce.py", "sim-node", "Sim Node", "00:00:5e:00:53:79"]
+
+  sim-node-2-mdns:
+    <<: *announce
+    network_mode: service:sim-node-2
+    command: ["python", "/announce.py", "sim-node-2", "Sim Node 2", "00:00:5e:00:53:7a"]

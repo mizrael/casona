@@ -7,3 +7,4 @@
 - WS `/api/v1/ws`: server sends `snapshot`, `event`, `gap`, `error`; client sends `{"type":"subscribe","entities":[],"devices":[],"events":[]}` (all empty = everything).
 - `PATCH /devices/{id} {name?, room?}` (admin): trimmed, max 64 chars; an empty room clears it. Labels persist in `device_labels` and override the plugin's name. Patches merge with the stored row under one lock, since the hub applies labels asynchronously.
 - Automations (admin only): `GET /automations`, `GET/PUT/DELETE /automations/{id}`; `PUT` returns 201 created or 200 replaced, 400 invalid, 409 over the limit. `enabled` (default true) turns an automation off without deleting it.
+- Found (admin): `GET /found`, `POST /found/{id}/ignore` (204, 404). `POST /plugins/{id}/setup` takes optional `found` and `address`; 404 if that item isn't shown for that plugin, 409 if its address changed or it was already added. WS sends admins `{"type":"found","count":N,"revision":R}` on connect and on change.

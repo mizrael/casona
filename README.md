@@ -11,15 +11,15 @@ echo "<admin password>" | docker compose run --rm -T core user add admin --admin
 docker compose up -d
 ```
 
-Approve a plugin by creating its MQTT user, then start it with its profile:
+The built-in plugins and the `discovery` container start with the stack. Found devices show on the Plugins screen; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`.
+
+Approve any other plugin by creating its MQTT user, then start it with its profile:
 
 ```sh
-./mqtt-user.sh esphome
+./mqtt-user.sh <plugin>
 docker compose kill -s HUP mosquitto
-docker compose --profile esphome up -d
+docker compose --profile <plugin> up -d
 ```
-
-Add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`.
 
 Core serves the web UI and API on https://localhost:8443 (self-signed until you put `cert.pem` and `key.pem` in `/data/tls`). API: `/api/v1`, spec at `/api/v1/openapi.json`.
 
@@ -32,6 +32,6 @@ cargo test
 
 Web UI: `cd web && npm ci && npm run build`, served by core with `CASONA_WEB=web/dist` (types: `npm run gen` after `UPDATE_SCHEMAS=1 cargo test openapi`); checks: `npm run typecheck && npm run lint && npm test`.
 
-Try everything locally: `deploy/dev-seed.sh` builds and starts core, Mosquitto, the esphome plugin and two simulated nodes, then seeds an admin (password in `deploy/secrets/admin_password`), rooms and an automation. Stop with `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile esphome down` in `deploy/`.
+Try everything locally: `deploy/dev-seed.sh` builds and starts core, Mosquitto, discovery, the esphome plugin and two simulated nodes, then seeds an admin (password in `deploy/secrets/admin_password`), one node with a room and an automation; the second node shows up as found. Stop with `docker compose -f docker-compose.yml -f docker-compose.dev.yml down` in `deploy/`.
 
-Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]"`, then `pytest` in each package. A simulated ESPHome node: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile esphome up -d`.
+Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]"`, then `pytest` in each package. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.

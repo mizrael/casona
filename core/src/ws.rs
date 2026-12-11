@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::app::AppState;
-use crate::auth::{self, AuthUser, Credential};
+use crate::auth::{self, AuthUser, Credential, Role};
 use crate::error::{ApiError, ApiResult};
+use crate::found::Count;
 use crate::model::{Device, Entity, Event};
 use crate::state::{Envelope, Snapshot};
 
@@ -68,6 +69,10 @@ enum ServerMessage<'a> {
         event: &'a Event,
     },
     Gap,
+    Found {
+        count: usize,
+        revision: u64,
+    },
     Error {
         message: &'a str,
     },
@@ -85,7 +90,7 @@ pub async fn upgrade(
     }
     Ok(ws
         .max_message_size(64 * 1024)
-        .on_upgrade(move |socket| session(socket, state, user.credential)))
+        .on_upgrade(move |socket| session(socket, state, user)))
 }
 
 fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
@@ -113,7 +118,21 @@ async fn send_snapshot(socket: &mut WebSocket, snapshot: &Snapshot, filter: &Fil
     send(socket, &message).await
 }
 
-async fn session(mut socket: WebSocket, state: AppState, credential: Credential) {
+async fn changed(found: &mut Option<tokio::sync::watch::Receiver<Count>>) -> Count {
+    if let Some(rx) = found
+        && rx.changed().await.is_ok()
+    {
+        return *rx.borrow_and_update();
+    }
+    std::future::pending().await
+}
+
+async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
+    let credential: Credential = user.credential;
+    let mut found = match (&state.found, user.user.role) {
+        (Some(f), Role::Admin) => Some(f.count()),
+        _ => None,
+    };
     let hub = state.hub;
     let mut revalidate = tokio::time::interval(REVALIDATE);
     revalidate.tick().await;
@@ -122,6 +141,12 @@ async fn session(mut socket: WebSocket, state: AppState, credential: Credential)
     let mut floor = snapshot.revision;
     if !send_snapshot(&mut socket, &snapshot, &filter).await {
         return;
+    }
+    if let Some(rx) = found.as_mut() {
+        let Count { count, revision } = *rx.borrow_and_update();
+        if !send(&mut socket, &ServerMessage::Found { count, revision }).await {
+            return;
+        }
     }
     loop {
         tokio::select! {
@@ -143,6 +168,11 @@ async fn session(mut socket: WebSocket, state: AppState, credential: Credential)
                 },
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 Some(Ok(_)) => {}
+            },
+            Count { count, revision } = changed(&mut found) => {
+                if !send(&mut socket, &ServerMessage::Found { count, revision }).await {
+                    return;
+                }
             },
             _ = revalidate.tick() => {
                 if !auth::still_valid(&state.pool, &credential).await {

@@ -27,7 +27,7 @@ const MAX_BUFFERED: usize = 4096;
 const MAX_DEVICES: usize = 1024;
 const MAX_ENTITIES: usize = 256;
 const MAX_TEXT: usize = 256;
-const RESERVED_PLUGINS: [&str; 6] = ["core", "state", "device", "command", "plugin", "user"];
+const RESERVED_PLUGINS: [&str; 7] = ["core", "state", "device", "command", "plugin", "user", "discovery"];
 
 pub fn valid_plugin_id(id: &str) -> bool {
     valid_key(id) && !RESERVED_PLUGINS.contains(&id)
@@ -91,6 +91,7 @@ pub enum Input {
     EntryAdded(Entry),
     EntryRemoved(String),
     List(oneshot::Sender<Vec<PluginInfo>>),
+    Online(oneshot::Sender<Vec<String>>),
     Expired(String),
     Retry(String),
     Shutdown,
@@ -202,6 +203,14 @@ impl Plugins {
     pub async fn list(&self) -> Vec<PluginInfo> {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(Input::List(reply)).await.is_err() {
+            return Vec::new();
+        }
+        rx.await.unwrap_or_default()
+    }
+
+    pub async fn online(&self) -> Vec<String> {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(Input::Online(reply)).await.is_err() {
             return Vec::new();
         }
         rx.await.unwrap_or_default()
@@ -324,6 +333,10 @@ impl Actor {
             Input::EntryRemoved(id) => self.entry_removed(id).await,
             Input::List(reply) => {
                 let _ = reply.send(self.list());
+            }
+            Input::Online(reply) => {
+                let online = self.plugins.keys().filter(|p| self.plugin_up(p)).cloned().collect();
+                let _ = reply.send(online);
             }
             Input::Expired(id) => self.expired(id).await,
             Input::Retry(entry) => {

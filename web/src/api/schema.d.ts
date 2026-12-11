@@ -212,6 +212,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_found"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/found/{id}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ignore_found"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins": {
         parameters: {
             query?: never;
@@ -393,6 +425,17 @@ export interface components {
             data?: Record<string, unknown>;
             type: string;
         };
+        FoundItem: {
+            address: string;
+            /** Format: int64 */
+            id: number;
+            model?: string | null;
+            name: string;
+            plugin: string;
+            prefill: {
+                [key: string]: string;
+            };
+        };
         If: {
             /** Format: double */
             above?: number | null;
@@ -441,6 +484,12 @@ export interface components {
             entry: components["schemas"]["Entry"];
             /** @enum {string} */
             type: "done";
+        };
+        StartSetup: {
+            address?: string | null;
+            data: Record<string, unknown>;
+            /** Format: int64 */
+            found?: number | null;
         };
         StoredAutomation: components["schemas"]["AutomationBody"] & {
             id: string;
@@ -994,6 +1043,50 @@ export interface operations {
             };
         };
     };
+    list_found: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundItem"][];
+                };
+            };
+        };
+    };
+    ignore_found: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_plugins: {
         parameters: {
             query?: never;
@@ -1024,10 +1117,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetupInput"];
+                "application/json": components["schemas"]["StartSetup"];
             };
         };
         responses: {
+            /** @description `found` fills the form from a found item */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1037,6 +1131,12 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

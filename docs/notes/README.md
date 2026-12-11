@@ -7,3 +7,4 @@
 - [plugins](plugins.md): MQTT contract wire format, core plugin actor, entries encryption, approval, esphome mapping
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
 - [web](web.md): Vue SPA serving, generated API types, live store, rooms, wizard limits, dev seed
+- [discovery](discovery.md): discovery container, loopback MQTT listener, found items, validation and limits

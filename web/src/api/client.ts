@@ -13,6 +13,7 @@ export type StoredAutomation = Schemas['StoredAutomation']
 export type PluginInfo = Schemas['PluginInfo']
 export type Entry = Schemas['Entry']
 export type SetupStep = Schemas['SetupStep']
+export type FoundItem = Schemas['FoundItem']
 
 export const api = createClient<paths>({ baseUrl: '/api/v1', credentials: 'same-origin' })
 

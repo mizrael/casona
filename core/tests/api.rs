@@ -799,3 +799,146 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     assert_eq!(body.as_array().unwrap().len(), 1);
     assert!(!body.to_string().contains("\"h\""));
 }
+
+#[tokio::test]
+async fn found_items_are_admin_only_prefill_setup_and_stay_hidden_once_ignored() {
+    use casona::entries::{Entries, MasterKey};
+    use casona::found::Found;
+    use casona::plugins::{Input, Plugins};
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(64);
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx)
+        .await
+        .unwrap();
+    let (found_tx, found_rx) = mpsc::channel(16);
+    let found = Found::spawn(pool.clone(), hub.clone(), plugins.clone(), found_rx);
+    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+        .await
+        .unwrap();
+    auth::create_user(&pool, "bob", "bob-password-12".into(), Role::User)
+        .await
+        .unwrap();
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let router = api::router(
+        AppState::new(pool, hub.clone(), automations)
+            .with_plugins(plugins, entries)
+            .with_found(found),
+        false,
+        None,
+    );
+    let admin = login(&router, "admin", "admin-password-1").await;
+    let bob = login(&router, "bob", "bob-password-12").await;
+    let msg = |topic: &str, payload: Value| Input::Message {
+        topic: topic.into(),
+        payload: match payload {
+            Value::String(s) => s.into_bytes(),
+            v => v.to_string().into_bytes(),
+        },
+    };
+    let announce = |name: &str, mac: &str, ip: &str| {
+        json!({"source": "esphome", "address": ip, "name": name, "id": mac})
+            .to_string()
+            .into_bytes()
+    };
+    found_tx
+        .send(announce("Kitchen", "00:00:5e:00:53:01", "10.0.0.5"))
+        .await
+        .unwrap();
+    found_tx
+        .send(announce("Porch", "00:00:5e:00:53:02", "10.0.0.6"))
+        .await
+        .unwrap();
+    found_tx.send(b"{\"source\":\"esphome\"}".to_vec()).await.unwrap();
+
+    let list = async || call(&router, "GET", "/api/v1/found", Some(&admin), None).await.1;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(list().await, json!([]));
+
+    tx.send(Input::Connected).await.unwrap();
+    tx.send(msg(
+        "hub/plugins/esphome/manifest",
+        json!({"version": "1", "setup": {"type": "object", "required": ["host", "encryption_key"]}}),
+    ))
+    .await
+    .unwrap();
+    tx.send(msg("hub/plugins/esphome/status", json!("online")))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let items = list().await;
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(items[0]["name"], "Kitchen");
+    assert_eq!(items[0]["prefill"], json!({"host": "10.0.0.5"}));
+    assert!(items[0].get("ident").is_none());
+    let kitchen = items[0]["id"].as_i64().unwrap();
+    let porch = items[1]["id"].as_i64().unwrap();
+
+    let (status, _, _) = call(&router, "GET", "/api/v1/found", Some(&bob), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let ignore = format!("/api/v1/found/{porch}/ignore");
+    let (status, _, _) = call(&router, "POST", &ignore, Some(&bob), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = call(&router, "POST", &ignore, Some(&admin), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    found_tx
+        .send(announce("Porch", "00:00:5e:00:53:02", "10.0.0.6"))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(list().await.as_array().unwrap().len(), 1);
+
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        "/api/v1/plugins/esphome/setup",
+        Some(&admin),
+        Some(json!({"data": {"encryption_key": "k"}, "found": porch})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        "/api/v1/plugins/esphome/setup",
+        Some(&admin),
+        Some(json!({"data": {"encryption_key": "k"}, "found": kitchen, "address": "10.0.0.9"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let r = router.clone();
+    let a = admin.clone();
+    let setup = tokio::spawn(async move {
+        call(
+            &r,
+            "POST",
+            "/api/v1/plugins/esphome/setup",
+            Some(&a),
+            Some(json!({"data": {"host": "10.9.9.9", "encryption_key": "k"}, "found": kitchen, "address": "10.0.0.5"})),
+        )
+        .await
+    });
+    let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let req: Value = serde_json::from_slice(&o.payload).unwrap();
+    assert_eq!(req["data"], json!({"host": "10.0.0.5", "encryption_key": "k"}));
+    let id = req["id"].as_str().unwrap();
+    tx.send(msg(
+        &format!("hub/plugins/esphome/reply/{id}"),
+        json!({"type": "done", "title": "Kitchen", "data": {"host": "10.0.0.5"}}),
+    ))
+    .await
+    .unwrap();
+    let (status, _, _) = setup.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list().await, json!([]));
+}

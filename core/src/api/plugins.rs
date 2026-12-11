@@ -48,6 +48,14 @@ pub struct SetupInput {
     pub data: Value,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct StartSetup {
+    #[schema(value_type = Object)]
+    pub data: Value,
+    pub found: Option<i64>,
+    pub address: Option<String>,
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SetupStep {
@@ -68,6 +76,7 @@ async fn step(
     data: Value,
     context: Value,
     first: bool,
+    found: Option<i64>,
 ) -> ApiResult<Json<SetupStep>> {
     let (plugins, entries) = enabled(state)?;
     match plugins.setup(plugin.clone(), data, context, first).await? {
@@ -90,13 +99,27 @@ async fn step(
                     user: admin.0.user.id,
                     context,
                     schema: Arc::new(validator),
+                    found,
                     expires: now + FLOW_TTL,
                 },
             );
             Ok(Json(SetupStep::Form { flow, schema }))
         }
         Reply::Done { title, data } => {
-            let entry = entries.create(&plugin, &title, &data).await?;
+            let claimed = match (found, state.found.as_ref()) {
+                (Some(id), Some(f)) if f.added(id).await? => Some((id, f)),
+                (Some(_), _) => return Err(ApiError::Conflict("already added".into())),
+                _ => None,
+            };
+            let entry = match entries.create(&plugin, &title, &data).await {
+                Ok(entry) => entry,
+                Err(e) => {
+                    if let Some((id, f)) = claimed {
+                        let _ = f.reopen(id).await;
+                    }
+                    return Err(e.into());
+                }
+            };
             plugins.entry_added(entry.clone()).await;
             Ok(Json(SetupStep::Done { entry }))
         }
@@ -105,15 +128,32 @@ async fn step(
     }
 }
 
-#[utoipa::path(post, path = "/plugins/{id}/setup", tag = "plugins", request_body = SetupInput,
-    responses((status = 200, body = SetupStep), (status = 400), (status = 422), (status = 503), (status = 504)))]
+#[utoipa::path(post, path = "/plugins/{id}/setup", tag = "plugins", request_body = StartSetup,
+    responses((status = 200, body = SetupStep, description = "`found` fills the form from a found item"),
+        (status = 400), (status = 404), (status = 422), (status = 503), (status = 504)))]
 async fn start_setup(
     admin: Admin,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(input): Json<SetupInput>,
+    Json(input): Json<StartSetup>,
 ) -> ApiResult<Json<SetupStep>> {
-    step(&state, &admin, id, input.data, Value::Null, true).await
+    let mut data = input.data;
+    if let Some(found) = input.found {
+        let item = crate::api::found::enabled(&state)?
+            .get(found, &id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if input.address.as_deref() != Some(item.address.as_str()) {
+            return Err(ApiError::Conflict("the device's address changed".into()));
+        }
+        let fields = data
+            .as_object_mut()
+            .ok_or_else(|| ApiError::BadRequest("data must be an object".into()))?;
+        for (key, value) in item.prefill {
+            fields.insert(key, Value::String(value));
+        }
+    }
+    step(&state, &admin, id, data, Value::Null, true, input.found).await
 }
 
 #[utoipa::path(post, path = "/setup/{flow}", tag = "plugins", request_body = SetupInput,
@@ -124,11 +164,11 @@ async fn continue_setup(
     Path(flow): Path<String>,
     Json(input): Json<SetupInput>,
 ) -> ApiResult<Json<SetupStep>> {
-    let (plugin, context, schema) = {
+    let (plugin, context, schema, found) = {
         let flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
         match flows.get(&flow) {
             Some(f) if f.user == admin.0.user.id && f.expires > Instant::now() => {
-                (f.plugin.clone(), f.context.clone(), f.schema.clone())
+                (f.plugin.clone(), f.context.clone(), f.schema.clone(), f.found)
             }
             _ => return Err(ApiError::NotFound),
         }
@@ -136,7 +176,7 @@ async fn continue_setup(
     if !schema.is_valid(&input.data) {
         return Err(ApiError::BadRequest("data does not match the setup form".into()));
     }
-    let result = step(&state, &admin, plugin, input.data, context, false).await?;
+    let result = step(&state, &admin, plugin, input.data, context, false, found).await?;
     state.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);
     Ok(result)
 }

@@ -540,6 +540,51 @@
         }
       }
     },
+    "/found": {
+      "get": {
+        "tags": [
+          "found"
+        ],
+        "operationId": "list_found",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FoundItem"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/found/{id}/ignore": {
+      "post": {
+        "tags": [
+          "found"
+        ],
+        "operationId": "ignore_found",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {}
+        }
+      }
+    },
     "/plugins": {
       "get": {
         "tags": [
@@ -582,7 +627,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetupInput"
+                "$ref": "#/components/schemas/StartSetup"
               }
             }
           },
@@ -590,6 +635,7 @@
         },
         "responses": {
           "200": {
+            "description": "`found` fills the form from a found item",
             "content": {
               "application/json": {
                 "schema": {
@@ -599,6 +645,7 @@
             }
           },
           "400": {},
+          "404": {},
           "422": {},
           "503": {},
           "504": {}
@@ -1071,6 +1118,46 @@
           }
         }
       },
+      "FoundItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "plugin",
+          "address",
+          "name",
+          "prefill"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "prefill": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "If": {
         "type": "object",
         "properties": {
@@ -1291,6 +1378,30 @@
             }
           }
         ]
+      },
+      "StartSetup": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data": {
+            "type": "object"
+          },
+          "found": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "StoredAutomation": {
         "allOf": [

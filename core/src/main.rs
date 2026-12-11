@@ -7,6 +7,7 @@ use casona::app::AppState;
 use casona::auth::{self, Role};
 use casona::automations::{Automations, engine};
 use casona::entries::{self, Entries, MasterKey};
+use casona::found::Found;
 use casona::plugins::Plugins;
 use casona::state::Hub;
 use casona::{api, db, history, mqtt, tls};
@@ -145,10 +146,14 @@ async fn serve(
                 user: mqtt.mqtt_user,
                 password,
             };
-            let events = mqtt::spawn(config, inputs_tx.clone(), out_rx);
+            let (found_tx, found_rx) = tokio::sync::mpsc::channel(256);
+            let events = mqtt::spawn(config, inputs_tx.clone(), found_tx, out_rx);
             let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events]);
             let plugins = Plugins::spawn(hub.clone(), entries.clone(), out, inputs_tx, inputs_rx).await?;
-            AppState::new(pool.clone(), hub, automations).with_plugins(plugins, entries)
+            let found = Found::spawn(pool.clone(), hub.clone(), plugins.clone(), found_rx);
+            AppState::new(pool.clone(), hub, automations)
+                .with_plugins(plugins, entries)
+                .with_found(found)
         }
     };
     api::devices::load_labels(&pool, &state.hub).await?;

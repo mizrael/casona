@@ -5,6 +5,7 @@ export type ServerMessage =
   | { type: 'snapshot'; revision: number; devices: Device[]; entities: Entity[] }
   | { type: 'event'; revision: number; event: Event }
   | { type: 'gap' }
+  | { type: 'found'; count: number; revision: number }
   | { type: 'error'; message: string }
 
 export interface LiveState {
@@ -13,10 +14,12 @@ export interface LiveState {
   connected: boolean
   devices: Map<string, Device>
   entities: Map<string, Entity>
+  found: number
+  foundRevision: number
 }
 
 export function emptyState(): LiveState {
-  return { floor: 0, ready: false, connected: false, devices: new Map(), entities: new Map() }
+  return { floor: 0, ready: false, connected: false, devices: new Map(), entities: new Map(), found: 0, foundRevision: 0 }
 }
 
 interface Change<T> {
@@ -34,6 +37,10 @@ export function applyMessage(state: LiveState, message: ServerMessage): void {
       return
     case 'gap':
       state.ready = false
+      return
+    case 'found':
+      state.found = message.count
+      state.foundRevision = message.revision
       return
     case 'event': {
       if (message.revision <= state.floor) return

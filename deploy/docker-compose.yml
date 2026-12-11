@@ -28,11 +28,25 @@ services:
     user: "1883:1883"
     restart: unless-stopped
     volumes: [./mosquitto:/mosquitto/config:ro, mosquitto-data:/mosquitto/data]
+    ports: ["127.0.0.1:1884:1884"]
     networks: [bus]
+
+  discovery:
+    <<: *hardened
+    image: ghcr.io/mizrael/casona-discovery
+    build:
+      context: ../plugins
+      dockerfile: discovery/Dockerfile
+    restart: unless-stopped
+    user: "1001:1001"
+    network_mode: host
+    secrets:
+      - source: mqtt_discovery_password
+        target: mqtt_password
+    depends_on: [mosquitto]
 
   esphome:
     <<: *hardened
-    profiles: [esphome]
     image: ghcr.io/mizrael/casona-plugin-esphome
     build:
       context: ../plugins
@@ -52,6 +66,8 @@ secrets:
     file: ./secrets/master_key
   mqtt_core_password:
     file: ./secrets/mqtt_core_password
+  mqtt_discovery_password:
+    file: ./secrets/mqtt_discovery_password
   mqtt_esphome_password:
     file: ./secrets/mqtt_esphome_password
 

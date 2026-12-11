@@ -1,5 +1,6 @@
 user core
 topic readwrite hub/plugins/#
 topic write hub/events/#
+topic read hub/discovery/found
 
 pattern readwrite hub/plugins/%u/#

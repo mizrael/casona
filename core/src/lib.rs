@@ -6,6 +6,7 @@ pub mod contract;
 pub mod db;
 pub mod entries;
 pub mod error;
+pub mod found;
 pub mod history;
 pub mod model;
 pub mod mqtt;

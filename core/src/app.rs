@@ -7,6 +7,7 @@ use sqlx::SqlitePool;
 use crate::auth::RateLimiter;
 use crate::automations::Automations;
 use crate::entries::Entries;
+use crate::found::Found;
 use crate::plugins::Plugins;
 use crate::state::Hub;
 
@@ -18,6 +19,7 @@ pub struct AppState {
     pub login_limit: Arc<RateLimiter>,
     pub token_limit: Arc<RateLimiter>,
     pub plugins: Option<(Plugins, Entries)>,
+    pub found: Option<Found>,
     pub flows: Arc<Mutex<HashMap<String, Flow>>>,
     pub labels: Arc<tokio::sync::Mutex<()>>,
 }
@@ -27,6 +29,7 @@ pub struct Flow {
     pub user: i64,
     pub context: serde_json::Value,
     pub schema: Arc<jsonschema::Validator>,
+    pub found: Option<i64>,
     pub expires: Instant,
 }
 
@@ -39,6 +42,7 @@ impl AppState {
             login_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             plugins: None,
+            found: None,
             flows: Arc::default(),
             labels: Arc::default(),
         }
@@ -46,6 +50,11 @@ impl AppState {
 
     pub fn with_plugins(mut self, plugins: Plugins, entries: Entries) -> Self {
         self.plugins = Some((plugins, entries));
+        self
+    }
+
+    pub fn with_found(mut self, found: Found) -> Self {
+        self.found = Some(found);
         self
     }
 }

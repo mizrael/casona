@@ -43,7 +43,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - Messages or events for an entry core doesn't know get a `stop` (one in flight per entry), so entries deleted while the plugin was offline are stopped when it speaks again.
 - Device `available` is derived: true when any of its entities is available.
 - Limits: 256 KiB MQTT packets (Mosquitto `max_packet_size`, advertised by core), 1024 devices x 256 entities per entry, 64 KiB entry data, request ids `[A-Za-z0-9_-]{1,64}`, `entry/update` expiry at most 1 h ahead. Plugin schemas compile with the linear-time `regex` engine.
-- Plugin ids `core`, `state`, `device`, `command`, `plugin`, `user` are reserved so plugin events can't impersonate core event types.
+- Plugin ids `core`, `state`, `device`, `command`, `plugin`, `user`, `discovery` are reserved so plugin events can't impersonate core event types.
 - Mosquitto `use_username_as_clientid` stops one account evicting another's session.
 - Every retained `online` restarts the plugin's entries; `offline`, an empty status or losing the broker marks them down.
 - A command's request id is its `command.sent` event id; `state` carrying it gets that id as `cause` for 60 s.
@@ -56,9 +56,9 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 
 ## Approval and deploy
 
-- `deploy/init.sh` creates the master key and core's MQTT user; `deploy/mqtt-user.sh <plugin>` creates a plugin's user and password secret. That is the approval. Then `docker compose kill -s HUP mosquitto` to reload, and enable the plugin's compose profile.
+- `deploy/init.sh` creates the master key and the MQTT users of core, discovery and the built-in plugins, which run in the default stack. For any other plugin, `deploy/mqtt-user.sh <plugin>` creates its user and password secret. That is the approval. Then `docker compose kill -s HUP mosquitto` to reload, and enable the plugin's compose profile.
 - Secrets are 0644 inside a 0700 `deploy/secrets/`: compose bind-mounts them unchanged and containers run as other uids.
-- Plugins run under compose profiles, so an unapproved plugin (no secret file) is never started.
+- Third-party plugins run under compose profiles, so an unapproved plugin (no secret file) is never started.
 - ESPHome: `docker-compose.dev.yml` runs a simulated `host`-platform node (`plugins/esphome/dev/node.yaml`) with `SIM_NODE_KEY`.
 - esphome maps sensor, binary_sensor, switch, light (on/off) and button; ESPHome `event` entities become `esphome.event {entity, event_type}`. Climate is not mapped yet.
 - On a first start with the node unreachable the plugin replies `error` (core retries); after a successful connect, a lost node shows as unavailable entities.
