@@ -27,6 +27,12 @@ pub struct Device {
     pub available: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Label {
+    pub name: Option<String>,
+    pub room: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Entity {
     pub id: String,
@@ -34,7 +40,7 @@ pub struct Entity {
     pub key: String,
     pub kind: Kind,
     pub name: String,
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     pub state: Value,
     pub unit: Option<String>,
     pub available: bool,

@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { Entity } from '../api/client'
+import { command } from '../commands'
+import { MODE_ICONS, MODE_LABELS, MODES, number, setpointsFor, type Mode, type Setpoint, type Thermostat } from '../kinds'
+import Icon from './Icon.vue'
+import Stepper from './Stepper.vue'
+
+const props = defineProps<{ entity: Entity }>()
+const state = computed(() => props.entity.state as Thermostat | null)
+const unit = computed(() => state.value?.unit ?? '°C')
+const mode = computed<Mode>(() => state.value?.mode ?? 'off')
+const shown = computed(() => setpointsFor(mode.value))
+const draft = ref<Record<Setpoint, number>>({ heat: 20, cool: 24 })
+let timer: ReturnType<typeof setTimeout> | undefined
+let editing = false
+const dirty = new Set<Setpoint>()
+
+watch(
+  state,
+  (s) => {
+    if (editing || !s) return
+    if (typeof s.heat_setpoint === 'number') draft.value.heat = s.heat_setpoint
+    if (typeof s.cool_setpoint === 'number') draft.value.cool = s.cool_setpoint
+  },
+  { immediate: true },
+)
+
+function setpoint(which: Setpoint, value: number) {
+  draft.value[which] = value
+  dirty.add(which)
+  editing = true
+  clearTimeout(timer)
+  timer = setTimeout(async () => {
+    const data = Object.fromEntries([...dirty].map((s) => [s, draft.value[s]]))
+    dirty.clear()
+    await command(props.entity.id, 'set_setpoints', data)
+    editing = false
+  }, 800)
+}
+
+onBeforeUnmount(() => clearTimeout(timer))
+
+const COLORS: Record<Setpoint, string> = { heat: 'var(--heat)', cool: 'var(--cool)' }
+const LABELS: Record<Setpoint, string> = { heat: 'Heat to', cool: 'Cool to' }
+</script>
+
+<template>
+  <section class="card hero" aria-label="Thermostat">
+    <div class="now">{{ number(state?.current) }}<small>{{ unit }}</small></div>
+    <div v-for="s in shown" :key="s" class="setpoint">
+      <span :class="['target', s]"><Icon :name="s === 'heat' ? 'flame' : 'snow'" /><span class="sr">{{ LABELS[s] }}</span></span>
+      <Stepper :model-value="draft[s]" unit="°" :label="LABELS[s]" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
+    </div>
+    <div class="seg mode" role="group" aria-label="Mode">
+      <button
+        v-for="m in MODES"
+        :key="m"
+        type="button"
+        :aria-pressed="mode === m"
+        :disabled="!entity.available"
+        @click="command(entity.id, 'set_mode', { mode: m })"
+      >
+        <Icon :name="MODE_ICONS[m]" />{{ MODE_LABELS[m] }}
+      </button>
+    </div>
+  </section>
+</template>

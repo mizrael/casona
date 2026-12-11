@@ -23,6 +23,13 @@ pub struct AutomationBody {
     #[serde(rename = "do")]
     #[schema(rename = "do")]
     pub steps: Vec<Do>,
+    #[serde(default = "enabled")]
+    #[schema(default = true)]
+    pub enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, ToSchema)]
@@ -37,7 +44,7 @@ pub struct When {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub below: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
+    #[schema(value_type = Option<Value>)]
     pub to: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
@@ -60,7 +67,7 @@ pub struct If {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub below: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
+    #[schema(value_type = Option<Value>)]
     pub to: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<TimeRange>,
@@ -568,7 +575,8 @@ mod tests {
 
     #[test]
     fn body_round_trips_without_nulls() {
-        let raw = json!({ "when": { "event": "user.x", "data": { "a": 1 } }, "do": [{ "wait": 2.0 }] });
+        let raw =
+            json!({ "when": { "event": "user.x", "data": { "a": 1 } }, "do": [{ "wait": 2.0 }], "enabled": false });
         let body: AutomationBody = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(serde_json::to_value(&body).unwrap(), raw);
     }

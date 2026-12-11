@@ -8,7 +8,9 @@ services:
   core:
     <<: *hardened
     image: ghcr.io/mizrael/casona-core
-    build: ../core
+    build:
+      context: ..
+      dockerfile: core/Dockerfile
     restart: unless-stopped
     ports: ["8443:8443"]
     volumes: [core-data:/data]

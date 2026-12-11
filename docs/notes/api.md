@@ -5,5 +5,5 @@
 - Setup wizard (admin): `POST /plugins/{id}/setup {data}` then `POST /setup/{flow} {data}` until `done`; `GET /plugins`, `GET /entries`, `DELETE /entries/{id}`.
 - `POST /events` accepts only `user.<key>` types; source is `user:<id>`; `data` is capped at 16 KiB so a history page stays bounded.
 - WS `/api/v1/ws`: server sends `snapshot`, `event`, `gap`, `error`; client sends `{"type":"subscribe","entities":[],"devices":[],"events":[]}` (all empty = everything).
-- Device rename (`name`, `room`) is deferred until devices exist (M2).
-- Automations (admin only): `GET /automations`, `GET/PUT/DELETE /automations/{id}`; `PUT` returns 201 created or 200 replaced, 400 invalid, 409 over the limit.
+- `PATCH /devices/{id} {name?, room?}` (admin): trimmed, max 64 chars; an empty room clears it. Labels persist in `device_labels` and override the plugin's name. Patches merge with the stored row under one lock, since the hub applies labels asynchronously.
+- Automations (admin only): `GET /automations`, `GET/PUT/DELETE /automations/{id}`; `PUT` returns 201 created or 200 replaced, 400 invalid, 409 over the limit. `enabled` (default true) turns an automation off without deleting it.

@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 
-use crate::model::{DEVICE_CHANGED, Device, Entity, Event, MAX_DEPTH, STATE_CHANGED, new_event};
+use crate::model::{DEVICE_CHANGED, Device, Entity, Event, Label, MAX_DEPTH, STATE_CHANGED, new_event};
 
 #[derive(Debug)]
 pub enum Update {
@@ -30,6 +30,10 @@ pub enum Update {
         entry: String,
     },
     Fire(Event),
+    Label {
+        device: String,
+        label: Label,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -37,6 +41,7 @@ pub struct Snapshot {
     pub revision: u64,
     pub devices: BTreeMap<String, Device>,
     pub entities: BTreeMap<String, Entity>,
+    pub labels: HashMap<String, Label>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -178,6 +183,7 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
         } => set_state(state, &entity, value, available, cause, depth),
         Update::ReplaceEntry { entry, devices } => replace_entry(state, &entry, devices),
         Update::EntryDown { entry } => entry_down(state, &entry),
+        Update::Label { device, label } => set_label(state, device, label),
         Update::Fire(event) => {
             if event.depth > MAX_DEPTH {
                 tracing::warn!(kind = %event.kind, depth = event.depth, "event chain too deep, dropped");
@@ -202,7 +208,28 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
         .collect()
 }
 
-fn upsert_device(state: &mut Snapshot, device: Device, entities: Vec<Entity>) -> Vec<Event> {
+fn set_label(state: &mut Snapshot, device: String, label: Label) -> Vec<Event> {
+    state.labels.insert(device.clone(), label);
+    let Some(current) = state.devices.get(&device).cloned() else {
+        return Vec::new();
+    };
+    let prefix = format!("{device}.");
+    let entities = state
+        .entities
+        .range(prefix.clone()..)
+        .take_while(|(k, _)| k.starts_with(&prefix))
+        .map(|(_, e)| e.clone())
+        .collect();
+    upsert_device(state, current, entities)
+}
+
+fn upsert_device(state: &mut Snapshot, mut device: Device, entities: Vec<Entity>) -> Vec<Event> {
+    if let Some(label) = state.labels.get(&device.id) {
+        if let Some(name) = &label.name {
+            device.name = name.clone();
+        }
+        device.room = label.room.clone();
+    }
     let plugin = device.plugin.clone();
     let mut events = Vec::new();
     let old_device = state.devices.insert(device.id.clone(), device.clone());

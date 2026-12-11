@@ -1,12 +1,16 @@
 substitutions:
   api_key: ""
-
-esphome:
   name: sim-node
   friendly_name: Sim Node
+  mac: "00:00:5e:00:53:79"
+  base_temp: "21"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
 
 host:
-  mac_address: "00:00:5e:00:53:79"
+  mac_address: ${mac}
 
 logger:
 
@@ -21,6 +25,14 @@ sensor:
       static float count = 0;
       return count++;
     update_interval: 3s
+  - platform: template
+    name: Temperature
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    lambda: |-
+      return ${base_temp} + 1.5 * sin(millis() / 120000.0);
+    update_interval: 10s
 
 binary_sensor:
   - platform: template

@@ -1,18 +1,24 @@
 use axum::Json;
 use axum::extract::{Path, State};
+use serde::Deserialize;
+use sqlx::SqlitePool;
+use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::app::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{Admin, AuthUser};
 use crate::contract::Reply;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{Device, Entity};
+use crate::model::{Device, Entity, Label};
+use crate::state::{Hub, Update};
+
+const MAX_LABEL: usize = 64;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_devices))
-        .routes(routes!(get_device))
+        .routes(routes!(get_device, patch_device))
         .routes(routes!(list_entities))
         .routes(routes!(get_entity))
         .routes(routes!(send_command))
@@ -30,6 +36,84 @@ async fn get_device(_: AuthUser, State(state): State<AppState>, Path(id): Path<S
         .read(|s| s.devices.get(&id).cloned())
         .map(Json)
         .ok_or(ApiError::NotFound)
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DevicePatch {
+    pub name: Option<String>,
+    #[schema(nullable = false)]
+    pub room: Option<String>,
+}
+
+fn label_text(value: &str, what: &str) -> ApiResult<Option<String>> {
+    let value = value.trim();
+    if value.chars().count() > MAX_LABEL || value.chars().any(char::is_control) {
+        return Err(ApiError::BadRequest(format!(
+            "{what}: at most {MAX_LABEL} characters, no control characters"
+        )));
+    }
+    Ok((!value.is_empty()).then(|| value.to_owned()))
+}
+
+#[utoipa::path(patch, path = "/devices/{id}", tag = "devices", request_body = DevicePatch,
+    responses((status = 200, body = Device, description = "An empty room clears it"), (status = 400), (status = 403), (status = 404)))]
+async fn patch_device(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(patch): Json<DevicePatch>,
+) -> ApiResult<Json<Device>> {
+    let _serial = state.labels.lock().await;
+    let mut device = state
+        .hub
+        .read(|s| s.devices.get(&id).cloned())
+        .ok_or(ApiError::NotFound)?;
+    let stored: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT name, room FROM device_labels WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let mut label = stored.map(|(name, room)| Label { name, room }).unwrap_or(Label {
+        name: None,
+        room: device.room.clone(),
+    });
+    if let Some(name) = &patch.name {
+        label.name = Some(label_text(name, "name")?.ok_or_else(|| ApiError::BadRequest("name is empty".into()))?);
+    }
+    if let Some(room) = &patch.room {
+        label.room = label_text(room, "room")?;
+    }
+    if let Some(name) = &label.name {
+        device.name = name.clone();
+    }
+    device.room = label.room.clone();
+    sqlx::query(
+        "INSERT INTO device_labels (id, name, room) VALUES (?, ?, ?) \
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room",
+    )
+    .bind(&id)
+    .bind(&label.name)
+    .bind(&label.room)
+    .execute(&state.pool)
+    .await?;
+    state.hub.send(Update::Label { device: id, label }).await?;
+    Ok(Json(device))
+}
+
+pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
+    let rows: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, name, room FROM device_labels")
+            .fetch_all(pool)
+            .await?;
+    for (device, name, room) in rows {
+        hub.send(Update::Label {
+            device,
+            label: Label { name, room },
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 #[utoipa::path(get, path = "/entities", tag = "entities", responses((status = 200, body = Vec<Entity>)))]

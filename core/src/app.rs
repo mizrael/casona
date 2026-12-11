@@ -19,6 +19,7 @@ pub struct AppState {
     pub token_limit: Arc<RateLimiter>,
     pub plugins: Option<(Plugins, Entries)>,
     pub flows: Arc<Mutex<HashMap<String, Flow>>>,
+    pub labels: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub struct Flow {
@@ -39,6 +40,7 @@ impl AppState {
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             plugins: None,
             flows: Arc::default(),
+            labels: Arc::default(),
         }
     }
 

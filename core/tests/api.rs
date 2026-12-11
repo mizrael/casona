@@ -36,7 +36,7 @@ async fn setup() -> TestHub {
     auth::create_user(&pool, "bob", "bob-password-12".into(), Role::User)
         .await
         .unwrap();
-    let router = api::router(state.clone(), false);
+    let router = api::router(state.clone(), false, None);
     TestHub {
         state,
         router,
@@ -283,6 +283,109 @@ async fn devices_entities_and_commands() {
 }
 
 #[tokio::test]
+async fn device_labels_rename_and_move_and_survive_plugin_updates() {
+    let t = setup().await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let entity = add_device(&t.state.hub).await;
+    let uri = format!("/api/v1/devices/{}", entity.device);
+    let patch = json!({ "name": " Heater ", "room": "Kitchen" });
+
+    assert_eq!(
+        call(&t.router, "PATCH", &uri, Some(&bob), Some(patch.clone())).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for bad in [
+        json!({ "name": "" }),
+        json!({ "room": "x".repeat(65) }),
+        json!({ "colour": "red" }),
+    ] {
+        assert!(
+            call(&t.router, "PATCH", &uri, Some(&admin), Some(bad))
+                .await
+                .0
+                .is_client_error()
+        );
+    }
+    let (status, got, _) = call(&t.router, "PATCH", &uri, Some(&admin), Some(patch)).await;
+    assert_eq!(
+        (status, got["name"].clone(), got["room"].clone()),
+        (StatusCode::OK, json!("Heater"), json!("Kitchen"))
+    );
+
+    let mut device = t.state.hub.read(|s| s.devices[&entity.device].clone());
+    device.name = "Living room".into();
+    device.room = None;
+    t.state
+        .hub
+        .send(Update::UpsertDevice {
+            device,
+            entities: vec![entity.clone()],
+        })
+        .await
+        .unwrap();
+    let mut got = Value::Null;
+    for _ in 0..100 {
+        got = call(&t.router, "GET", &uri, Some(&bob), None).await.1;
+        if got["name"] == "Heater" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        (got["name"].clone(), got["room"].clone()),
+        (json!("Heater"), json!("Kitchen"))
+    );
+
+    call(&t.router, "PATCH", &uri, Some(&admin), Some(json!({ "room": "" }))).await;
+    let hub = Hub::spawn(Vec::new());
+    api::devices::load_labels(&t.state.pool, &hub).await.unwrap();
+    add_device(&hub).await;
+    let device = hub.read(|s| s.devices[&entity.device].clone());
+    assert_eq!((device.name.as_str(), device.room), ("Heater", None));
+}
+
+#[tokio::test]
+async fn spa_is_served_with_fallback_and_api_404s_stay_json() {
+    let t = setup().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "<!doctype html>app").unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    std::fs::write(dir.path().join("assets/a.js"), "1").unwrap();
+    let router = api::router(t.state.clone(), false, Some(dir.path()));
+    let get = |uri: &'static str| {
+        let router = router.clone();
+        async move {
+            router
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    let res = get("/automations/new").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
+    assert!(
+        res.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("script-src 'self'")
+    );
+    let res = get("/assets/a.js").await;
+    assert!(
+        res.headers()[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    for uri in ["/assets/gone.js", "/api/v1/nope"] {
+        let res = get(uri).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    }
+}
+
+#[tokio::test]
 async fn user_events_are_fired_and_recorded() {
     let t = setup().await;
     let bob = login(&t.router, "bob", "bob-password-12").await;
@@ -390,7 +493,10 @@ async fn automations_are_admin_only_validated_and_run() {
         StatusCode::OK
     );
     let (_, list, _) = call(&t.router, "GET", "/api/v1/automations", Some(&admin), None).await;
-    assert_eq!(list, json!([{ "id": "ring", "when": body["when"], "do": body["do"] }]));
+    assert_eq!(
+        list,
+        json!([{ "id": "ring", "when": body["when"], "do": body["do"], "enabled": true }])
+    );
     let reloaded = Automations::load(t.state.pool.clone()).await.unwrap();
     assert_eq!(reloaded.list().await.len(), 1);
 
@@ -414,6 +520,24 @@ async fn automations_are_admin_only_validated_and_run() {
     }
     assert_eq!(rang["source"], "automation:ring");
     assert_eq!(rang["depth"], 1);
+
+    let mut off = body.clone();
+    off["enabled"] = json!(false);
+    assert_eq!(
+        call(&t.router, "PUT", uri, Some(&admin), Some(off)).await.0,
+        StatusCode::OK
+    );
+    call(
+        &t.router,
+        "POST",
+        "/api/v1/events",
+        Some(&bob),
+        Some(json!({ "type": "user.ring" })),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let (_, events, _) = call(&t.router, "GET", "/api/v1/events?type=user.rang", Some(&bob), None).await;
+    assert_eq!(events.as_array().unwrap().len(), 1);
 
     assert_eq!(
         call(&t.router, "DELETE", uri, Some(&admin), None).await.0,
@@ -544,6 +668,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let router = api::router(
         AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries),
         false,
+        None,
     );
     let admin = login(&router, "admin", "admin-password-1").await;
     let msg = |topic: &str, payload: Value| Input::Message {

@@ -48,7 +48,7 @@ impl Automations {
                 Err(error) => tracing::error!(automation = %id, error, "invalid automation skipped"),
             }
         }
-        let index = Index::build(entries.values().map(|(_, a)| a));
+        let index = Index::build(entries.values().filter(|(b, _)| b.enabled).map(|(_, a)| a));
         tracing::info!(count = entries.len(), "automations loaded");
         Ok(Automations {
             pool,
@@ -105,7 +105,8 @@ impl Automations {
     }
 
     fn publish(&self, entries: &Entries) {
-        self.index
-            .send_replace(Arc::new(Index::build(entries.values().map(|(_, a)| a))));
+        self.index.send_replace(Arc::new(Index::build(
+            entries.values().filter(|(b, _)| b.enabled).map(|(_, a)| a),
+        )));
     }
 }

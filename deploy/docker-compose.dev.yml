@@ -4,3 +4,10 @@ services:
     command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "run", "node.yaml", "--no-logs"]
     volumes: [../plugins/esphome/dev:/config]
     networks: [bus]
+
+  sim-node-2:
+    image: ghcr.io/esphome/esphome:2026.10.2
+    command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "-s", "name", "sim-node-2", "-s", "friendly_name", "Sim Node 2",
+      "-s", "mac", "00:00:5e:00:53:7a", "-s", "base_temp", "18", "run", "node.yaml", "--no-logs"]
+    volumes: [../plugins/esphome/dev:/config]
+    networks: [bus]

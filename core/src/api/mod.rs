@@ -1,17 +1,24 @@
 mod auth;
 mod automations;
-mod devices;
+pub mod devices;
 mod events;
 mod plugins;
 mod users;
 
+use std::path::Path;
+
 use axum::Json;
 use axum::Router;
+use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::http::header::{
-    CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
+    X_FRAME_OPTIONS,
 };
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::get;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -60,19 +67,25 @@ fn api() -> OpenApiRouter<AppState> {
         .merge(users::router())
 }
 
-pub fn router(state: AppState, hsts: bool) -> Router {
+pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
     let (api, doc) = api().split_for_parts();
     let api = api
         .route("/ws", get(crate::ws::upgrade))
         .route("/openapi.json", get(move || async move { Json(doc) }))
         .fallback(|| async { ApiError::NotFound });
-    let router = Router::new()
-        .nest("/api/v1", api)
-        .fallback(|| async { ApiError::NotFound })
+    let router = Router::new().nest("/api/v1", api);
+    let router = match web {
+        Some(dir) => router
+            .nest_service("/assets", ServeDir::new(dir.join("assets")))
+            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")))),
+        None => router.fallback(|| async { ApiError::NotFound }),
+    };
+    let router = router
         .with_state(state)
+        .layer(middleware::from_fn(cache_control))
         .layer(header(
             CONTENT_SECURITY_POLICY,
-            "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         ))
         .layer(header(X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(header(X_FRAME_OPTIONS, "DENY"))
@@ -84,6 +97,46 @@ pub fn router(state: AppState, hsts: bool) -> Router {
     }
 }
 
+async fn cache_control(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let value = if path.starts_with("/api/") {
+        "no-store"
+    } else if path.starts_with("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let mut res = next.run(req).await;
+    if !res.status().is_success() && value.contains("immutable") {
+        res.headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return res;
+    }
+    res.headers_mut()
+        .entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static(value));
+    res
+}
+
 fn header(name: axum::http::HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
     SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn openapi_file_is_current() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/openapi.json");
+        let text = serde_json::to_string_pretty(&super::openapi()).unwrap() + "\n";
+        if std::env::var_os("UPDATE_SCHEMAS").is_some() {
+            std::fs::write(&path, text).unwrap();
+        } else {
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap_or_default(),
+                text,
+                "{} is stale; run UPDATE_SCHEMAS=1 cargo test openapi",
+                path.display()
+            );
+        }
+    }
 }

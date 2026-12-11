@@ -725,7 +725,6 @@ impl Actor {
             if let Some(s) = info.secrets {
                 secrets.push((id.clone(), s));
             }
-            let room = self.hub.read(|s| s.devices.get(&id).and_then(|d| d.room.clone()));
             devices.push((
                 Device {
                     id,
@@ -733,7 +732,7 @@ impl Actor {
                     entry: msg.entry.clone(),
                     key: info.key,
                     name: info.name,
-                    room,
+                    room: None,
                     model: info.model,
                     manufacturer: info.manufacturer,
                     available: true,

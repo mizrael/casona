@@ -28,6 +28,8 @@ enum Command {
         listen: SocketAddr,
         #[arg(long, env = "CASONA_HISTORY_DAYS", default_value_t = 10)]
         history_days: u32,
+        #[arg(long, env = "CASONA_WEB")]
+        web: Option<PathBuf>,
         #[command(flatten)]
         mqtt: MqttArgs,
     },
@@ -84,8 +86,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve {
             listen,
             history_days,
+            web,
             mqtt,
-        } => serve(cli.data, pool, listen, history_days, mqtt).await,
+        } => serve(cli.data, pool, listen, history_days, web, mqtt).await,
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
             println!("backup written to {}", file.display());
@@ -113,6 +116,7 @@ async fn serve(
     pool: sqlx::SqlitePool,
     listen: SocketAddr,
     history_days: u32,
+    web: Option<PathBuf>,
     mqtt: MqttArgs,
 ) -> anyhow::Result<()> {
     let (writer, history_task) = history::spawn_writer(pool.clone());
@@ -147,6 +151,7 @@ async fn serve(
             AppState::new(pool.clone(), hub, automations).with_plugins(plugins, entries)
         }
     };
+    api::devices::load_labels(&pool, &state.hub).await?;
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());
     engine::spawn(
         dispatcher_rx,
@@ -154,7 +159,7 @@ async fn serve(
         state.hub.clone(),
         plugins.clone(),
     );
-    let router = api::router(state, tls.user_supplied);
+    let router = api::router(state, tls.user_supplied, web.as_deref());
 
     let handle = axum_server::Handle::new();
     tokio::spawn(shutdown(handle.clone()));
