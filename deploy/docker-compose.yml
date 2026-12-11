@@ -8,6 +8,7 @@ services:
   core:
     <<: *hardened
     image: ghcr.io/mizrael/casona-core
+    pull_policy: build
     build:
       context: ..
       dockerfile: core/Dockerfile
@@ -25,7 +26,7 @@ services:
 
   mosquitto:
     <<: *hardened
-    image: eclipse-mosquitto:2
+    image: eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
     user: "1883:1883"
     restart: unless-stopped
     volumes: [./mosquitto:/mosquitto/config:ro, mosquitto-data:/mosquitto/data]
@@ -48,6 +49,7 @@ services:
   discovery:
     <<: *hardened
     image: ghcr.io/mizrael/casona-discovery
+    pull_policy: build
     build:
       context: ../plugins
       dockerfile: discovery/Dockerfile
@@ -62,6 +64,7 @@ services:
   esphome:
     <<: *hardened
     image: ghcr.io/mizrael/casona-plugin-esphome
+    pull_policy: build
     build:
       context: ../plugins
       dockerfile: esphome/Dockerfile
@@ -78,6 +81,7 @@ services:
   mysa:
     <<: *hardened
     image: ghcr.io/mizrael/casona-plugin-mysa
+    pull_policy: build
     build:
       context: ../plugins
       dockerfile: mysa/Dockerfile
@@ -94,6 +98,7 @@ services:
   resideo:
     <<: *hardened
     image: ghcr.io/mizrael/casona-plugin-resideo
+    pull_policy: build
     build:
       context: ../plugins
       dockerfile: resideo/Dockerfile
@@ -110,6 +115,7 @@ services:
   tapo:
     <<: *hardened
     image: ghcr.io/mizrael/casona-plugin-tapo
+    pull_policy: build
     build:
       context: ../plugins
       dockerfile: tapo/Dockerfile

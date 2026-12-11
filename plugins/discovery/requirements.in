@@ -1,0 +1,4 @@
+aiomqtt>=2.5,<3
+zeroconf==0.154.1
+python-kasa==0.13.0
+defusedxml==0.7.1

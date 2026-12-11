@@ -1,0 +1,12 @@
+# Dependencies
+
+- Bar: a third-party dependency must be maintained (release or commit in the last 12 months, not archived or deprecated), have no open advisory for the pinned version, and carry a known licence. Check before adding one.
+- Rust: `core/Cargo.lock`, built with `--locked`. CI runs `cargo audit` (prebuilt cargo-audit via `taiki-e/install-action`, sha256-checked).
+- Python images: each plugin has `requirements.in` (direct deps, kept in step with `pyproject.toml`) and a hash-locked `requirements.txt`. Re-lock on Linux: `docker run --rm -v "$PWD/plugins":/p -w /p python:3.13-slim sh -c 'pip install pip-tools==7.7.0 && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-header -o <plugin>/requirements.txt <plugin>/requirements.in'`.
+- The build stage installs hatchling from the hash-locked `plugins/build-requirements.txt` and builds wheels with `--no-build-isolation`, so pip never fetches an unpinned build backend. The runtime stage installs the wheels with `--no-deps`, then `pip check` fails the build if `pyproject.toml` and `requirements.in` drift.
+- Python runtime images run `apt-get upgrade`: Debian fixes OpenSSL and other packages before the python image is rebuilt. Base image digest stays pinned.
+- Node plugins (`plugins/` npm workspace): exact versions in each `package.json`, `package-lock.json` with integrity hashes, `npm ci --ignore-scripts`.
+- CI audits: `cargo audit`, `pip-audit --require-hashes` once per lock (locks pin different versions, e.g. httpx), `npm audit --omit=dev --audit-level=high` for `web/` and `plugins/`. CI also runs weekly (Monday 06:00 UTC) to catch new advisories against unchanged locks.
+- Images: every `FROM` and third-party compose `image:` is pinned by tag and digest. First-party services set `pull_policy: build`, so compose builds from the pinned Dockerfiles instead of pulling the mutable `ghcr.io/mizrael/*` tags. Bump with `docker buildx imagetools inspect <image:tag>`.
+- Actions are pinned to commit SHAs: checkout v4.4.0, setup-python v5.6.0, setup-node v4.4.0, rust-cache v2.9.3, install-action v2.91.0, dtolnay/rust-toolchain master (toolchain `stable`). `persist-credentials: false` on checkout.
+- Known gaps to revisit: python-kasa is GPL-3.0 (discovery, and pytapo depends on it); defusedxml has had no release since 2021; go2rtc and mosquitto upstream images carry fixed-upstream OS CVEs until rebuilt; mysa pulls uuid 8.3.2 (GHSA-w5hq-g745-h8pq, moderate, only `v4()` is called, unaffected) through mysa-js-sdk and aws-iot-device-sdk-v2.

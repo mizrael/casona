@@ -7,13 +7,13 @@ x-announce: &announce
 
 services:
   sim-node:
-    image: ghcr.io/esphome/esphome:2026.10.2
+    image: ghcr.io/esphome/esphome:2026.10.2@sha256:4a918585150e95e7675be84a347384ff308fde1bd32d0e4472666e1252cc0e8f
     command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "run", "node.yaml", "--no-logs"]
     volumes: [../plugins/esphome/dev:/config]
     networks: [bus]
 
   sim-node-2:
-    image: ghcr.io/esphome/esphome:2026.10.2
+    image: ghcr.io/esphome/esphome:2026.10.2@sha256:4a918585150e95e7675be84a347384ff308fde1bd32d0e4472666e1252cc0e8f
     command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "-s", "name", "sim-node-2", "-s", "friendly_name", "Sim Node 2",
       "-s", "mac", "00:00:5e:00:53:7a", "-s", "base_temp", "18", "run", "node.yaml", "--no-logs"]
     volumes: [../plugins/esphome/dev:/config]
@@ -30,7 +30,7 @@ services:
     command: ["python", "/announce.py", "sim-node-2", "Sim Node 2", "00:00:5e:00:53:7a"]
 
   fake-resideo:
-    image: python:3.13
+    image: python:3.13.18@sha256:80f8a540be36b8fb1251fea043e42ce01539c45232e5d7b032d79f9b0dcb3efc
     command: ["sh", "-c", "openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=fake-resideo -addext subjectAltName=DNS:fake-resideo -keyout /tmp/key.pem -out /certs/fake.pem 2>/dev/null && exec python -u /fake.py"]
     volumes: [../plugins/resideo/dev/fake.py:/fake.py:ro, fake-resideo-certs:/certs]
     ports: ["127.0.0.1:${FAKE_RESIDEO_PORT:-8446}:443"]

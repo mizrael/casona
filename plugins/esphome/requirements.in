@@ -1,0 +1,2 @@
+aiomqtt>=2.5,<3
+aioesphomeapi==46.28.0
