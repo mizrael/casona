@@ -1,0 +1,25 @@
+{
+  "name": "casona-plugins",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "sdk-node",
+    "mysa"
+  ],
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "build": "tsc -b sdk-node mysa",
+    "typecheck": "tsc -b sdk-node mysa",
+    "lint": "eslint sdk-node mysa",
+    "test": "tsc -b sdk-node mysa && node --test 'sdk-node/dist/test/*.test.js' 'mysa/dist/test/*.test.js'"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "aedes": "2.1.0",
+    "eslint": "10.17.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

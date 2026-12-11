@@ -29,35 +29,6 @@ services:
     network_mode: service:sim-node-2
     command: ["python", "/announce.py", "sim-node-2", "Sim Node 2", "00:00:5e:00:53:7a"]
 
-  fake-mysa:
-    image: ghcr.io/mizrael/casona-plugin-mysa
-    read_only: true
-    cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]
-    user: "0:0"
-    tmpfs: [/tmp]
-    command: ["python", "/fake/fake_mysa.py"]
-    environment:
-      FAKE_MYSA_PASSWORD: ${FAKE_MYSA_PASSWORD:-casona-dev}
-    volumes: [../plugins/mysa/dev:/fake:ro, mysa-dev-ca:/ca]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import os; os.stat('/ca/ca.pem')"]
-      interval: 2s
-      retries: 30
-    networks:
-      bus:
-        aliases: [mysa-backend.mysa.cloud, cognito-idp.us-east-1.amazonaws.com]
-
-  mysa:
-    environment:
-      SSL_CERT_FILE: /mysa-ca/ca.pem
-      REQUESTS_CA_BUNDLE: /mysa-ca/ca.pem
-      AWS_CA_BUNDLE: /mysa-ca/ca.pem
-    volumes: [mysa-dev-ca:/mysa-ca:ro]
-    depends_on:
-      fake-mysa:
-        condition: service_healthy
-
   fake-resideo:
     image: python:3.13
     command: ["sh", "-c", "openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=fake-resideo -addext subjectAltName=DNS:fake-resideo -keyout /tmp/key.pem -out /certs/fake.pem 2>/dev/null && exec python -u /fake.py"]
@@ -102,7 +73,6 @@ services:
     networks: [video, camlan]
 
 volumes:
-  mysa-dev-ca: {}
   fake-resideo-certs: {}
 
 networks:

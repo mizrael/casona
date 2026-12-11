@@ -1,0 +1,13 @@
+{
+  "name": "casona-mysa",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Casona plugin for Mysa thermostats through the Mysa cloud",
+  "type": "module",
+  "main": "./dist/src/main.js",
+  "dependencies": {
+    "amazon-cognito-identity-js": "6.3.20",
+    "casona-plugin": "0.1.0",
+    "mysa-js-sdk": "3.5.0"
+  }
+}

@@ -4,3 +4,5 @@
 **/*.egg-info
 **/.esphome
 **/tests
+**/node_modules
+**/dist

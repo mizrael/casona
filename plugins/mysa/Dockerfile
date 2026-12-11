@@ -1,15 +1,20 @@
-FROM python:3.13-slim
+FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY sdk-node/package.json sdk-node/
+COPY mysa/package.json mysa/
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY sdk-node sdk-node
+COPY mysa mysa
+RUN npx tsc -b mysa \
+ && npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
+ && rm -rf sdk-node/src sdk-node/test sdk-node/dist/test mysa/src mysa/test mysa/dist/test mysa/Dockerfile \
+ && find node_modules/aws-crt/dist/bin -mindepth 1 -maxdepth 1 ! -name "linux-$(node -p process.arch)-glibc" -exec rm -rf {} + \
+ && find . -name "*.tsbuildinfo" -delete
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
-
-COPY mysa/requirements.txt /src/requirements.txt
-RUN pip install --require-hashes -r /src/requirements.txt
-COPY sdk-python /src/sdk-python
-COPY mysa /src/mysa
-RUN pip install --no-deps /src/sdk-python /src/mysa && rm -rf /src
-
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app /app
 USER 1001:1001
-CMD ["python", "-m", "casona_mysa"]
+CMD ["mysa/dist/src/main.js"]

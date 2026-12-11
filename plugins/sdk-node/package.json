@@ -1,0 +1,16 @@
+{
+  "name": "casona-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plugin side of the Casona MQTT 5 plugin contract",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "dependencies": {
+    "mqtt": "5.17.0"
+  }
+}

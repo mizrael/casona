@@ -34,4 +34,4 @@ Web UI: `cd web && npm ci && npm run build`, served by core with `CASONA_WEB=web
 
 Try everything locally: `deploy/dev-seed.sh` builds and starts core, Mosquitto, discovery, the esphome plugin and two simulated nodes, then seeds an admin (password in `deploy/secrets/admin_password`), one node with a room and an automation; the second node shows up as found. Stop with `docker compose -f docker-compose.yml -f docker-compose.dev.yml down` in `deploy/`.
 
-Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]" -e "plugins/mysa[test]"`, then `pytest` in each package. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
+Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]"`, then `pytest` in each package. Node plugins (`sdk-node`, `mysa`): `cd plugins && npm ci --ignore-scripts && npm run typecheck && npm run lint && npm test`. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
