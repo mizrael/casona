@@ -372,6 +372,7 @@ fn entry_down(state: &mut Snapshot, entry: &str) -> Vec<Event> {
             .values()
             .filter(|e| e.device == id)
             .map(|e| Entity {
+                modes: None,
                 available: false,
                 ..e.clone()
             })
@@ -451,6 +452,7 @@ mod tests {
             name: "Temperature".into(),
             state: json!(20),
             unit: Some("°C".into()),
+            modes: None,
             available: true,
         };
         (device, entity)
@@ -590,6 +592,7 @@ mod tests {
         );
         let fresh = Entity {
             state: Value::Null,
+            modes: None,
             available: false,
             ..e.clone()
         };

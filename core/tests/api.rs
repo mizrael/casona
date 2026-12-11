@@ -128,6 +128,7 @@ async fn add_device(hub: &Hub) -> Entity {
         name: "Temperature".into(),
         state: json!(20.5),
         unit: Some("°C".into()),
+        modes: None,
         available: true,
     };
     hub.send(Update::UpsertDevice {
@@ -1758,6 +1759,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 name: "Camera".into(),
                 state: Value::Null,
                 unit: None,
+                modes: None,
                 available: true,
             }],
         })

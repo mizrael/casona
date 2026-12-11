@@ -9,7 +9,7 @@ import EntitySelect from '../components/EntitySelect.vue'
 import Icon from '../components/Icon.vue'
 import Seg from '../components/Seg.vue'
 import Stepper from '../components/Stepper.vue'
-import { MODE_ICONS, MODE_LABELS, MODES, shortUnit, type Mode, type Thermostat } from '../kinds'
+import { MODE_ICONS, MODE_LABELS, shortUnit, supportedModes, type Mode, type Thermostat } from '../kinds'
 import { live } from '../live'
 import type { IconName } from '../icons'
 
@@ -120,9 +120,19 @@ const whenReady = computed(() => {
 })
 const ifReady = computed(() => draft.onlyIf.kind !== 'onoff' || draft.onlyIf.entity !== '')
 const id = computed(() => editId.value ?? idFromName(draft.name))
-const doReady = computed(() => draft.act.entity !== '' && id.value !== '')
+const modeSupported = computed(() => {
+  const act = draft.act
+  return act.kind !== 'mode' || supportedModes(live.entities.get(act.entity)).includes(act.mode)
+})
+const doReady = computed(() => draft.act.entity !== '' && id.value !== '' && modeSupported.value)
 
-const modeOptions = MODES.map((m) => ({ value: m, label: MODE_LABELS[m], icon: MODE_ICONS[m] }))
+const modeOptions = computed(() =>
+  supportedModes(draft.act.kind === 'mode' ? live.entities.get(draft.act.entity) : undefined).map((m) => ({
+    value: m,
+    label: MODE_LABELS[m],
+    icon: MODE_ICONS[m],
+  })),
+)
 const onOff = [
   { value: true, label: 'On', icon: 'bulb' as IconName },
   { value: false, label: 'Off', icon: 'power' as IconName },

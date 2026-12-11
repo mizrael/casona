@@ -567,6 +567,7 @@ export interface components {
             id: string;
             key: string;
             kind: components["schemas"]["Kind"];
+            modes?: components["schemas"]["ThermostatMode"][] | null;
             name: string;
             state: unknown;
             unit?: string | null;
@@ -730,6 +731,8 @@ export interface components {
         StoredAutomation: components["schemas"]["AutomationBody"] & {
             id: string;
         };
+        /** @enum {string} */
+        ThermostatMode: "off" | "heat" | "cool" | "auto";
         TimeRange: {
             after?: string | null;
             before?: string | null;

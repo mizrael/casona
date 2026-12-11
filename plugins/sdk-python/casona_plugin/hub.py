@@ -25,6 +25,7 @@ class Entity:
     kind: str
     name: str
     unit: str | None = None
+    modes: list[str] | None = None
 
 
 @dataclass

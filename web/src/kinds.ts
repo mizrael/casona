@@ -23,6 +23,16 @@ export function setpointsFor(mode: Mode): Setpoint[] {
   return []
 }
 
+export function supportedModes(e: Entity | undefined): Mode[] {
+  const listed = e?.modes
+  return listed?.length ? MODES.filter((m) => listed.includes(m)) : [...MODES]
+}
+
+export function shownSetpoints(mode: Mode, modes: Mode[]): Setpoint[] {
+  const can = (s: Setpoint) => modes.includes(s) || modes.includes('auto')
+  return setpointsFor(mode).filter(can)
+}
+
 export function isTemperature(e: Entity): boolean {
   return e.kind === 'sensor' && (e.unit === '°C' || e.unit === '°F')
 }

@@ -1507,6 +1507,15 @@
           "kind": {
             "$ref": "#/components/schemas/Kind"
           },
+          "modes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ThermostatMode"
+            }
+          },
           "name": {
             "type": "string"
           },
@@ -2182,6 +2191,15 @@
               }
             }
           }
+        ]
+      },
+      "ThermostatMode": {
+        "type": "string",
+        "enum": [
+          "off",
+          "heat",
+          "cool",
+          "auto"
         ]
       },
       "TimeRange": {

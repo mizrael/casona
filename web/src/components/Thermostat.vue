@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Entity } from '../api/client'
 import { command } from '../commands'
-import { MODE_ICONS, MODE_LABELS, MODES, number, setpointsFor, type Mode, type Setpoint, type Thermostat } from '../kinds'
+import { MODE_ICONS, MODE_LABELS, number, shownSetpoints, supportedModes, type Mode, type Setpoint, type Thermostat } from '../kinds'
 import Icon from './Icon.vue'
 import Stepper from './Stepper.vue'
 
@@ -10,7 +10,8 @@ const props = defineProps<{ entity: Entity; compact?: boolean }>()
 const state = computed(() => props.entity.state as Thermostat | null)
 const unit = computed(() => state.value?.unit ?? '°C')
 const mode = computed<Mode>(() => state.value?.mode ?? 'off')
-const shown = computed(() => setpointsFor(mode.value))
+const modes = computed(() => supportedModes(props.entity))
+const shown = computed(() => shownSetpoints(mode.value, modes.value))
 const draft = ref<Record<Setpoint, number>>({ heat: 20, cool: 24 })
 let timer: ReturnType<typeof setTimeout> | undefined
 let editing = false
@@ -56,7 +57,7 @@ const LABELS: Record<Setpoint, string> = { heat: 'Heat to', cool: 'Cool to' }
     </div>
     <div class="seg mode" role="group" aria-label="Mode">
       <button
-        v-for="m in MODES"
+        v-for="m in modes"
         :key="m"
         type="button"
         :aria-pressed="mode === m"

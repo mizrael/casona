@@ -85,6 +85,19 @@
             "null"
           ],
           "default": null
+        },
+        "modes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ThermostatMode"
+          },
+          "minItems": 1,
+          "maxItems": 4,
+          "default": null,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -102,6 +115,15 @@
         "thermostat",
         "camera",
         "button"
+      ]
+    },
+    "ThermostatMode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "heat",
+        "cool",
+        "auto"
       ]
     }
   }

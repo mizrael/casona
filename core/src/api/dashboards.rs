@@ -346,6 +346,7 @@ mod tests {
                     name: key.into(),
                     state: json!(null),
                     unit: None,
+                    modes: None,
                     available: true,
                 },
             );

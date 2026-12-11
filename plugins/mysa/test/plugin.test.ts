@@ -177,7 +177,8 @@ describe('entry', () => {
     assert.deepEqual(cloud.opened, ['me@example.com:refresh-1'])
     const devices = recorder.on('devices')[0]!
     assert.equal(devices.request, 's1')
-    const list = devices.devices as { key: string; model: string; entities: { key: string }[] }[]
+    const list = devices.devices as { key: string; model: string; entities: { key: string; modes?: string[] }[] }[]
+    assert.deepEqual(list[0]!.entities[0]!.modes, ['off', 'heat'])
     assert.deepEqual(
       list.map((d) => [d.key, d.model, d.entities.map((e) => e.key)]),
       [

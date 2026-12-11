@@ -134,6 +134,7 @@ async def test_start_persists_the_rotated_refresh_token_and_publishes(world):
     hub = await started(plugin, cloud)
     assert hub.updates == [{"key": "ck123", "secret": "cs456", "refresh_token": "r1"}]
     assert [e.key for e in hub.devices[0][0].entities] == ["thermostat", "temperature", "humidity"]
+    assert hub.devices[0][0].entities[0].modes == ["off", "heat", "cool", "auto"]
     assert hub.states["thermostat"] == (
         {"current": 20.5, "mode": "heat", "unit": "°C", "heat_setpoint": 21.0},
         True,
@@ -278,3 +279,27 @@ async def until(condition):
     async with asyncio.timeout(2):
         while not condition():
             await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize(
+    ("allowed", "expected"),
+    [
+        (["Heat", "Off"], ["off", "heat"]),
+        (["Off", "Cool"], ["off", "cool"]),
+        (["Off", "EmergencyHeat"], ["off", "heat"]),
+        (["Heat", "Off", "Cool", "Auto"], ["off", "heat", "cool", "auto"]),
+        ([], None),
+        (None, None),
+    ],
+)
+def test_the_thermostat_declares_the_allowed_modes(allowed, expected):
+    entity = mapping.to_device("k", thermostat(allowedModes=allowed)).entities[0]
+    assert (entity.kind, entity.modes) == ("thermostat", expected)
+
+
+def test_heat_uses_emergency_heat_when_that_is_the_only_heat_mode():
+    device = thermostat(allowedModes=["Off", "EmergencyHeat"])
+    assert mapping.mode_change(device, "heat")["mode"] == "EmergencyHeat"
+    assert mapping.mode_change(thermostat(), "heat")["mode"] == "Heat"
+    with pytest.raises(PluginError):
+        mapping.mode_change(device, "cool")

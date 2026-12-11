@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
     CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, Manifest, Reply,
-    SetupRequest, StartRequest, StateMessage, StopRequest, check_command, valid_state,
+    SetupRequest, StartRequest, StateMessage, StopRequest, check_command, check_supported, valid_modes, valid_state,
 };
 use crate::entries::{Entries, Entry};
 use crate::logs::{Logs, clean};
@@ -775,10 +775,11 @@ impl Actor {
                 && info.model.as_ref().is_none_or(|m| m.len() <= MAX_TEXT)
                 && info.manufacturer.as_ref().is_none_or(|m| m.len() <= MAX_TEXT)
                 && info.entities.len() <= MAX_ENTITIES
-                && info
-                    .entities
-                    .iter()
-                    .all(|e| e.name.len() <= MAX_TEXT && e.unit.as_ref().is_none_or(|u| u.len() <= 32));
+                && info.entities.iter().all(|e| {
+                    e.name.len() <= MAX_TEXT
+                        && e.unit.as_ref().is_none_or(|u| u.len() <= 32)
+                        && valid_modes(e.kind, e.modes.as_deref())
+                });
             if info.key.is_empty() || info.key.len() > 128 || !text_ok {
                 tracing::warn!(plugin, "invalid device, devices rejected");
                 return;
@@ -815,6 +816,7 @@ impl Actor {
                     name: e.name,
                     state: Value::Null,
                     unit: e.unit,
+                    modes: e.modes,
                     available: false,
                 })
                 .collect();
@@ -1097,15 +1099,18 @@ impl Actor {
             return;
         }
         let target = self.hub.read(|s| {
-            s.entities
-                .get(&entity)
-                .and_then(|e| s.devices.get(&e.device).map(|d| (e.kind, e.key.clone(), d.clone())))
+            s.entities.get(&entity).and_then(|e| {
+                s.devices
+                    .get(&e.device)
+                    .map(|d| (e.kind, e.key.clone(), e.modes.clone(), d.clone()))
+            })
         });
-        let Some((kind, key, device)) = target else {
+        let Some((kind, key, modes, device)) = target else {
             let _ = reply.send(Err(RequestError::Invalid("unknown entity".into())));
             return;
         };
-        if let Err(e) = check_command(kind, &name, &data) {
+        if let Err(e) = check_command(kind, &name, &data).and_then(|()| check_supported(modes.as_deref(), &name, &data))
+        {
             let _ = reply.send(Err(RequestError::Invalid(e)));
             return;
         }
@@ -1197,6 +1202,7 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::ThermostatMode;
     use crate::entries::MasterKey;
 
     struct Fixture {
@@ -1533,6 +1539,44 @@ mod tests {
             .command(relay, "press".into(), json!({}), "user:1".into(), None, 0)
             .await;
         assert!(matches!(bad, Err(RequestError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn commands_outside_a_thermostats_modes_never_reach_the_plugin() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        f.send(
+            "hub/plugins/esp/devices",
+            json!({"entry": entry.id, "devices": [{"key": "aa", "name": "Node", "entities": [
+                {"key": "relay", "kind": "switch", "name": "Relay"},
+                {"key": "heat", "kind": "thermostat", "name": "Heat", "modes": ["off", "heat"]}]}]}),
+        )
+        .await;
+        f.settle().await;
+        let heat = entity_id(&device_id(&entry.id, "aa"), "heat");
+        assert_eq!(
+            f.hub.read(|s| s.entities.get(&heat).and_then(|e| e.modes.clone())),
+            Some(vec![ThermostatMode::Off, ThermostatMode::Heat])
+        );
+        for (name, data) in [
+            ("set_mode", json!({"mode": "cool"})),
+            ("set_setpoints", json!({"cool": 24})),
+        ] {
+            let refused = f
+                .plugins
+                .command(heat.clone(), name.into(), data, "user:1".into(), None, 0)
+                .await;
+            assert!(matches!(refused, Err(RequestError::Invalid(_))), "{name}");
+        }
+
+        f.send(
+            "hub/plugins/esp/devices",
+            json!({"entry": entry.id, "devices": [{"key": "aa", "name": "Node", "entities": [
+                {"key": "relay", "kind": "switch", "name": "Relay", "modes": ["heat"]}]}]}),
+        )
+        .await;
+        f.settle().await;
+        assert!(f.hub.read(|s| s.entities.contains_key(&heat)));
     }
 
     #[tokio::test]

@@ -123,6 +123,9 @@ pub struct EntityInfo {
     pub name: String,
     #[serde(default)]
     pub unit: Option<String>,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 4), extend("uniqueItems" = true))]
+    pub modes: Option<Vec<ThermostatMode>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -168,7 +171,7 @@ pub struct LogMessage {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThermostatMode {
     Off,
@@ -187,6 +190,42 @@ pub struct ThermostatState {
     pub cool_setpoint: Option<f64>,
     pub mode: ThermostatMode,
     pub unit: String,
+}
+
+pub fn valid_modes(kind: Kind, modes: Option<&[ThermostatMode]>) -> bool {
+    let Some(modes) = modes else {
+        return true;
+    };
+    kind == Kind::Thermostat
+        && (1..=4).contains(&modes.len())
+        && modes.iter().enumerate().all(|(i, m)| !modes[..i].contains(m))
+}
+
+pub fn check_supported(modes: Option<&[ThermostatMode]>, name: &str, data: &Value) -> Result<(), String> {
+    let Some(modes) = modes else {
+        return Ok(());
+    };
+    let supports = |mode: ThermostatMode| modes.contains(&mode);
+    match name {
+        "set_mode" => match SetMode::deserialize(data) {
+            Ok(SetMode { mode }) if !supports(mode) => Err("this thermostat doesn't support that mode".into()),
+            _ => Ok(()),
+        },
+        "set_setpoints" => match SetSetpoints::deserialize(data) {
+            Ok(SetSetpoints { cool: Some(_), .. })
+                if !supports(ThermostatMode::Cool) && !supports(ThermostatMode::Auto) =>
+            {
+                Err("this thermostat doesn't cool".into())
+            }
+            Ok(SetSetpoints { heat: Some(_), .. })
+                if !supports(ThermostatMode::Heat) && !supports(ThermostatMode::Auto) =>
+            {
+                Err("this thermostat doesn't heat".into())
+            }
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -333,6 +372,25 @@ mod tests {
         assert!(check_command(Kind::Switch, "press", &json!({})).is_err());
         assert!(check_command(Kind::Thermostat, "set_setpoints", &json!({"heat": 20})).is_ok());
         assert!(check_command(Kind::Sensor, "turn_on", &json!({})).is_err());
+    }
+
+    #[test]
+    fn thermostat_modes_are_optional_bounded_and_enforced() {
+        use ThermostatMode::*;
+        assert!(valid_modes(Kind::Thermostat, None));
+        assert!(valid_modes(Kind::Thermostat, Some(&[Off, Heat])));
+        assert!(!valid_modes(Kind::Thermostat, Some(&[])));
+        assert!(!valid_modes(Kind::Thermostat, Some(&[Heat, Heat])));
+        assert!(!valid_modes(Kind::Sensor, Some(&[Heat])));
+
+        let heat_only = Some(&[Off, Heat][..]);
+        assert!(check_supported(heat_only, "set_mode", &json!({"mode": "off"})).is_ok());
+        assert!(check_supported(heat_only, "set_mode", &json!({"mode": "cool"})).is_err());
+        assert!(check_supported(heat_only, "set_mode", &json!({"mode": "auto"})).is_err());
+        assert!(check_supported(heat_only, "set_setpoints", &json!({"heat": 22})).is_ok());
+        assert!(check_supported(heat_only, "set_setpoints", &json!({"cool": 24})).is_err());
+        assert!(check_supported(Some(&[Off, Auto]), "set_setpoints", &json!({"cool": 24})).is_ok());
+        assert!(check_supported(None, "set_mode", &json!({"mode": "cool"})).is_ok());
     }
 
     #[test]

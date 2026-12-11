@@ -252,7 +252,7 @@ export class Account {
   deviceList(): Device[] {
     return [...this.devices.values()].map((t) => {
       const entities: Entity[] = [
-        { key: THERMOSTAT, kind: 'thermostat', name: 'Thermostat' },
+        { key: THERMOSTAT, kind: 'thermostat', name: 'Thermostat', modes: [...MODES] },
         { key: HUMIDITY, kind: 'sensor', name: 'Humidity', unit: '%' },
       ]
       if (t.inFloor) entities.push({ key: FLOOR, kind: 'sensor', name: 'Floor temperature', unit: UNIT })

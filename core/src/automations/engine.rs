@@ -451,6 +451,7 @@ mod tests {
             name: "t".into(),
             state: json!(20),
             unit: None,
+            modes: None,
             available: true,
         };
         f.hub

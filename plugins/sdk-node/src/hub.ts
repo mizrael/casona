@@ -8,6 +8,7 @@ export interface Entity {
   kind: string
   name: string
   unit?: string
+  modes?: string[]
 }
 
 export interface Device {

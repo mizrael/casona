@@ -3,7 +3,7 @@ from typing import Any
 
 from casona_plugin import Device, Entity, PluginError
 
-MODES = {"off": "Off", "heat": "Heat", "cool": "Cool", "auto": "Auto"}
+MODES = {"off": ("Off",), "heat": ("Heat", "EmergencyHeat"), "cool": ("Cool",), "auto": ("Auto",)}
 FROM_VENDOR = {"Off": "off", "Heat": "heat", "EmergencyHeat": "heat", "Cool": "cool", "Auto": "auto"}
 USES = {"off": (), "heat": ("heat",), "cool": ("cool",), "auto": ("heat", "cool")}
 
@@ -26,10 +26,25 @@ def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, int | float) and math.isfinite(value) else None
 
 
+def _vendor(device: dict[str, Any], mode: str) -> str | None:
+    allowed = device.get("allowedModes") or []
+    return next((v for v in MODES[mode] if v in allowed), None)
+
+
+def modes(device: dict[str, Any]) -> list[str] | None:
+    allowed = device.get("allowedModes")
+    if not isinstance(allowed, list) or not allowed:
+        return None
+    return [mode for mode in MODES if _vendor(device, mode) is not None] or None
+
+
 def to_device(key: str, device: dict[str, Any]) -> Device:
     name = str(device.get("userDefinedDeviceName") or device.get("name") or key)[:64]
     u = unit(device)
-    entities = [Entity("thermostat", "thermostat", name), Entity("temperature", "sensor", "Temperature", u)]
+    entities = [
+        Entity("thermostat", "thermostat", name, modes=modes(device)),
+        Entity("temperature", "sensor", "Temperature", u),
+    ]
     if _number(device.get("indoorHumidity")) is not None:
         entities.append(Entity("humidity", "sensor", "Humidity", "%"))
     model = device.get("deviceModel")
@@ -92,10 +107,10 @@ def setpoints_change(device: dict[str, Any], data: dict[str, Any]) -> dict[str, 
 
 
 def mode_change(device: dict[str, Any], mode: Any) -> dict[str, Any]:
-    vendor = MODES.get(mode) if isinstance(mode, str) else None
-    if vendor is None:
+    if not isinstance(mode, str) or mode not in MODES:
         raise PluginError("Unknown mode")
-    if vendor not in (device.get("allowedModes") or []):
+    vendor = _vendor(device, mode)
+    if vendor is None:
         raise PluginError(f"This thermostat cannot use mode {mode}")
     values = dict(device.get("changeableValues") or {})
     values["mode"] = vendor
