@@ -652,6 +652,47 @@
         }
       }
     },
+    "/setup/callback": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "setup_callback",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Back to the setup wizard"
+          },
+          "400": {}
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/setup/{flow}": {
       "post": {
         "tags": [
@@ -1303,6 +1344,12 @@
           "id": {
             "type": "string"
           },
+          "oauth_portal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "online": {
             "type": "boolean"
           },
@@ -1356,6 +1403,24 @@
                 "enum": [
                   "form"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "url",
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "redirect"
+                ]
+              },
+              "url": {
+                "type": "string"
               }
             }
           },

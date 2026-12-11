@@ -2,30 +2,34 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::Redirect as Found303;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::app::{AppState, Flow};
-use crate::auth::Admin;
+use crate::app::{AppState, Flow, Redirect};
+use crate::auth::{Admin, random_secret, request_host};
 use crate::contract::Reply;
 use crate::entries::{Entries, Entry};
 use crate::error::{ApiError, ApiResult};
-use crate::plugins::{PluginInfo, Plugins, compile};
+use crate::plugins::{PluginInfo, Plugins, SetupInput as PluginSetup, compile, https_url};
 
 const FLOW_TTL: Duration = Duration::from_secs(600);
 const MAX_FLOWS: usize = 64;
 const MAX_FLOW: usize = 64 * 1024;
+const MAX_CODE: usize = 2048;
+const CALLBACK: &str = "/api/v1/setup/callback";
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_plugins))
         .routes(routes!(start_setup))
         .routes(routes!(continue_setup))
+        .routes(routes!(setup_callback))
         .routes(routes!(list_entries))
         .routes(routes!(delete_entry))
 }
@@ -64,46 +68,107 @@ pub enum SetupStep {
         #[schema(value_type = Object)]
         schema: Value,
     },
+    Redirect {
+        url: String,
+    },
     Done {
         entry: Entry,
     },
 }
 
-async fn step(
-    state: &AppState,
-    admin: &Admin,
+fn callback_url(headers: &HeaderMap, uri: &Uri) -> ApiResult<String> {
+    let host = request_host(headers, uri).ok_or_else(|| ApiError::BadRequest("missing host".into()))?;
+    let url = format!("https://{host}{CALLBACK}");
+    match url::Url::parse(&url) {
+        Ok(u) if u.as_str() == url => Ok(url),
+        _ => Err(ApiError::BadRequest("invalid host".into())),
+    }
+}
+
+fn with_state(url: &str, state: &str) -> Option<String> {
+    if url.len() > MAX_FLOW || !https_url(url) {
+        return None;
+    }
+    let mut url = url::Url::parse(url).ok()?;
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| k != "state")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    url.query_pairs_mut()
+        .clear()
+        .extend_pairs(pairs)
+        .append_pair("state", state);
+    Some(url.into())
+}
+
+fn store(state: &AppState, flow: Flow) -> ApiResult<String> {
+    let id = uuid::Uuid::now_v7().simple().to_string();
+    let mut flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    flows.retain(|_, f| f.expires > now);
+    if flows.len() >= MAX_FLOWS {
+        return Err(ApiError::Unavailable("too many setup flows".into()));
+    }
+    flows.insert(id.clone(), flow);
+    Ok(id)
+}
+
+struct Step {
     plugin: String,
     data: Value,
     context: Value,
     first: bool,
     found: Option<i64>,
-) -> ApiResult<Json<SetupStep>> {
+    callback: String,
+}
+
+async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupStep>> {
     let (plugins, entries) = enabled(state)?;
-    match plugins.setup(plugin.clone(), data, context, first).await? {
+    let Step {
+        plugin,
+        data,
+        context,
+        first,
+        found,
+        callback,
+    } = s;
+    let request = PluginSetup {
+        plugin: plugin.clone(),
+        data,
+        context,
+        first,
+        callback,
+    };
+    let flow = |context: Value, schema: jsonschema::Validator, redirect: Option<Redirect>| Flow {
+        plugin: plugin.clone(),
+        user: admin.0.user.id,
+        credential: admin.0.credential_digest(),
+        redirect,
+        context,
+        schema: Arc::new(schema),
+        found,
+        expires: Instant::now() + FLOW_TTL,
+    };
+    match plugins.setup(request).await? {
         Reply::Form { schema, context } => {
             if schema.to_string().len() + context.to_string().len() > MAX_FLOW {
                 return Err(ApiError::Unprocessable("setup form too large".into()));
             }
             let validator = compile(&schema).map_err(|_| ApiError::Unprocessable("invalid setup form".into()))?;
-            let flow = uuid::Uuid::now_v7().simple().to_string();
-            let mut flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
-            let now = Instant::now();
-            flows.retain(|_, f| f.expires > now);
-            if flows.len() >= MAX_FLOWS {
-                return Err(ApiError::Unavailable("too many setup flows".into()));
-            }
-            flows.insert(
-                flow.clone(),
-                Flow {
-                    plugin,
-                    user: admin.0.user.id,
-                    context,
-                    schema: Arc::new(validator),
-                    found,
-                    expires: now + FLOW_TTL,
-                },
-            );
+            let flow = store(state, flow(context, validator, None))?;
             Ok(Json(SetupStep::Form { flow, schema }))
+        }
+        Reply::Redirect { url, context } => {
+            if context.to_string().len() > MAX_FLOW {
+                return Err(ApiError::Unprocessable("setup context too large".into()));
+            }
+            let secret = random_secret();
+            let url = with_state(&url, &secret).ok_or_else(|| ApiError::Unprocessable("invalid sign-in URL".into()))?;
+            let empty =
+                compile(&serde_json::json!({"type": "object", "maxProperties": 0})).map_err(ApiError::Unprocessable)?;
+            store(state, flow(context, empty, Some(Redirect::Waiting(secret))))?;
+            Ok(Json(SetupStep::Redirect { url }))
         }
         Reply::Done { title, data } => {
             let claimed = match (found, state.found.as_ref()) {
@@ -134,6 +199,8 @@ async fn step(
 async fn start_setup(
     admin: Admin,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
     Path(id): Path<String>,
     Json(input): Json<StartSetup>,
 ) -> ApiResult<Json<SetupStep>> {
@@ -153,7 +220,16 @@ async fn start_setup(
             fields.insert(key, Value::String(value));
         }
     }
-    step(&state, &admin, id, data, Value::Null, true, input.found).await
+    let callback = callback_url(&headers, &uri)?;
+    let s = Step {
+        plugin: id,
+        data,
+        context: Value::Null,
+        first: true,
+        found: input.found,
+        callback,
+    };
+    step(&state, &admin, s).await
 }
 
 #[utoipa::path(post, path = "/setup/{flow}", tag = "plugins", request_body = SetupInput,
@@ -161,24 +237,89 @@ async fn start_setup(
 async fn continue_setup(
     admin: Admin,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
     Path(flow): Path<String>,
     Json(input): Json<SetupInput>,
 ) -> ApiResult<Json<SetupStep>> {
-    let (plugin, context, schema, found) = {
-        let flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
-        match flows.get(&flow) {
-            Some(f) if f.user == admin.0.user.id && f.expires > Instant::now() => {
-                (f.plugin.clone(), f.context.clone(), f.schema.clone(), f.found)
+    let callback = callback_url(&headers, &uri)?;
+    let (plugin, context, found, data) = {
+        let mut flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
+        let f = match flows.get(&flow) {
+            Some(f)
+                if f.user == admin.0.user.id
+                    && f.credential == admin.0.credential_digest()
+                    && f.expires > Instant::now() =>
+            {
+                f
             }
             _ => return Err(ApiError::NotFound),
+        };
+        if !f.schema.is_valid(&input.data) {
+            return Err(ApiError::BadRequest("data does not match the setup form".into()));
+        }
+        match &f.redirect {
+            Some(Redirect::Waiting(_)) => return Err(ApiError::Conflict("sign-in not finished".into())),
+            Some(Redirect::Returned(_)) => {
+                let Some(Flow {
+                    plugin,
+                    context,
+                    found,
+                    redirect: Some(Redirect::Returned(code)),
+                    ..
+                }) = flows.remove(&flow)
+                else {
+                    return Err(ApiError::NotFound);
+                };
+                (plugin, context, found, serde_json::json!({ "code": code }))
+            }
+            None => (f.plugin.clone(), f.context.clone(), f.found, input.data),
         }
     };
-    if !schema.is_valid(&input.data) {
-        return Err(ApiError::BadRequest("data does not match the setup form".into()));
-    }
-    let result = step(&state, &admin, plugin, input.data, context, false, found).await?;
+    let s = Step {
+        plugin,
+        data,
+        context,
+        first: false,
+        found,
+        callback,
+    };
+    let result = step(&state, &admin, s).await?;
     state.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);
     Ok(result)
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct Callback {
+    state: Option<String>,
+    code: Option<String>,
+}
+
+#[utoipa::path(get, path = "/setup/callback", tag = "plugins", params(Callback), security(()),
+    responses((status = 303, description = "Back to the setup wizard"), (status = 400)))]
+async fn setup_callback(State(state): State<AppState>, Query(q): Query<Callback>) -> ApiResult<Found303> {
+    let secret = q
+        .state
+        .filter(|s| !s.is_empty())
+        .ok_or(ApiError::BadRequest("invalid sign-in".into()))?;
+    let mut flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let id = flows
+        .iter()
+        .find(|(_, f)| f.expires > now && matches!(&f.redirect, Some(Redirect::Waiting(s)) if *s == secret))
+        .map(|(id, _)| id.clone())
+        .ok_or(ApiError::BadRequest("invalid sign-in".into()))?;
+    match q.code.filter(|c| !c.is_empty() && c.len() <= MAX_CODE) {
+        Some(code) => {
+            let f = flows.get_mut(&id).ok_or(ApiError::NotFound)?;
+            f.redirect = Some(Redirect::Returned(code));
+            Ok(Found303::to(&format!("/plugins/{}/setup?flow={id}", f.plugin)))
+        }
+        None => {
+            let f = flows.remove(&id).ok_or(ApiError::NotFound)?;
+            Ok(Found303::to(&format!("/plugins/{}/setup", f.plugin)))
+        }
+    }
 }
 
 #[utoipa::path(get, path = "/entries", tag = "plugins", responses((status = 200, body = Vec<Entry>)))]

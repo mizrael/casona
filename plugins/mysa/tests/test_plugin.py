@@ -141,13 +141,13 @@ def plugin(cloud):
 
 
 async def entry(plugin, **extra):
-    done = await plugin.setup({"email": " me@example.com ", "password": PASSWORD}, None)
+    done = await plugin.setup({"email": " me@example.com ", "password": PASSWORD}, None, "")
     await plugin.start("e1", {**done.data, **extra}, "s1")
     return done
 
 
 async def test_setup_stores_refresh_token_not_password(plugin):
-    done = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None)
+    done = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None, "")
     assert done.title == "Cottage"
     assert done.data == {"username": "me@example.com", "refresh_token": "r1", "home": "h1"}
     assert PASSWORD not in json.dumps(done.data)
@@ -155,24 +155,24 @@ async def test_setup_stores_refresh_token_not_password(plugin):
 
 async def test_setup_rejects_wrong_password(plugin):
     with pytest.raises(PluginError, match="wrong email or password"):
-        await plugin.setup({"email": "me@example.com", "password": "nope"}, None)
+        await plugin.setup({"email": "me@example.com", "password": "nope"}, None, "")
 
 
 async def test_setup_asks_for_the_home_when_there_are_several(plugin, cloud):
     cloud.homes = [{"Id": "h1", "Name": "Cottage"}, {"Id": "h2", "Name": "Cottage"}]
-    form = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None)
+    form = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None, "")
     assert form.schema["properties"]["home"]["enum"] == ["Cottage", "Cottage (2)"]
     assert PASSWORD not in json.dumps(form.context)
-    done = await plugin.setup({"home": "Cottage (2)"}, form.context)
+    done = await plugin.setup({"home": "Cottage (2)"}, form.context, "")
     assert done.data["home"] == "h2"
     with pytest.raises(PluginError):
-        await plugin.setup({"home": "Elsewhere"}, form.context)
+        await plugin.setup({"home": "Elsewhere"}, form.context, "")
 
 
 async def test_setup_fails_without_homes(plugin, cloud):
     cloud.homes = []
     with pytest.raises(PluginError, match="no homes"):
-        await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None)
+        await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None, "")
 
 
 async def test_start_publishes_heating_devices_of_the_home(plugin):
@@ -270,7 +270,7 @@ async def test_poll_survives_a_broker_outage(plugin, cloud, monkeypatch):
 
 
 async def test_failed_start_still_saves_a_rotated_token(plugin, cloud):
-    done = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None)
+    done = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None, "")
     cloud.rotate = True
     cloud.fail = TransportError("/devices returned 503: {}")
     with pytest.raises(PluginError, match="cannot reach Mysa"):

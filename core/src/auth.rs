@@ -77,7 +77,7 @@ async fn verify_password(password: String, hash: Option<String>) -> bool {
     .unwrap_or(false)
 }
 
-fn random_secret() -> String {
+pub fn random_secret() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
@@ -289,11 +289,15 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }
 
-pub fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
-    let host = headers
+pub fn request_host<'a>(headers: &'a HeaderMap, uri: &'a Uri) -> Option<&'a str> {
+    headers
         .get(HOST)
         .and_then(|h| h.to_str().ok())
-        .or_else(|| uri.authority().map(|a| a.as_str()));
+        .or_else(|| uri.authority().map(|a| a.as_str()))
+}
+
+pub fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
+    let host = request_host(headers, uri);
     let origin = headers.get(ORIGIN).and_then(|o| o.to_str().ok());
     matches!((host, origin), (Some(h), Some(o)) if o == format!("https://{h}"))
 }
@@ -331,6 +335,13 @@ pub async fn still_valid(pool: &SqlitePool, credential: &Credential) -> bool {
 impl AuthUser {
     pub fn via_cookie(&self) -> bool {
         matches!(self.credential, Credential::Session(_))
+    }
+
+    pub fn credential_digest(&self) -> String {
+        match &self.credential {
+            Credential::Session(s) => digest(&format!("session:{s}")),
+            Credential::Token(t) => digest(&format!("token:{t}")),
+        }
     }
 
     pub fn source(&self) -> String {

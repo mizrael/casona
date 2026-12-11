@@ -250,7 +250,7 @@ class MysaPlugin(Plugin):
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.saving: set[asyncio.Task[None]] = set()
 
-    async def setup(self, data: dict[str, Any], context: Any) -> Form | Done:
+    async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Done:
         if isinstance(context, dict):
             return self._pick_home(data, context)
         email, password = data.get("email"), data.get("password")

@@ -51,6 +51,25 @@
     {
       "additionalProperties": false,
       "properties": {
+        "context": true,
+        "type": {
+          "const": "redirect",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "url",
+        "context"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
         "data": true,
         "title": {
           "type": "string"

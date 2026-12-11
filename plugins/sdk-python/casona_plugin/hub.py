@@ -41,6 +41,12 @@ class Form:
 
 
 @dataclass
+class Redirect:
+    url: str
+    context: Any = None
+
+
+@dataclass
 class Done:
     title: str
     data: dict[str, Any]
@@ -71,7 +77,7 @@ class Plugin:
     manifest: ClassVar[dict[str, Any]] = {}
     hub: "Hub"
 
-    async def setup(self, data: dict[str, Any], context: Any) -> Form | Done:
+    async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Redirect | Done:
         raise PluginError("setup is not supported")
 
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
@@ -108,9 +114,11 @@ def _device(device: Device) -> dict[str, Any]:
     return result
 
 
-def _setup_reply(result: Form | Done) -> dict[str, Any]:
+def _setup_reply(result: Form | Redirect | Done) -> dict[str, Any]:
     if isinstance(result, Form):
         return {"type": "form", "schema": result.schema, "context": result.context}
+    if isinstance(result, Redirect):
+        return {"type": "redirect", "url": result.url, "context": result.context}
     return {"type": "done", "title": result.title, "data": result.data}
 
 
@@ -260,7 +268,10 @@ class Hub:
         try:
             match kind:
                 case "setup":
-                    return _setup_reply(await self.plugin.setup(request.get("data") or {}, request.get("context")))
+                    result = await self.plugin.setup(
+                        request.get("data") or {}, request.get("context"), str(request.get("callback") or "")
+                    )
+                    return _setup_reply(result)
                 case "start":
                     await self.plugin.start(request["entry"], request.get("data") or {}, request_id)
                 case "stop":

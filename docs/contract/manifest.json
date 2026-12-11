@@ -1,5 +1,17 @@
 {
   "$defs": {
+    "OAuth": {
+      "additionalProperties": false,
+      "properties": {
+        "portal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "portal"
+      ],
+      "type": "object"
+    },
     "Ui": {
       "additionalProperties": false,
       "properties": {
@@ -24,6 +36,16 @@
       "additionalProperties": true,
       "default": {},
       "type": "object"
+    },
+    "oauth": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OAuth"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "setup": true,
     "ui": {

@@ -1026,3 +1026,175 @@ async fn found_items_are_admin_only_prefill_setup_and_stay_hidden_once_ignored()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list().await, json!([]));
 }
+
+#[tokio::test]
+async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
+    use casona::entries::{Entries, MasterKey};
+    use casona::plugins::{Input, Plugins};
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(64);
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx)
+        .await
+        .unwrap();
+    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+        .await
+        .unwrap();
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let state = AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries);
+    let router = api::router(state.clone(), false, None);
+    let admin = login(&router, "admin", "admin-password-1").await;
+    let other = login(&router, "admin", "admin-password-1").await;
+    let msg = |topic: &str, payload: Value| Input::Message {
+        topic: topic.into(),
+        payload: match payload {
+            Value::String(s) => s.into_bytes(),
+            v => v.to_string().into_bytes(),
+        },
+    };
+    tx.send(Input::Connected).await.unwrap();
+    tx.send(msg(
+        "hub/plugins/res/manifest",
+        json!({"version": "1", "setup": {"type": "object"}, "oauth": {"portal": "https://portal.test"}}),
+    ))
+    .await
+    .unwrap();
+    tx.send(msg("hub/plugins/res/status", json!("online"))).await.unwrap();
+    let next = async |out: &mut mpsc::UnboundedReceiver<casona::plugins::Outgoing>| -> Value {
+        let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        serde_json::from_slice(&o.payload).unwrap()
+    };
+    let answer = async |router: &Router,
+                        out: &mut mpsc::UnboundedReceiver<casona::plugins::Outgoing>,
+                        uri: &str,
+                        auth: &str,
+                        data: Value,
+                        reply: Value|
+           -> (Value, StatusCode, Value) {
+        let (r, a, u) = (router.clone(), auth.to_owned(), uri.to_owned());
+        let call = tokio::spawn(async move { call(&r, "POST", &u, Some(&a), Some(json!({ "data": data }))).await });
+        let req = next(out).await;
+        let id = req["id"].as_str().unwrap();
+        tx.send(msg(&format!("hub/plugins/res/reply/{id}"), reply))
+            .await
+            .unwrap();
+        let (status, body, _) = call.await.unwrap();
+        (req, status, body)
+    };
+    let callback = async |query: &str| -> (StatusCode, Option<String>) {
+        let req = Request::builder()
+            .uri(format!("/api/v1/setup/callback?{query}"))
+            .header(header::HOST, HOST)
+            .body(Body::empty())
+            .unwrap();
+        let res = router.clone().oneshot(req).await.unwrap();
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .map(|l| l.to_str().unwrap().to_owned());
+        (res.status(), location)
+    };
+
+    let (_, body, _) = call(&router, "GET", "/api/v1/plugins", Some(&admin), None).await;
+    assert_eq!(body[0]["oauth_portal"], "https://portal.test");
+
+    let (_, status, _) = answer(
+        &router,
+        &mut out,
+        "/api/v1/plugins/res/setup",
+        &admin,
+        json!({}),
+        json!({"type": "redirect", "url": "http://auth.test/authorize", "context": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (req, status, body) = answer(
+        &router,
+        &mut out,
+        "/api/v1/plugins/res/setup",
+        &admin,
+        json!({}),
+        json!({"type": "redirect", "url": "https://auth.test/authorize?client_id=k&state=evil", "context": {"secret": "s"}}),
+    )
+    .await;
+    assert_eq!(req["callback"], "https://hub.test/api/v1/setup/callback");
+    assert_eq!((status, body["type"].as_str()), (StatusCode::OK, Some("redirect")));
+    let url = url::Url::parse(body["url"].as_str().unwrap()).unwrap();
+    let states: Vec<String> = url
+        .query_pairs()
+        .filter(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .collect();
+    assert_eq!(states.len(), 1);
+    assert_ne!(states[0], "evil");
+    assert!(url.query_pairs().any(|(k, v)| k == "client_id" && v == "k"));
+    assert!(!body.to_string().contains("secret"));
+    let secret = &states[0];
+
+    assert_eq!(callback("state=evil&code=c").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(callback("code=c").await.0, StatusCode::BAD_REQUEST);
+    let (status, location) = callback(&format!("state={secret}&code=c1")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = location.unwrap();
+    let flow = location.strip_prefix("/plugins/res/setup?flow=").unwrap().to_owned();
+    assert_eq!(
+        callback(&format!("state={secret}&code=c2")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let uri = format!("/api/v1/setup/{flow}");
+    let (status, _, _) = call(&router, "POST", &uri, Some(&other), Some(json!({"data": {}}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        &uri,
+        Some(&admin),
+        Some(json!({"data": {"code": "x"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (req, status, body) = answer(
+        &router,
+        &mut out,
+        &uri,
+        &admin,
+        json!({}),
+        json!({"type": "done", "title": "Home", "data": {"t": 1}}),
+    )
+    .await;
+    assert_eq!(req["data"], json!({"code": "c1"}));
+    assert_eq!(req["context"], json!({"secret": "s"}));
+    assert_eq!((status, body["type"].as_str()), (StatusCode::OK, Some("done")));
+    let (status, _, _) = call(&router, "POST", &uri, Some(&admin), Some(json!({"data": {}}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(next(&mut out).await["entry"].is_string());
+
+    let (_, _, body) = answer(
+        &router,
+        &mut out,
+        "/api/v1/plugins/res/setup",
+        &admin,
+        json!({}),
+        json!({"type": "redirect", "url": "https://auth.test/authorize", "context": {}}),
+    )
+    .await;
+    let url = url::Url::parse(body["url"].as_str().unwrap()).unwrap();
+    let secret = url.query_pairs().find(|(k, _)| k == "state").unwrap().1.into_owned();
+    for f in state.flows.lock().unwrap().values_mut() {
+        f.expires = std::time::Instant::now();
+    }
+    assert_eq!(
+        callback(&format!("state={secret}&code=c")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+}

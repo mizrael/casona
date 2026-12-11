@@ -58,5 +58,20 @@ services:
       fake-mysa:
         condition: service_healthy
 
+  fake-resideo:
+    image: python:3.13
+    command: ["sh", "-c", "openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=fake-resideo -addext subjectAltName=DNS:fake-resideo -keyout /tmp/key.pem -out /certs/fake.pem 2>/dev/null && exec python -u /fake.py"]
+    volumes: [../plugins/resideo/dev/fake.py:/fake.py:ro, fake-resideo-certs:/certs]
+    ports: ["127.0.0.1:${FAKE_RESIDEO_PORT:-8446}:443"]
+    networks: [bus]
+
+  resideo:
+    environment:
+      RESIDEO_API: https://fake-resideo
+      SSL_CERT_FILE: /certs/fake.pem
+    volumes: [fake-resideo-certs:/certs:ro]
+    depends_on: [fake-resideo]
+
 volumes:
   mysa-dev-ca: {}
+  fake-resideo-certs: {}

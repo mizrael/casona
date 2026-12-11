@@ -16,6 +16,14 @@ pub struct Manifest {
     pub events: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<Ui>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OAuth>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OAuth {
+    pub portal: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -32,6 +40,7 @@ pub struct SetupRequest {
     pub expires: i64,
     pub data: Value,
     pub context: Value,
+    pub callback: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -78,6 +87,7 @@ pub enum Reply {
     Ok,
     Error { message: String },
     Form { schema: Value, context: Value },
+    Redirect { url: String, context: Value },
     Done { title: String, data: Value },
 }
 

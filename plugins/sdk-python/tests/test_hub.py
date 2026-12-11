@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from casona_plugin import Done, Hub, Plugin, PluginError, PublishError
+from casona_plugin import Done, Hub, Plugin, PluginError, PublishError, Redirect
 from casona_plugin import hub as hub_module
 
 PREFIX = "hub/plugins/demo/"
@@ -27,12 +27,14 @@ class DemoPlugin(Plugin):
     def __init__(self):
         self.calls = []
 
-    async def setup(self, data, context):
+    async def setup(self, data, context, callback):
         self.calls.append("setup")
         if data.get("fail") == "plugin":
             raise PluginError("bad host")
         if data.get("fail") == "crash":
             raise RuntimeError(data["secret"])
+        if data.get("oauth"):
+            return Redirect(url=callback, context={"step": 2})
         return Done(title="Demo", data=data)
 
     async def start(self, entry, data, request):
@@ -71,6 +73,13 @@ async def test_repeated_request_resends_cached_reply_without_calling_handler(set
     assert replies[0] == replies[1]
     assert replies[0][0] == {"type": "done", "title": "Demo", "data": {"host": "a"}}
     assert replies[0][1]["correlation"] == b"r1"
+
+
+async def test_setup_gets_the_callback_and_can_redirect(setup):
+    hub, _, recorder = setup
+    callback = "https://hub/api/v1/setup/callback"
+    await hub.dispatch(PREFIX + "setup", request(data={"oauth": True}, callback=callback), PREFIX + "reply/r1", b"r1")
+    assert recorder.on("reply/r1")[0][0] == {"type": "redirect", "url": callback, "context": {"step": 2}}
 
 
 async def test_plugin_error_becomes_error_reply(setup):

@@ -241,7 +241,7 @@ class EsphomePlugin(Plugin):
         self.nodes: dict[str, Node] = {}
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def setup(self, data: dict[str, Any], context: Any) -> Form | Done:
+    async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Done:
         try:
             data = {
                 "host": str(data["host"]),

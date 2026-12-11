@@ -201,6 +201,9 @@ textarea { font: inherit; }
 .delete-row { margin-top: 20px; }
 .row > .link { display: flex; align-items: center; gap: 14px; flex: 1; min-height: 56px; border-radius: 14px; }
 .setup-mark { margin: 8px 0 24px; }
+.sign-in { margin: 48px 0; }
+.sign-in-arrow { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 20px 0; color: var(--muted); }
+.copy + .btn { margin-top: 12px; }
 .choice .chev { margin-left: auto; }
 a.choice { color: inherit; }
 .check { width: 32px; height: 32px; accent-color: var(--accent); }

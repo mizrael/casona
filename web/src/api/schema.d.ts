@@ -276,6 +276,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["setup_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/setup/{flow}": {
         parameters: {
             query?: never;
@@ -466,6 +482,7 @@ export interface components {
         PluginInfo: {
             events: string[];
             id: string;
+            oauth_portal?: string | null;
             online: boolean;
             setup: Record<string, unknown>;
             version?: string | null;
@@ -480,6 +497,10 @@ export interface components {
             schema: Record<string, unknown>;
             /** @enum {string} */
             type: "form";
+        } | {
+            /** @enum {string} */
+            type: "redirect";
+            url: string;
         } | {
             entry: components["schemas"]["Entry"];
             /** @enum {string} */
@@ -1155,6 +1176,33 @@ export interface operations {
                 content?: never;
             };
             504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    setup_callback: {
+        parameters: {
+            query?: {
+                state?: string | null;
+                code?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Back to the setup wizard */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

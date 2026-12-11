@@ -8,9 +8,9 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 
 | Topic | Dir | Payload |
 |---|---|---|
-| `manifest` (retained) | p→c | `{version, setup, events}`; `setup` and each `events.<name>` are JSON Schema 2020-12 |
+| `manifest` (retained) | p→c | `{version, setup, events, oauth?: {portal}}`; `setup` and each `events.<name>` are JSON Schema 2020-12 |
 | `status` (retained, LWT) | p→c | `online` or `offline` (plain text) |
-| `setup` | c→p req | `{id, expires, data, context}` → `form {schema, context}` \| `done {title, data}` \| `error {message}` |
+| `setup` | c→p req | `{id, expires, data, context, callback}` → `form {schema, context}` \| `redirect {url, context}` \| `done {title, data}` \| `error {message}` |
 | `start` | c→p req | `{id, expires, entry, data}` → `ok` \| `error` |
 | `stop` | c→p req | `{id, expires, entry}` → `ok` \| `error` |
 | `command` | c→p req | `{id, expires, entry, device, entity, name, data}` → `ok` \| `error` |
@@ -51,7 +51,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - `devices` `secrets` stay in the actor's memory; nothing reads them until cameras (M5).
 - Entry data: AES-256-GCM, 12-byte random nonce prepended, `plugin\0entry id` as AAD so a row can't be swapped onto another entry or plugin. Master key: base64 of 32 bytes.
 - `entry/update` ids are stored with the update in one transaction and purged after a day.
-- Setup flows live in core memory (10 min, max 64, bound to the admin who started them); each step's input is validated against the form that step returned; a failed step keeps the flow. The plugin's `context` never reaches the browser.
+- Setup flows live in core memory (10 min, max 64, bound to the admin and the session or token that started them); each step's input is validated against the form that step returned; a failed step keeps the flow. The plugin's `context` never reaches the browser.
 - `hub/events/<type>` is best-effort: the hub `try_send`s to the publisher and the publisher drops while disconnected; both log drop counts.
 
 ## Approval and deploy
@@ -70,3 +70,8 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - On a first start with the node unreachable the plugin replies `error` (core retries); after a successful connect, a lost node shows as unavailable entities.
 - SDK: requests run concurrently; the reply cache never evicts unexpired ids (replies `busy` when full); SIGTERM publishes retained `offline` before disconnecting.
 - Migration 0002 is not reversible by image rollback; restore a backup taken before upgrading.
+- resideo: a small httpx client for Resideo's v2 REST API (`RESIDEO_API` overrides the base URL for the dev fake). Setup takes the user's own consumer key and secret, replies `redirect` to `/oauth2/authorize`, then exchanges the code; entry data is `{key, secret, refresh_token}`.
+- resideo: one lock per account around token refresh; a rotated refresh token is saved with `entry/update` before the new access token is used; a 401 refreshes once and retries. Polls `/v2/locations` every 120 s.
+- resideo: commands send the device's full `changeableValues` with only the given fields changed (Resideo rejects partial bodies); `NoHold` becomes `TemporaryHold` so a setpoint sticks until the next schedule period. Setpoints are checked against the device's min/max and step (0.5 °C, 1 °F), modes against `allowedModes`; `EmergencyHeat` shows as `heat`.
+- resideo: errors and logs carry the HTTP status or exception type only; request URLs carry `apikey` and are never logged.
+- resideo: `docker-compose.dev.yml` runs `fake-resideo` (`plugins/resideo/dev/fake.py`, self-signed TLS, 60 s access tokens, rotating refresh tokens, consumer key `fake-consumer-key` / `fake-consumer-secret`, `GET /_log` shows posted bodies). Its sign-in page is `https://fake-resideo`, so the browser must map that name to `127.0.0.1:8446` (e.g. Chromium `--host-resolver-rules`).

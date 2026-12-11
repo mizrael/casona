@@ -27,10 +27,17 @@ pub struct AppState {
 pub struct Flow {
     pub plugin: String,
     pub user: i64,
+    pub credential: String,
+    pub redirect: Option<Redirect>,
     pub context: serde_json::Value,
     pub schema: Arc<jsonschema::Validator>,
     pub found: Option<i64>,
     pub expires: Instant,
+}
+
+pub enum Redirect {
+    Waiting(String),
+    Returned(String),
 }
 
 impl AppState {

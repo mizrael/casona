@@ -77,6 +77,22 @@ services:
     networks: [bus]
     depends_on: [mosquitto]
 
+  resideo:
+    <<: *hardened
+    image: ghcr.io/mizrael/casona-plugin-resideo
+    build:
+      context: ../plugins
+      dockerfile: resideo/Dockerfile
+    restart: unless-stopped
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: resideo
+    secrets:
+      - source: mqtt_resideo_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
 secrets:
   master_key:
     file: ./secrets/master_key
@@ -88,6 +104,8 @@ secrets:
     file: ./secrets/mqtt_esphome_password
   mqtt_mysa_password:
     file: ./secrets/mqtt_mysa_password
+  mqtt_resideo_password:
+    file: ./secrets/mqtt_resideo_password
 
 volumes:
   core-data: {}

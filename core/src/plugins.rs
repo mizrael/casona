@@ -61,6 +61,19 @@ pub struct PluginInfo {
     #[schema(value_type = Object)]
     pub setup: Option<Value>,
     pub events: Vec<String>,
+    pub oauth_portal: Option<String>,
+}
+
+pub struct SetupInput {
+    pub plugin: String,
+    pub data: Value,
+    pub context: Value,
+    pub first: bool,
+    pub callback: String,
+}
+
+pub fn https_url(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|u| u.scheme() == "https" && u.host().is_some())
 }
 
 type ReplyTx = oneshot::Sender<Result<Reply, RequestError>>;
@@ -81,13 +94,7 @@ pub enum Input {
         depth: u32,
         reply: ReplyTx,
     },
-    Setup {
-        plugin: String,
-        data: Value,
-        context: Value,
-        first: bool,
-        reply: ReplyTx,
-    },
+    Setup(SetupInput, ReplyTx),
     EntryAdded(Entry),
     EntryRemoved(String),
     List(oneshot::Sender<Vec<PluginInfo>>),
@@ -177,15 +184,8 @@ impl Plugins {
         .await
     }
 
-    pub async fn setup(&self, plugin: String, data: Value, context: Value, first: bool) -> Result<Reply, RequestError> {
-        self.ask(|reply| Input::Setup {
-            plugin,
-            data,
-            context,
-            first,
-            reply,
-        })
-        .await
+    pub async fn setup(&self, request: SetupInput) -> Result<Reply, RequestError> {
+        self.ask(|reply| Input::Setup(request, reply)).await
     }
 
     pub async fn shutdown(&self) {
@@ -310,13 +310,7 @@ impl Actor {
                 depth,
                 reply,
             } => self.command(entity, name, data, source, cause, depth, reply).await,
-            Input::Setup {
-                plugin,
-                data,
-                context,
-                first,
-                reply,
-            } => self.setup(plugin, data, context, first, reply),
+            Input::Setup(input, reply) => self.setup(input, reply),
             Input::EntryAdded(entry) => {
                 let plugin = entry.plugin.clone();
                 self.entries.insert(
@@ -375,6 +369,7 @@ impl Actor {
                     version: manifest.map(|m| m.version.clone()),
                     setup: manifest.map(|m| m.setup.clone()),
                     events: manifest.map(|m| m.events.keys().cloned().collect()).unwrap_or_default(),
+                    oauth_portal: manifest.and_then(|m| m.oauth.as_ref()).map(|o| o.portal.clone()),
                 }
             })
             .collect()
@@ -584,6 +579,9 @@ impl Actor {
         let parsed = serde_json::from_slice::<Manifest>(payload)
             .map_err(|e| e.to_string())
             .and_then(|m| {
+                if m.oauth.as_ref().is_some_and(|o| !https_url(&o.portal)) {
+                    return Err("oauth portal must be an https URL".into());
+                }
                 let setup = compile(&m.setup).map_err(|e| format!("setup: {e}"))?;
                 let mut events = HashMap::new();
                 for (name, schema) in &m.events {
@@ -1002,7 +1000,14 @@ impl Actor {
         );
     }
 
-    fn setup(&mut self, plugin: String, data: Value, context: Value, first: bool, reply: ReplyTx) {
+    fn setup(&mut self, input: SetupInput, reply: ReplyTx) {
+        let SetupInput {
+            plugin,
+            data,
+            context,
+            first,
+            callback,
+        } = input;
         let Some(p) = self.plugins.get(&plugin).filter(|p| p.manifest.is_some()) else {
             let _ = reply.send(Err(RequestError::NotReady(format!("plugin {plugin} unknown"))));
             return;
@@ -1021,6 +1026,7 @@ impl Actor {
             expires: now_ms() + SETUP_TIMEOUT.as_millis() as i64,
             data,
             context,
+            callback,
         };
         self.request(&plugin, "setup", id, &body, SETUP_TIMEOUT, Waiter::Reply(reply));
     }

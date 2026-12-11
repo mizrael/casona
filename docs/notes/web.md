@@ -9,6 +9,6 @@
 - The automation wizard covers one trigger, one optional condition and one action. Bodies it can't show (more steps, `all`/`any`/`not`, ...) are listed with on/off and delete only. Names become ids (`a-z0-9_`), so a name can't change after saving.
 - Automations have `enabled` (default true); disabled ones stay stored but are left out of the dispatcher index.
 - The `user` role gets no tab bar: Home, rooms and entities only, sign out on Home. Admin routes are guarded in the router; the API enforces roles anyway.
-- Plugin approval stays on the host (`mqtt-user.sh`); the Plugins screen lists plugins and entries and runs setup wizards rendered from each step's JSON Schema. OAuth redirect steps are M5.
+- Plugin approval stays on the host (`mqtt-user.sh`); the Plugins screen lists plugins and entries and runs setup wizards rendered from each step's JSON Schema. Plugins with `oauth_portal` get a 3-step wizard: redirect URI with copy and portal link above the form, one sign-in button, then done; the page finishes the step itself when it loads with `?flow=`.
 - Dev stack: `deploy/dev-seed.sh` builds, starts two simulated ESPHome nodes, creates `admin` (password in `deploy/secrets/admin_password`), sets up the first node, assigns its room and adds one automation; the second node is left to be found.
 - Found cards: the Plugins tab badge comes from the WebSocket `found` count; the Plugins screen refetches `/found` when it changes. Setup from a card hides the prefilled fields and sends `found`; every setup ends with a room picker (existing rooms, max 4).

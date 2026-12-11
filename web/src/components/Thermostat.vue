@@ -16,15 +16,15 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let editing = false
 const dirty = new Set<Setpoint>()
 
-watch(
-  state,
-  (s) => {
-    if (editing || !s) return
-    if (typeof s.heat_setpoint === 'number') draft.value.heat = s.heat_setpoint
-    if (typeof s.cool_setpoint === 'number') draft.value.cool = s.cool_setpoint
-  },
-  { immediate: true },
-)
+const step = computed(() => (unit.value === '°F' ? 1 : 0.5))
+
+function sync(s: Thermostat | null) {
+  if (editing || !s) return
+  if (typeof s.heat_setpoint === 'number') draft.value.heat = s.heat_setpoint
+  if (typeof s.cool_setpoint === 'number') draft.value.cool = s.cool_setpoint
+}
+
+watch(state, sync, { immediate: true })
 
 function setpoint(which: Setpoint, value: number) {
   draft.value[which] = value
@@ -35,7 +35,9 @@ function setpoint(which: Setpoint, value: number) {
     const data = Object.fromEntries([...dirty].map((s) => [s, draft.value[s]]))
     dirty.clear()
     await command(props.entity.id, 'set_setpoints', data)
+    if (dirty.size) return
     editing = false
+    sync(state.value)
   }, 800)
 }
 
@@ -50,7 +52,7 @@ const LABELS: Record<Setpoint, string> = { heat: 'Heat to', cool: 'Cool to' }
     <div class="now">{{ number(state?.current) }}<small>{{ unit }}</small></div>
     <div v-for="s in shown" :key="s" class="setpoint">
       <span :class="['target', s]"><Icon :name="s === 'heat' ? 'flame' : 'snow'" /><span class="sr">{{ LABELS[s] }}</span></span>
-      <Stepper :model-value="draft[s]" unit="°" :label="LABELS[s]" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
+      <Stepper :model-value="draft[s]" :step="step" unit="°" :label="LABELS[s]" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
     </div>
     <div class="seg mode" role="group" aria-label="Mode">
       <button
