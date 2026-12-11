@@ -11,3 +11,4 @@
 - MQTT: `deploy/init.sh` once; core reads `CASONA_MQTT_HOST` and the secrets `mqtt_core_password` and `master_key`. Without `CASONA_MQTT_HOST` plugins are disabled.
 - `TZ` (IANA name, default UTC) sets the zone for automation times.
 - Image builds from the repo root (`docker build -f core/Dockerfile .`): a node stage builds `web/` into `/web`.
+- Migration 0007 turns free-text device rooms into `rooms` rows (case-insensitive dedupe, icon `other`); an older image can't read the new `device_labels`, so take a backup before upgrading.

@@ -17,6 +17,11 @@ export type LogEntry = Schemas['LogEntry']
 export type LogLevel = Schemas['LogLevel']
 export type SetupStep = Schemas['SetupStep']
 export type FoundItem = Schemas['FoundItem']
+export type Room = Schemas['Room']
+export type RoomIcon = Schemas['RoomIcon']
+export type Dashboard = Schemas['Dashboard']
+export type Widget = Schemas['Widget']
+export type WidgetType = Schemas['WidgetType']
 
 export const api = createClient<paths>({ baseUrl: '/api/v1', credentials: 'same-origin' })
 

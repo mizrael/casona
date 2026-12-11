@@ -85,14 +85,15 @@ pub struct Query {
     pub limit: Option<u32>,
 }
 
-pub async fn query(pool: &SqlitePool, q: &Query) -> sqlx::Result<Vec<Event>> {
-    let mut sql: QueryBuilder<Sqlite> =
-        QueryBuilder::new("SELECT id, type, source, time, data, cause, depth FROM events WHERE 1 = 1");
+const COLUMNS: &str = "SELECT id, type, source, time, data, cause, depth FROM events WHERE 1 = 1";
+
+fn select(sql: &mut QueryBuilder<Sqlite>, q: &Query, entity: Option<&str>, limit: i64) {
+    sql.push(COLUMNS);
     if let Some(kind) = &q.kind {
         sql.push(" AND type = ").push_bind(kind.clone());
     }
-    if let Some(entity) = &q.entity {
-        sql.push(" AND entity = ").push_bind(entity.clone());
+    if let Some(entity) = entity {
+        sql.push(" AND entity = ").push_bind(entity.to_owned());
     }
     if let Some(since) = q.since {
         sql.push(" AND time >= ").push_bind(since);
@@ -100,8 +101,26 @@ pub async fn query(pool: &SqlitePool, q: &Query) -> sqlx::Result<Vec<Event>> {
     if let Some(until) = q.until {
         sql.push(" AND time < ").push_bind(until);
     }
-    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
-    sql.push(" ORDER BY time DESC, id DESC LIMIT ").push_bind(limit as i64);
+    sql.push(" ORDER BY time DESC, id DESC LIMIT ").push_bind(limit);
+}
+
+pub async fn query(pool: &SqlitePool, q: &Query) -> sqlx::Result<Vec<Event>> {
+    let limit = i64::from(q.limit.unwrap_or(100).clamp(1, 1000));
+    let entities: Vec<&str> = q.entity.as_deref().map(|e| e.split(',').collect()).unwrap_or_default();
+    let mut sql: QueryBuilder<Sqlite> = QueryBuilder::new("");
+    if entities.len() > 1 {
+        for (i, entity) in entities.iter().enumerate() {
+            if i > 0 {
+                sql.push(" UNION ALL ");
+            }
+            sql.push("SELECT * FROM (");
+            select(&mut sql, q, Some(entity), limit);
+            sql.push(")");
+        }
+        sql.push(" ORDER BY time DESC, id DESC");
+    } else {
+        select(&mut sql, q, entities.first().copied(), limit);
+    }
     let rows = sql.build().fetch_all(pool).await?;
     rows.into_iter()
         .map(|r| {
@@ -166,5 +185,34 @@ mod tests {
 
         assert_eq!(purge(&pool, now_ms() - 10 * DAY_MS).await.unwrap(), 1);
         assert_eq!(query(&pool, &Query::default()).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn several_entities_each_get_their_own_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::open(&dir.path().join("h.db")).await.unwrap();
+        let mut batch = Vec::new();
+        for (entity, count) in [("d.a", 5), ("d.b", 2), ("d.c", 1)] {
+            for i in 0..count {
+                let mut e = new_event("state.changed", "plugin:p".into(), json!({"entity": entity}), None, 0);
+                e.time += i;
+                batch.push(Arc::new(Envelope { revision: 1, event: e }));
+            }
+        }
+        write(&pool, &batch).await.unwrap();
+        let got = query(
+            &pool,
+            &Query {
+                entity: Some("d.a,d.b,d.c".into()),
+                limit: Some(2),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let entities: Vec<&str> = got.iter().map(|e| e.data["entity"].as_str().unwrap()).collect();
+        assert_eq!(got.len(), 5);
+        assert_eq!(entities.iter().filter(|e| **e == "d.a").count(), 2);
+        assert!(got.windows(2).all(|w| w[0].time >= w[1].time));
     }
 }

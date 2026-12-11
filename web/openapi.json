@@ -202,6 +202,169 @@
         }
       }
     },
+    "/dashboards": {
+      "get": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "list_dashboards",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Dashboard"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "create_dashboard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dashboard"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "409": {
+            "description": "Too many dashboards"
+          }
+        }
+      }
+    },
+    "/dashboards/{id}": {
+      "delete": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "delete_dashboard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "Home can't be deleted"
+          },
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/dashboards/{id}/order": {
+      "put": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "order_widgets",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Order"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "ids must list every widget once"
+          },
+          "403": {}
+        }
+      }
+    },
+    "/dashboards/{id}/widgets": {
+      "post": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "add_widget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWidget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Widget"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "Too many widgets"
+          }
+        }
+      }
+    },
     "/devices": {
       "get": {
         "tags": [
@@ -280,7 +443,7 @@
         },
         "responses": {
           "200": {
-            "description": "An empty room clears it",
+            "description": "A null room clears it",
             "content": {
               "application/json": {
                 "schema": {
@@ -508,6 +671,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "More than 3 entities"
           }
         }
       },
@@ -722,6 +888,153 @@
           "422": {},
           "503": {},
           "504": {}
+        }
+      }
+    },
+    "/rooms": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "operationId": "list_rooms",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Room"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "operationId": "create_room",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRoom"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "409": {
+            "description": "Name taken or too many rooms"
+          }
+        }
+      }
+    },
+    "/rooms/order": {
+      "put": {
+        "tags": [
+          "rooms"
+        ],
+        "operationId": "order_rooms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Order"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "ids must list every room once"
+          },
+          "403": {}
+        }
+      }
+    },
+    "/rooms/{id}": {
+      "delete": {
+        "tags": [
+          "rooms"
+        ],
+        "operationId": "delete_room",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Its devices have no room now"
+          },
+          "403": {},
+          "404": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "rooms"
+        ],
+        "operationId": "patch_room",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "404": {},
+          "409": {}
         }
       }
     },
@@ -959,6 +1272,30 @@
           "404": {}
         }
       }
+    },
+    "/widgets/{id}": {
+      "delete": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "delete_widget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {}
+        }
+      }
     }
   },
   "components": {
@@ -1014,6 +1351,29 @@
           }
         ]
       },
+      "Dashboard": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "widgets"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "widgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Widget"
+            }
+          }
+        }
+      },
       "Device": {
         "type": "object",
         "required": [
@@ -1057,9 +1417,10 @@
           },
           "room": {
             "type": [
-              "string",
+              "integer",
               "null"
-            ]
+            ],
+            "format": "int64"
           }
         }
       },
@@ -1073,7 +1434,11 @@
             ]
           },
           "room": {
-            "type": "string"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -1459,6 +1824,34 @@
           }
         }
       },
+      "NewDashboard": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewRoom": {
+        "type": "object",
+        "required": [
+          "name",
+          "icon"
+        ],
+        "properties": {
+          "icon": {
+            "$ref": "#/components/schemas/RoomIcon"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewToken": {
         "type": "object",
         "required": [
@@ -1488,6 +1881,59 @@
             "$ref": "#/components/schemas/Role"
           }
         }
+      },
+      "NewWidget": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "room": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/WidgetType"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Order": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "PluginInfo": {
         "type": "object",
@@ -1533,6 +1979,70 @@
           "admin",
           "user"
         ]
+      },
+      "Room": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "icon",
+          "position"
+        ],
+        "properties": {
+          "icon": {
+            "$ref": "#/components/schemas/RoomIcon"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RoomIcon": {
+        "type": "string",
+        "enum": [
+          "living",
+          "kitchen",
+          "bedroom",
+          "bathroom",
+          "entrance",
+          "office",
+          "basement",
+          "garage",
+          "garden",
+          "laundry",
+          "kids",
+          "other"
+        ]
+      },
+      "RoomPatch": {
+        "type": "object",
+        "properties": {
+          "icon": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoomIcon"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "SetupInput": {
         "type": "object",
@@ -1606,6 +2116,31 @@
             }
           }
         ]
+      },
+      "Sources": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "room": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "StartSetup": {
         "type": "object",
@@ -1758,6 +2293,45 @@
           "to": {}
         },
         "additionalProperties": false
+      },
+      "Widget": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Sources"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "$ref": "#/components/schemas/WidgetType"
+              }
+            }
+          }
+        ]
+      },
+      "WidgetType": {
+        "type": "string",
+        "enum": [
+          "value",
+          "control",
+          "chart",
+          "camera",
+          "group"
+        ]
       }
     },
     "securitySchemes": {

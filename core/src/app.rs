@@ -25,7 +25,35 @@ pub struct AppState {
     pub found: Option<Found>,
     pub cameras: Option<Cameras>,
     pub flows: Arc<Mutex<HashMap<String, Flow>>>,
-    pub labels: Arc<tokio::sync::Mutex<()>>,
+    pub layout: Arc<Layout>,
+}
+
+pub struct Layout {
+    lock: tokio::sync::Mutex<()>,
+    revision: tokio::sync::watch::Sender<u64>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout {
+            lock: tokio::sync::Mutex::new(()),
+            revision: tokio::sync::watch::Sender::new(0),
+        }
+    }
+}
+
+impl Layout {
+    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock.lock().await
+    }
+
+    pub fn changed(&self) {
+        self.revision.send_modify(|r| *r += 1);
+    }
+
+    pub fn revision(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.revision.subscribe()
+    }
 }
 
 pub struct Flow {
@@ -58,7 +86,7 @@ impl AppState {
             found: None,
             cameras: None,
             flows: Arc::default(),
-            labels: Arc::default(),
+            layout: Arc::default(),
         }
     }
 

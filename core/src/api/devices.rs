@@ -42,59 +42,77 @@ async fn get_device(_: AuthUser, State(state): State<AppState>, Path(id): Path<S
 #[serde(deny_unknown_fields)]
 pub struct DevicePatch {
     pub name: Option<String>,
-    #[schema(nullable = false)]
-    pub room: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub room: Option<Option<i64>>,
 }
 
-fn label_text(value: &str, what: &str) -> ApiResult<Option<String>> {
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(d).map(Some)
+}
+
+pub(crate) fn text(value: &str, what: &str, max: usize) -> ApiResult<Option<String>> {
     let value = value.trim();
-    if value.chars().count() > MAX_LABEL || value.chars().any(char::is_control) {
+    if value.chars().count() > max || value.chars().any(char::is_control) {
         return Err(ApiError::BadRequest(format!(
-            "{what}: at most {MAX_LABEL} characters, no control characters"
+            "{what}: at most {max} characters, no control characters"
         )));
     }
     Ok((!value.is_empty()).then(|| value.to_owned()))
 }
 
+pub(crate) fn required(value: &str, what: &str, max: usize) -> ApiResult<String> {
+    text(value, what, max)?.ok_or_else(|| ApiError::BadRequest(format!("{what} is empty")))
+}
+
 #[utoipa::path(patch, path = "/devices/{id}", tag = "devices", request_body = DevicePatch,
-    responses((status = 200, body = Device, description = "An empty room clears it"), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 200, body = Device, description = "A null room clears it"), (status = 400), (status = 403), (status = 404)))]
 async fn patch_device(
     _: Admin,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(patch): Json<DevicePatch>,
 ) -> ApiResult<Json<Device>> {
-    let _serial = state.labels.lock().await;
+    let _serial = state.layout.lock().await;
     let mut device = state
         .hub
         .read(|s| s.devices.get(&id).cloned())
         .ok_or(ApiError::NotFound)?;
-    let stored: Option<(Option<String>, Option<String>)> =
+    let stored: Option<(Option<String>, Option<i64>)> =
         sqlx::query_as("SELECT name, room FROM device_labels WHERE id = ?")
             .bind(&id)
             .fetch_optional(&state.pool)
             .await?;
     let mut label = stored.map(|(name, room)| Label { name, room }).unwrap_or(Label {
         name: None,
-        room: device.room.clone(),
+        room: device.room,
     });
     if let Some(name) = &patch.name {
-        label.name = Some(label_text(name, "name")?.ok_or_else(|| ApiError::BadRequest("name is empty".into()))?);
+        label.name = Some(required(name, "name", MAX_LABEL)?);
     }
-    if let Some(room) = &patch.room {
-        label.room = label_text(room, "room")?;
+    if let Some(room) = patch.room {
+        if let Some(room) = room {
+            let known: Option<i64> = sqlx::query_scalar("SELECT id FROM rooms WHERE id = ?")
+                .bind(room)
+                .fetch_optional(&state.pool)
+                .await?;
+            if known.is_none() {
+                return Err(ApiError::BadRequest("room: unknown".into()));
+            }
+        }
+        label.room = room;
     }
     if let Some(name) = &label.name {
         device.name = name.clone();
     }
-    device.room = label.room.clone();
+    device.room = label.room;
     sqlx::query(
         "INSERT INTO device_labels (id, name, room) VALUES (?, ?, ?) \
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room",
     )
     .bind(&id)
     .bind(&label.name)
-    .bind(&label.room)
+    .bind(label.room)
     .execute(&state.pool)
     .await?;
     state.hub.send(Update::Label { device: id, label }).await?;
@@ -102,10 +120,9 @@ async fn patch_device(
 }
 
 pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
-    let rows: Vec<(String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT id, name, room FROM device_labels")
-            .fetch_all(pool)
-            .await?;
+    let rows: Vec<(String, Option<String>, Option<i64>)> = sqlx::query_as("SELECT id, name, room FROM device_labels")
+        .fetch_all(pool)
+        .await?;
     for (device, name, room) in rows {
         hub.send(Update::Label {
             device,

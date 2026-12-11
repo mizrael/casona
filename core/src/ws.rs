@@ -75,6 +75,9 @@ enum ServerMessage<'a> {
     Logs {
         revision: u64,
     },
+    Layout {
+        revision: u64,
+    },
     Error {
         message: &'a str,
     },
@@ -132,6 +135,7 @@ async fn revised(logs: &mut Option<tokio::sync::watch::Receiver<u64>>) -> u64 {
 async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
     let credential: Credential = user.credential;
     let mut logs = (user.user.role == Role::Admin).then(|| state.logs.revision());
+    let mut layout = Some(state.layout.revision());
     let mut found = match (&state.found, user.user.role) {
         (Some(f), Role::Admin) => Some(f.count()),
         _ => None,
@@ -179,6 +183,11 @@ async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
             },
             revision = revised(&mut logs) => {
                 if !send(&mut socket, &ServerMessage::Logs { revision }).await {
+                    return;
+                }
+            },
+            revision = revised(&mut layout) => {
+                if !send(&mut socket, &ServerMessage::Layout { revision }).await {
                     return;
                 }
             },

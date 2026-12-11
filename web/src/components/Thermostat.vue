@@ -6,7 +6,7 @@ import { MODE_ICONS, MODE_LABELS, MODES, number, setpointsFor, type Mode, type S
 import Icon from './Icon.vue'
 import Stepper from './Stepper.vue'
 
-const props = defineProps<{ entity: Entity }>()
+const props = defineProps<{ entity: Entity; compact?: boolean }>()
 const state = computed(() => props.entity.state as Thermostat | null)
 const unit = computed(() => state.value?.unit ?? '°C')
 const mode = computed<Mode>(() => state.value?.mode ?? 'off')
@@ -48,8 +48,8 @@ const LABELS: Record<Setpoint, string> = { heat: 'Heat to', cool: 'Cool to' }
 </script>
 
 <template>
-  <section class="card hero" aria-label="Thermostat">
-    <div class="now">{{ number(state?.current) }}<small>{{ unit }}</small></div>
+  <section :class="compact ? 'tstat' : 'card hero'" aria-label="Thermostat">
+    <div :class="compact ? 'big' : 'now'">{{ number(state?.current) }}<small>{{ unit }}</small></div>
     <div v-for="s in shown" :key="s" class="setpoint">
       <span :class="['target', s]"><Icon :name="s === 'heat' ? 'flame' : 'snow'" /><span class="sr">{{ LABELS[s] }}</span></span>
       <Stepper :model-value="draft[s]" :step="step" unit="°" :label="LABELS[s]" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />

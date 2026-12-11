@@ -1,0 +1,107 @@
+import type { Device, Entity, Room, Widget, WidgetType } from './api/client'
+import { WIDGET_KINDS, current, deviceEntities, formatState, isTemperature, number, setpoint } from './kinds'
+import type { IconName } from './icons'
+import { roomIcon } from './rooms'
+
+export const MAX_WIDGETS = 24
+export const LOOSE = 0
+
+export const WIDGET_TYPES: { type: WidgetType; icon: IconName; label: string }[] = [
+  { type: 'value', icon: 'gauge', label: 'Value' },
+  { type: 'control', icon: 'power', label: 'Control' },
+  { type: 'chart', icon: 'chart', label: 'Chart' },
+  { type: 'camera', icon: 'video', label: 'Camera' },
+  { type: 'group', icon: 'devices', label: 'Group' },
+]
+
+export interface World {
+  devices: Map<string, Device>
+  entities: Map<string, Entity>
+  rooms: Room[]
+}
+
+export interface Resolved {
+  entities: Entity[]
+  device?: Device
+  room?: Room
+  devices: Device[]
+}
+
+export function resolve(w: Widget, world: World): Resolved | null {
+  if (w.type === 'group') {
+    if (w.id === LOOSE) {
+      const devices = [...world.devices.values()]
+        .filter((d) => d.room == null || !world.rooms.some((r) => r.id === d.room))
+        .sort((a, b) => a.name.localeCompare(b.name))
+      return { entities: [], devices }
+    }
+    if (w.room != null) {
+      const room = world.rooms.find((r) => r.id === w.room)
+      if (!room) return null
+      const devices = [...world.devices.values()].filter((d) => d.room === room.id).sort((a, b) => a.name.localeCompare(b.name))
+      return { entities: [], room, devices }
+    }
+    const device = w.device ? world.devices.get(w.device) : undefined
+    if (!device) return null
+    return { entities: deviceEntities(device.id, world.entities.values()), device, devices: [device] }
+  }
+  const entities = (w.entities ?? []).map((id) => world.entities.get(id))
+  if (entities.length === 0 || entities.some((e) => !e)) return null
+  const list = entities as Entity[]
+  return { entities: list, device: world.devices.get(list[0].device), devices: [] }
+}
+
+export function widgetTitle(w: Widget, r: Resolved | null): string {
+  if (w.title) return w.title
+  if (!r) return ''
+  if (w.type === 'group') return r.room?.name ?? r.device?.name ?? ''
+  if (w.type === 'value') return r.entities[0].name
+  return r.device?.name ?? r.entities[0].name
+}
+
+export function widgetIcon(w: Widget, r: Resolved | null): IconName {
+  if (w.type === 'group' && w.id === LOOSE) return 'dots'
+  if (w.type === 'group' && r?.room) return roomIcon(r.room)
+  return WIDGET_TYPES.find((t) => t.type === w.type)?.icon ?? 'layout'
+}
+
+export function candidates(type: WidgetType, entities: Iterable<Entity>): Entity[] {
+  if (type === 'group') return []
+  const kinds = WIDGET_KINDS[type].kinds
+  return [...entities].filter((e) => kinds.includes(e.kind))
+}
+
+export interface Summary {
+  main: string
+  small: string
+  pill?: { text: string; on: boolean }
+}
+
+export function deviceSummary(device: string, entities: Iterable<Entity>): Summary {
+  const list = deviceEntities(device, entities).filter((e) => e.available)
+  const thermostat = list.find((e) => e.kind === 'thermostat')
+  if (thermostat) {
+    const target = setpoint(thermostat)
+    return { main: `${number(current(thermostat))}°`, small: target === null ? '' : `→ ${number(target)}°` }
+  }
+  const sw = list.find((e) => e.kind === 'switch')
+  if (sw) return { main: '', small: formatState(sw) }
+  const binary = list.find((e) => e.kind === 'binary')
+  if (binary) return { main: '', small: '', pill: { text: formatState(binary), on: binary.state === true } }
+  const sensors = list
+    .filter((e) => e.kind === 'sensor' && typeof e.state === 'number')
+    .sort((a, b) => Number(isTemperature(b)) - Number(isTemperature(a)))
+  return { main: sensors[0] ? formatState(sensors[0]) : '', small: sensors[1] ? formatState(sensors[1]) : '' }
+}
+
+export function defaultHome(rooms: Room[], devices: Iterable<Device>): Widget[] {
+  const used = new Set<number>()
+  let loose = false
+  for (const d of devices) {
+    if (d.room != null && rooms.some((r) => r.id === d.room)) used.add(d.room)
+    else loose = true
+  }
+  const out: Widget[] = rooms.filter((r) => used.has(r.id)).map((r) => ({ id: -r.id, type: 'group', room: r.id }))
+  if (loose) out.push({ id: LOOSE, type: 'group', title: 'No room' })
+  return out
+}

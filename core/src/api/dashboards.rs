@@ -1,0 +1,434 @@
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use super::devices::{required, text};
+use super::rooms::{Order, reorder};
+use crate::app::AppState;
+use crate::auth::{Admin, AuthUser};
+use crate::error::{ApiError, ApiResult};
+use crate::model::Kind;
+use crate::state::Snapshot;
+
+pub const HOME: i64 = 1;
+const MAX_DASHBOARDS: i64 = 5;
+const MAX_WIDGETS: i64 = 24;
+const MAX_NAME: usize = 40;
+const MAX_TITLE: usize = 40;
+
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_dashboards, create_dashboard))
+        .routes(routes!(delete_dashboard))
+        .routes(routes!(add_widget))
+        .routes(routes!(order_widgets))
+        .routes(routes!(delete_widget))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case", type_name = "TEXT")]
+pub enum WidgetType {
+    Value,
+    Control,
+    Chart,
+    Camera,
+    Group,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sources {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Widget {
+    pub id: i64,
+    #[serde(rename = "type")]
+    #[schema(rename = "type")]
+    pub kind: WidgetType,
+    #[serde(flatten)]
+    pub sources: Sources,
+    pub title: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Dashboard {
+    pub id: i64,
+    pub name: String,
+    pub widgets: Vec<Widget>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewDashboard {
+    pub name: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewWidget {
+    #[serde(rename = "type")]
+    #[schema(rename = "type")]
+    pub kind: WidgetType,
+    #[serde(default)]
+    pub entities: Vec<String>,
+    pub device: Option<String>,
+    pub room: Option<i64>,
+    pub title: Option<String>,
+}
+
+fn allowed(kind: WidgetType) -> (&'static [Kind], usize) {
+    match kind {
+        WidgetType::Value => (&[Kind::Sensor, Kind::Thermostat, Kind::Binary], 1),
+        WidgetType::Control => (&[Kind::Switch, Kind::Thermostat, Kind::Button], 1),
+        WidgetType::Chart => (&[Kind::Sensor, Kind::Thermostat], 3),
+        WidgetType::Camera => (&[Kind::Camera], 1),
+        WidgetType::Group => (&[], 0),
+    }
+}
+
+pub fn check_sources(kind: WidgetType, sources: &Sources, hub: &Snapshot) -> Result<(), String> {
+    if kind == WidgetType::Group {
+        return match (&sources.device, sources.room, sources.entities.is_empty()) {
+            (Some(device), None, true) if hub.devices.contains_key(device) => Ok(()),
+            (Some(_), None, true) => Err("device: unknown".into()),
+            (None, Some(_), true) => Ok(()),
+            _ => Err("group: one device or one room".into()),
+        };
+    }
+    if sources.device.is_some() || sources.room.is_some() {
+        return Err("only a group takes a device or a room".into());
+    }
+    let (kinds, max) = allowed(kind);
+    let count = sources.entities.len();
+    if count == 0 || count > max {
+        return Err(format!("entities: 1 to {max}"));
+    }
+    for (i, id) in sources.entities.iter().enumerate() {
+        if sources.entities[..i].contains(id) {
+            return Err("entities: listed twice".into());
+        }
+        match hub.entities.get(id) {
+            Some(e) if kinds.contains(&e.kind) => {}
+            Some(_) => return Err("entities: wrong kind for this widget".into()),
+            None => return Err("entities: unknown".into()),
+        }
+    }
+    Ok(())
+}
+
+#[utoipa::path(get, path = "/dashboards", tag = "dashboards", responses((status = 200, body = Vec<Dashboard>)))]
+async fn list_dashboards(_: AuthUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Dashboard>>> {
+    let dashboards: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dashboards ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
+    let rows: Vec<(i64, i64, WidgetType, String, Option<String>)> =
+        sqlx::query_as("SELECT id, dashboard, type, sources, title FROM widgets ORDER BY dashboard, position, id")
+            .fetch_all(&state.pool)
+            .await?;
+    let mut out: Vec<Dashboard> = dashboards
+        .into_iter()
+        .map(|(id, name)| Dashboard {
+            id,
+            name,
+            widgets: Vec::new(),
+        })
+        .collect();
+    for (id, dashboard, kind, sources, title) in rows {
+        let Some(d) = out.iter_mut().find(|d| d.id == dashboard) else {
+            continue;
+        };
+        d.widgets.push(Widget {
+            id,
+            kind,
+            sources: serde_json::from_str(&sources).unwrap_or_default(),
+            title,
+        });
+    }
+    Ok(Json(out))
+}
+
+#[utoipa::path(post, path = "/dashboards", tag = "dashboards", request_body = NewDashboard,
+    responses((status = 201, body = Dashboard), (status = 400), (status = 403), (status = 409, description = "Too many dashboards")))]
+async fn create_dashboard(
+    _: Admin,
+    State(state): State<AppState>,
+    Json(body): Json<NewDashboard>,
+) -> ApiResult<(StatusCode, Json<Dashboard>)> {
+    let name = required(&body.name, "name", MAX_NAME)?;
+    let _serial = state.layout.lock().await;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM dashboards")
+        .fetch_one(&state.pool)
+        .await?;
+    if count >= MAX_DASHBOARDS {
+        return Err(ApiError::Conflict(format!("at most {MAX_DASHBOARDS} dashboards")));
+    }
+    let id: i64 = sqlx::query_scalar("INSERT INTO dashboards (name) VALUES (?) RETURNING id")
+        .bind(&name)
+        .fetch_one(&state.pool)
+        .await?;
+    state.layout.changed();
+    Ok((
+        StatusCode::CREATED,
+        Json(Dashboard {
+            id,
+            name,
+            widgets: Vec::new(),
+        }),
+    ))
+}
+
+#[utoipa::path(delete, path = "/dashboards/{id}", tag = "dashboards",
+    responses((status = 204), (status = 400, description = "Home can't be deleted"), (status = 403), (status = 404)))]
+async fn delete_dashboard(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    if id == HOME {
+        return Err(ApiError::BadRequest("Home can't be deleted".into()));
+    }
+    let _serial = state.layout.lock().await;
+    let done = sqlx::query("DELETE FROM dashboards WHERE id = ?")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    state.layout.changed();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/dashboards/{id}/widgets", tag = "dashboards", request_body = NewWidget,
+    responses((status = 201, body = Widget), (status = 400), (status = 403), (status = 404), (status = 409, description = "Too many widgets")))]
+async fn add_widget(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<NewWidget>,
+) -> ApiResult<(StatusCode, Json<Widget>)> {
+    let title = body
+        .title
+        .as_deref()
+        .map(|t| text(t, "title", MAX_TITLE))
+        .transpose()?
+        .flatten();
+    let sources = Sources {
+        entities: body.entities,
+        device: body.device,
+        room: body.room,
+    };
+    state
+        .hub
+        .read(|s| check_sources(body.kind, &sources, s))
+        .map_err(ApiError::BadRequest)?;
+    let _serial = state.layout.lock().await;
+    if let Some(room) = sources.room {
+        let known: Option<i64> = sqlx::query_scalar("SELECT id FROM rooms WHERE id = ?")
+            .bind(room)
+            .fetch_optional(&state.pool)
+            .await?;
+        if known.is_none() {
+            return Err(ApiError::BadRequest("room: unknown".into()));
+        }
+    }
+    let found: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM widgets WHERE dashboard = d.id), \
+         (SELECT coalesce(max(position) + 1, 0) FROM widgets WHERE dashboard = d.id) \
+         FROM dashboards d WHERE d.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (count, next) = found.ok_or(ApiError::NotFound)?;
+    if count >= MAX_WIDGETS {
+        return Err(ApiError::Conflict(format!("at most {MAX_WIDGETS} widgets")));
+    }
+    let widget_id: i64 = sqlx::query_scalar(
+        "INSERT INTO widgets (dashboard, position, type, sources, title) VALUES (?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(id)
+    .bind(next)
+    .bind(body.kind)
+    .bind(serde_json::to_string(&sources).map_err(anyhow::Error::from)?)
+    .bind(&title)
+    .fetch_one(&state.pool)
+    .await?;
+    state.layout.changed();
+    Ok((
+        StatusCode::CREATED,
+        Json(Widget {
+            id: widget_id,
+            kind: body.kind,
+            sources,
+            title,
+        }),
+    ))
+}
+
+#[utoipa::path(put, path = "/dashboards/{id}/order", tag = "dashboards", request_body = Order,
+    responses((status = 204), (status = 400, description = "ids must list every widget once"), (status = 403)))]
+async fn order_widgets(
+    _: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<Order>,
+) -> ApiResult<StatusCode> {
+    let _serial = state.layout.lock().await;
+    reorder(&state.pool, Some(id), &body.ids).await?;
+    state.layout.changed();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(delete, path = "/widgets/{id}", tag = "dashboards", responses((status = 204), (status = 403), (status = 404)))]
+async fn delete_widget(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    let _serial = state.layout.lock().await;
+    let done = sqlx::query("DELETE FROM widgets WHERE id = ?")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    state.layout.changed();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Device, Entity};
+    use serde_json::json;
+
+    fn hub() -> Snapshot {
+        let mut s = Snapshot::default();
+        s.devices.insert(
+            "d".into(),
+            Device {
+                id: "d".into(),
+                plugin: "p".into(),
+                entry: "e".into(),
+                key: "d".into(),
+                name: "D".into(),
+                room: None,
+                model: None,
+                manufacturer: None,
+                available: true,
+            },
+        );
+        for (key, kind) in [
+            ("t", Kind::Sensor),
+            ("h", Kind::Sensor),
+            ("f", Kind::Sensor),
+            ("x", Kind::Sensor),
+            ("th", Kind::Thermostat),
+            ("b", Kind::Binary),
+            ("sw", Kind::Switch),
+            ("bt", Kind::Button),
+            ("c", Kind::Camera),
+        ] {
+            let id = format!("d.{key}");
+            s.entities.insert(
+                id.clone(),
+                Entity {
+                    id,
+                    device: "d".into(),
+                    key: key.into(),
+                    kind,
+                    name: key.into(),
+                    state: json!(null),
+                    unit: None,
+                    available: true,
+                },
+            );
+        }
+        s
+    }
+
+    fn entities(ids: &[&str]) -> Sources {
+        Sources {
+            entities: ids.iter().map(|i| format!("d.{i}")).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sources_must_match_the_widget_type() {
+        let s = hub();
+        use WidgetType::*;
+        let ok = [
+            (Value, entities(&["t"])),
+            (Value, entities(&["b"])),
+            (Value, entities(&["th"])),
+            (Control, entities(&["sw"])),
+            (Control, entities(&["th"])),
+            (Control, entities(&["bt"])),
+            (Chart, entities(&["t", "h", "th"])),
+            (Camera, entities(&["c"])),
+            (
+                Group,
+                Sources {
+                    device: Some("d".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                Group,
+                Sources {
+                    room: Some(1),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (kind, sources) in ok {
+            assert_eq!(check_sources(kind, &sources, &s), Ok(()), "{kind:?} {sources:?}");
+        }
+        let bad = [
+            (Value, entities(&[])),
+            (Value, entities(&["t", "h"])),
+            (Value, entities(&["sw"])),
+            (Control, entities(&["t"])),
+            (Chart, entities(&["t", "h", "f", "x"])),
+            (Chart, entities(&["t", "t"])),
+            (Chart, entities(&["b"])),
+            (Camera, entities(&["t"])),
+            (Value, entities(&["missing"])),
+            (
+                Value,
+                Sources {
+                    entities: vec!["d.t".into()],
+                    room: Some(1),
+                    ..Default::default()
+                },
+            ),
+            (Group, entities(&["t"])),
+            (Group, Sources::default()),
+            (
+                Group,
+                Sources {
+                    device: Some("d".into()),
+                    room: Some(1),
+                    ..Default::default()
+                },
+            ),
+            (
+                Group,
+                Sources {
+                    device: Some("nope".into()),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for (kind, sources) in bad {
+            assert!(check_sources(kind, &sources, &s).is_err(), "{kind:?} {sources:?}");
+        }
+    }
+}

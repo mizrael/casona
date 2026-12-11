@@ -1,10 +1,12 @@
 mod auth;
 mod automations;
+pub mod dashboards;
 pub mod devices;
 mod events;
 mod found;
 mod logs;
 mod plugins;
+mod rooms;
 mod users;
 
 use std::path::Path;
@@ -63,11 +65,13 @@ fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(auth::router())
         .merge(automations::router())
+        .merge(dashboards::router())
         .merge(devices::router())
         .merge(events::router())
         .merge(found::router())
         .merge(logs::router())
         .merge(plugins::router())
+        .merge(rooms::router())
         .merge(users::router())
 }
 

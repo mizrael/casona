@@ -14,18 +14,24 @@ use crate::model::{Event, new_event, valid_user_event_type};
 use crate::state::Update;
 
 const MAX_DATA: usize = 16 * 1024;
+const MAX_ENTITIES: usize = 3;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(list_events, fire_event))
 }
 
 #[utoipa::path(get, path = "/events", tag = "events", params(history::Query),
-    responses((status = 200, body = Vec<Event>)))]
+    responses((status = 200, body = Vec<Event>), (status = 400, description = "More than 3 entities")))]
 async fn list_events(
     _: AuthUser,
     State(state): State<AppState>,
     Query(q): Query<history::Query>,
 ) -> ApiResult<Json<Vec<Event>>> {
+    if q.entity.as_deref().is_some_and(|e| e.split(',').count() > MAX_ENTITIES) {
+        return Err(ApiError::BadRequest(format!(
+            "entity: at most {MAX_ENTITIES}, comma-separated"
+        )));
+    }
     Ok(Json(history::query(&state.pool, &q).await?))
 }
 

@@ -115,7 +115,7 @@ async fn add_device(hub: &Hub) -> Entity {
         entry: "entry1".into(),
         key: "dev1".into(),
         name: "Living room".into(),
-        room: Some("living".into()),
+        room: None,
         model: None,
         manufacturer: None,
         available: true,
@@ -373,8 +373,16 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     let bob = login(&t.router, "bob", "bob-password-12").await;
     let admin = login(&t.router, "admin", "admin-password-1").await;
     let entity = add_device(&t.state.hub).await;
+    let (_, kitchen, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/rooms",
+        Some(&admin),
+        Some(json!({ "name": "Kitchen", "icon": "kitchen" })),
+    )
+    .await;
     let uri = format!("/api/v1/devices/{}", entity.device);
-    let patch = json!({ "name": " Heater ", "room": "Kitchen" });
+    let patch = json!({ "name": " Heater ", "room": kitchen["id"] });
 
     assert_eq!(
         call(&t.router, "PATCH", &uri, Some(&bob), Some(patch.clone())).await.0,
@@ -382,7 +390,9 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     );
     for bad in [
         json!({ "name": "" }),
-        json!({ "room": "x".repeat(65) }),
+        json!({ "name": "x".repeat(65) }),
+        json!({ "room": 999 }),
+        json!({ "room": "Kitchen" }),
         json!({ "colour": "red" }),
     ] {
         assert!(
@@ -395,7 +405,7 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     let (status, got, _) = call(&t.router, "PATCH", &uri, Some(&admin), Some(patch)).await;
     assert_eq!(
         (status, got["name"].clone(), got["room"].clone()),
-        (StatusCode::OK, json!("Heater"), json!("Kitchen"))
+        (StatusCode::OK, json!("Heater"), kitchen["id"].clone())
     );
 
     let mut device = t.state.hub.read(|s| s.devices[&entity.device].clone());
@@ -419,15 +429,260 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     }
     assert_eq!(
         (got["name"].clone(), got["room"].clone()),
-        (json!("Heater"), json!("Kitchen"))
+        (json!("Heater"), kitchen["id"].clone())
     );
 
-    call(&t.router, "PATCH", &uri, Some(&admin), Some(json!({ "room": "" }))).await;
+    call(&t.router, "PATCH", &uri, Some(&admin), Some(json!({ "room": null }))).await;
     let hub = Hub::spawn(Vec::new());
     api::devices::load_labels(&t.state.pool, &hub).await.unwrap();
     add_device(&hub).await;
     let device = hub.read(|s| s.devices[&entity.device].clone());
     assert_eq!((device.name.as_str(), device.room), ("Heater", None));
+}
+
+#[tokio::test]
+async fn rooms_are_admin_only_bounded_and_deleting_one_clears_its_devices() {
+    let t = setup().await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let entity = add_device(&t.state.hub).await;
+    let new = |name: &str| json!({ "name": name, "icon": "other" });
+
+    assert_eq!(
+        call(&t.router, "POST", "/api/v1/rooms", Some(&bob), Some(new("A")))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, a, _) = call(&t.router, "POST", "/api/v1/rooms", Some(&admin), Some(new("Attic"))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, b, _) = call(&t.router, "POST", "/api/v1/rooms", Some(&admin), Some(new("Basement"))).await;
+    for (body, want) in [
+        (new("attic"), StatusCode::CONFLICT),
+        (new(" "), StatusCode::BAD_REQUEST),
+        (
+            json!({ "name": "X", "icon": "castle" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        assert_eq!(
+            call(&t.router, "POST", "/api/v1/rooms", Some(&admin), Some(body))
+                .await
+                .0,
+            want
+        );
+    }
+    let uri = |r: &Value| format!("/api/v1/rooms/{}", r["id"]);
+    let (status, renamed, _) = call(
+        &t.router,
+        "PATCH",
+        &uri(&a),
+        Some(&admin),
+        Some(json!({ "name": "Loft", "icon": "kids" })),
+    )
+    .await;
+    assert_eq!(
+        (status, renamed["name"].clone(), renamed["icon"].clone()),
+        (StatusCode::OK, json!("Loft"), json!("kids"))
+    );
+
+    let order = json!({ "ids": [b["id"], a["id"]] });
+    assert_eq!(
+        call(
+            &t.router,
+            "PUT",
+            "/api/v1/rooms/order",
+            Some(&admin),
+            Some(json!({ "ids": [b["id"]] }))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(&t.router, "PUT", "/api/v1/rooms/order", Some(&admin), Some(order))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, list, _) = call(&t.router, "GET", "/api/v1/rooms", Some(&bob), None).await;
+    let names: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Basement", "Loft"]);
+
+    let device = format!("/api/v1/devices/{}", entity.device);
+    call(
+        &t.router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({ "room": b["id"] })),
+    )
+    .await;
+    assert_eq!(
+        call(&t.router, "DELETE", &uri(&b), Some(&admin), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let mut room = Value::Null;
+    for _ in 0..100 {
+        room = call(&t.router, "GET", &device, Some(&bob), None).await.1["room"].clone();
+        if room.is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(room.is_null());
+    let (label,): (Option<i64>,) = sqlx::query_as("SELECT room FROM device_labels WHERE id = ?")
+        .bind(&entity.device)
+        .fetch_one(&t.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(label, None);
+    assert_eq!(
+        call(&t.router, "DELETE", &uri(&b), Some(&admin), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn dashboards_are_admin_only_bounded_and_validated() {
+    let t = setup().await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let entity = add_device(&t.state.hub).await;
+
+    let (status, list, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&bob), None).await;
+    assert_eq!((status, list[0]["name"].clone()), (StatusCode::OK, json!("Home")));
+    assert_eq!(
+        call(
+            &t.router,
+            "POST",
+            "/api/v1/dashboards",
+            Some(&bob),
+            Some(json!({ "name": "X" }))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let (status, d, _) = call(
+            &t.router,
+            "POST",
+            "/api/v1/dashboards",
+            Some(&admin),
+            Some(json!({ "name": format!("D{i}") })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        ids.push(d["id"].as_i64().unwrap());
+    }
+    assert_eq!(
+        call(
+            &t.router,
+            "POST",
+            "/api/v1/dashboards",
+            Some(&admin),
+            Some(json!({ "name": "Six" }))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&t.router, "DELETE", "/api/v1/dashboards/1", Some(&admin), None)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let widgets = "/api/v1/dashboards/1/widgets";
+    let value = json!({ "type": "value", "entities": [entity.id], "title": "Temp" });
+    assert_eq!(
+        call(&t.router, "POST", widgets, Some(&bob), Some(value.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    for bad in [
+        json!({ "type": "control", "entities": [entity.id] }),
+        json!({ "type": "value", "entities": [entity.id], "title": "x".repeat(41) }),
+        json!({ "type": "group", "room": 42 }),
+        json!({ "type": "value", "entities": [entity.id], "extra": 1 }),
+    ] {
+        assert!(
+            call(&t.router, "POST", widgets, Some(&admin), Some(bad))
+                .await
+                .0
+                .is_client_error()
+        );
+    }
+    let mut created = Vec::new();
+    for _ in 0..24 {
+        let (status, w, _) = call(&t.router, "POST", widgets, Some(&admin), Some(value.clone())).await;
+        assert_eq!(status, StatusCode::CREATED);
+        created.push(w["id"].clone());
+    }
+    assert_eq!(
+        call(&t.router, "POST", widgets, Some(&admin), Some(value.clone()))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    created.reverse();
+    assert_eq!(
+        call(
+            &t.router,
+            "PUT",
+            "/api/v1/dashboards/1/order",
+            Some(&admin),
+            Some(json!({ "ids": created }))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, list, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&bob), None).await;
+    assert_eq!(list[0]["widgets"][0]["id"], created[0]);
+    assert_eq!(list[0]["widgets"][0]["entities"], json!([entity.id]));
+    assert_eq!(list[0]["widgets"][0]["title"], "Temp");
+    assert_eq!(
+        call(
+            &t.router,
+            "DELETE",
+            &format!("/api/v1/widgets/{}", created[0]),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+
+    let other = format!("/api/v1/dashboards/{}", ids[0]);
+    call(
+        &t.router,
+        "POST",
+        &format!("{other}/widgets"),
+        Some(&admin),
+        Some(value),
+    )
+    .await;
+    assert_eq!(
+        call(&t.router, "DELETE", &other, Some(&admin), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM widgets WHERE dashboard = ?")
+        .bind(ids[0])
+        .fetch_one(&t.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
 }
 
 #[tokio::test]
@@ -729,6 +984,17 @@ async fn websocket_accepts_bearer_without_origin() {
         .insert("authorization", format!("Bearer {secret}").parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     assert_eq!(next_json(&mut ws).await["type"], "snapshot");
+
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    call(
+        &t.router,
+        "POST",
+        "/api/v1/rooms",
+        Some(&admin),
+        Some(json!({ "name": "Hall", "icon": "entrance" })),
+    )
+    .await;
+    assert_eq!(next_json(&mut ws).await, json!({ "type": "layout", "revision": 1 }));
 }
 
 #[tokio::test]

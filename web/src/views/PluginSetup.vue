@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, errorText, type Entry, type FoundItem } from '../api/client'
+import { api, errorText, type Entry, type FoundItem, type Room } from '../api/client'
 import Icon from '../components/Icon.vue'
+import RoomChips from '../components/RoomChips.vue'
+import RoomForm from '../components/RoomForm.vue'
 import SchemaForm from '../components/SchemaForm.vue'
 import { foundForm } from '../found'
 import { pluginTitle } from '../integrations'
-import { entityIcon, formatState } from '../kinds'
+import { deviceEntities, entityIcon } from '../kinds'
+import { layout } from '../layout'
 import { live } from '../live'
-import { roomIcon } from '../rooms'
+import { byName } from '../rooms'
 import type { IconName } from '../icons'
 
-const STEP_ICONS: IconName[] = ['key', 'user', 'check']
+const PER_SCREEN = 5
 
 const route = useRoute()
 const router = useRouter()
@@ -25,20 +28,31 @@ const copied = ref(false)
 const callback = `${location.origin}/api/v1/setup/callback`
 const flow = ref<string | null>(null)
 const done = ref<Entry | null>(null)
-const room = ref('')
+const choices = ref<Record<string, number | null>>({})
+const page = ref(0)
+const adding = ref<string | null>(null)
 const busy = ref(false)
 const error = ref('')
 const title = computed(() => pluginTitle(plugin.value))
-const step = computed(() => (done.value ? 3 : signIn.value || busy.value ? 2 : 1))
-const added = computed(() => (done.value ? [...live.devices.values()].filter((d) => d.entry === done.value?.id) : []))
-const pills = computed(() =>
-  [...live.entities.values()]
-    .filter((e) => e.available && added.value.some((d) => d.id === e.device) && e.kind !== 'button' && e.kind !== 'camera')
-    .slice(0, 3),
-)
-const rooms = computed(() =>
-  [...new Set([...live.devices.values()].map((d) => d.room).filter((r): r is string => !!r))].sort().slice(0, 4),
-)
+const stepIcons = computed<IconName[]>(() => (portal.value ? ['key', 'user', 'house'] : ['key', 'house']))
+const step = computed(() => (done.value ? stepIcons.value.length : signIn.value || busy.value ? 2 : 1))
+const added = computed(() => (done.value ? byName([...live.devices.values()].filter((d) => d.entry === done.value?.id)) : []))
+const pages = computed(() => Math.max(1, Math.ceil(added.value.length / PER_SCREEN)))
+const shown = computed(() => added.value.slice(page.value * PER_SCREEN, (page.value + 1) * PER_SCREEN))
+
+function roomFor(id: string): number | null {
+  return id in choices.value ? choices.value[id] : (live.devices.get(id)?.room ?? null)
+}
+
+function deviceIcon(id: string): IconName {
+  const first = deviceEntities(id, live.entities.values())[0]
+  return first ? entityIcon(first) : 'cpu'
+}
+
+function created(r: Room) {
+  if (adding.value) choices.value[adding.value] = r.id
+  adding.value = null
+}
 
 onMounted(async () => {
   const returned = typeof route.query.flow === 'string' ? route.query.flow : null
@@ -95,16 +109,18 @@ async function submit(data: Record<string, unknown>) {
 }
 
 async function finish() {
+  if (page.value < pages.value - 1) {
+    page.value++
+    return
+  }
   busy.value = true
   error.value = ''
   try {
-    if (room.value) {
-      const results = await Promise.all(
-        added.value.map((d) => api.PATCH('/devices/{id}', { params: { path: { id: d.id } }, body: { room: room.value } })),
-      )
-      const failed = results.find((r) => !r.response.ok)
-      if (failed) {
-        error.value = errorText(failed.error)
+    const changed = Object.entries(choices.value).filter(([id, room]) => (live.devices.get(id)?.room ?? null) !== room)
+    for (const [id, room] of changed) {
+      const result = await api.PATCH('/devices/{id}', { params: { path: { id } }, body: { room } })
+      if (!result.response.ok) {
+        error.value = errorText(result.error)
         return
       }
     }
@@ -124,31 +140,32 @@ async function finish() {
       <RouterLink v-else-if="!done" class="icon-btn" :to="found ? { name: 'found' } : { name: 'integration', params: { id: plugin } }" aria-label="Back">
         <Icon name="back" />
       </RouterLink>
-      <h1>{{ done ? (added[0]?.name ?? done.title) : title }}</h1>
+      <h1><span v-if="done" :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>{{ title }}</h1>
     </header>
-    <nav v-if="portal" class="steps" aria-label="Steps">
-      <span v-for="(icon, i) in STEP_ICONS" :key="i" :class="{ now: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined">
+    <nav v-if="portal || done" class="steps" aria-label="Steps">
+      <span v-for="(icon, i) in stepIcons" :key="i" :class="{ now: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined">
         <Icon :name="step > i + 1 ? 'check' : icon" />{{ i + 1 }}
       </span>
     </nav>
-    <template v-if="done">
-      <div class="done-mark"><Icon name="check" size="xl" /></div>
-      <section v-if="added.length && (pills.length || rooms.length)" class="card">
-        <div v-if="pills.length" class="pills">
-          <span v-for="e in pills" :key="e.id" class="pill"><Icon :name="entityIcon(e)" />{{ formatState(e) }}</span>
-        </div>
-        <template v-if="rooms.length">
-          <h2><Icon name="house" />Room</h2>
-          <div class="rooms-pick" role="group" aria-label="Rooms">
-            <button v-for="r in rooms" :key="r" type="button" :aria-pressed="room === r" @click="room = room === r ? '' : r">
-              <Icon :name="roomIcon(r)" />{{ r }}
-            </button>
+    <RoomForm v-if="done && adding" @saved="created" />
+    <template v-else-if="done">
+      <section v-if="added.length" class="card">
+        <div v-for="d in shown" :key="d.id" class="devrow">
+          <div class="row">
+            <span class="ico"><Icon :name="deviceIcon(d.id)" /></span>
+            <span class="name">{{ d.name }}<small v-if="d.model">{{ d.model }}</small></span>
           </div>
-        </template>
+          <RoomChips :model-value="roomFor(d.id)" :rooms="layout.rooms" :label="d.name" @update:model-value="choices[d.id] = $event" @new="adding = d.id" />
+        </div>
       </section>
+      <div v-else class="empty" role="status" aria-label="Waiting for devices"><Icon name="wifi" /></div>
       <p class="error" role="alert">{{ error }}</p>
       <div class="actions">
-        <button class="btn block" type="button" :disabled="busy" @click="finish"><Icon name="check" />Done</button>
+        <button v-if="page > 0" class="btn secondary" type="button" aria-label="Back" @click="page--"><Icon name="back" /></button>
+        <button class="btn block" type="button" :disabled="busy" @click="finish">
+          <template v-if="page < pages - 1">Next<Icon name="next" /></template>
+          <template v-else><Icon name="check" />Done</template>
+        </button>
       </div>
     </template>
     <template v-else-if="signIn || (busy && flow && portal)">

@@ -17,9 +17,10 @@ async function signOut() {
     <h1>Settings</h1>
     <button class="icon-btn" type="button" aria-label="Sign out" @click="signOut"><Icon name="logout" /></button>
   </header>
-  <nav class="seg small settings-tabs" aria-label="Settings">
+  <nav class="seg small four settings-tabs" aria-label="Settings">
     <RouterLink :to="{ name: 'users' }" :aria-current="route.name === 'users' ? 'page' : undefined"><Icon name="users" />Users</RouterLink>
     <RouterLink :to="{ name: 'tokens' }" :aria-current="route.name === 'tokens' ? 'page' : undefined"><Icon name="key" />API tokens</RouterLink>
+    <RouterLink :to="{ name: 'rooms' }" :aria-current="route.name === 'rooms' ? 'page' : undefined"><Icon name="house" />Rooms</RouterLink>
     <RouterLink :to="{ name: 'logs' }" :aria-current="route.name === 'logs' ? 'page' : undefined"><Icon name="log" />Logs</RouterLink>
   </nav>
 </template>

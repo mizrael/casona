@@ -1,31 +1,44 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, errorText } from '../api/client'
+import { api, errorText, type Room } from '../api/client'
 import Icon from '../components/Icon.vue'
+import RoomChips from '../components/RoomChips.vue'
+import RoomForm from '../components/RoomForm.vue'
+import { layout } from '../layout'
 import { live } from '../live'
-import { roomIcon } from '../rooms'
 
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => String(route.params.id))
 const device = computed(() => live.devices.get(id.value))
-const rooms = computed(() => [...new Set([...live.devices.values()].map((d) => d.room).filter((r): r is string => !!r))].sort())
 const name = ref('')
-const room = ref('')
+const room = ref<number | null>(null)
+const adding = ref(false)
 const error = ref('')
 const busy = ref(false)
+let filled = false
 
 watch(
   device,
   (d) => {
-    if (d && !name.value) {
+    if (d && !filled) {
+      filled = true
       name.value = d.name
-      room.value = d.room ?? ''
+      room.value = d.room ?? null
     }
   },
   { immediate: true },
 )
+
+function added(r: Room) {
+  room.value = r.id
+  adding.value = false
+}
+
+function close() {
+  router.replace({ name: 'device', params: { id: id.value } })
+}
 
 async function save() {
   busy.value = true
@@ -33,7 +46,7 @@ async function save() {
     params: { path: { id: id.value } },
     body: {
       ...(name.value !== device.value?.name ? { name: name.value } : {}),
-      ...(room.value !== (device.value?.room ?? '') ? { room: room.value } : {}),
+      ...(room.value !== (device.value?.room ?? null) ? { room: room.value } : {}),
     },
   })
   busy.value = false
@@ -41,30 +54,27 @@ async function save() {
     error.value = errorText(e)
     return
   }
-  router.back()
+  close()
 }
 </script>
 
 <template>
   <main class="app narrow">
     <header class="top">
-      <button class="icon-btn" type="button" aria-label="Close" @click="router.back()"><Icon name="x" /></button>
-      <h1>{{ device?.name ?? '' }}</h1>
+      <button v-if="adding" class="icon-btn" type="button" aria-label="Close" @click="adding = false"><Icon name="x" /></button>
+      <button v-else class="icon-btn" type="button" aria-label="Close" @click="close"><Icon name="x" /></button>
+      <h1 v-if="adding"><Icon name="plus" /><span class="sr">New room</span></h1>
+      <h1 v-else><Icon name="edit" /><span class="sr">Edit</span></h1>
     </header>
-    <form v-if="device" @submit.prevent="save">
+    <RoomForm v-if="adding" @saved="added" />
+    <form v-else-if="device" @submit.prevent="save">
       <div class="field">
         <label for="name"><Icon name="edit" />Name</label>
         <input id="name" v-model="name" maxlength="64" required autocomplete="off" />
       </div>
       <div class="field">
-        <label for="room"><Icon name="house" />Room</label>
-        <input id="room" v-model="room" maxlength="64" list="rooms" autocomplete="off" />
-        <datalist id="rooms"><option v-for="r in rooms" :key="r" :value="r" /></datalist>
-      </div>
-      <div v-if="rooms.length" class="rooms-pick" role="group" aria-label="Rooms">
-        <button v-for="r in rooms.slice(0, 4)" :key="r" type="button" :aria-pressed="room === r" @click="room = r">
-          <Icon :name="roomIcon(r)" />{{ r }}
-        </button>
+        <span class="field-label"><Icon name="house" />Room</span>
+        <RoomChips v-model="room" :rooms="layout.rooms" @new="adding = true" />
       </div>
       <p class="error" role="alert">{{ error }}</p>
       <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />Save</button></div>

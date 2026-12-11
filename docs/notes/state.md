@@ -9,3 +9,4 @@
 - `gap` does not wait for history to commit; lag means >1024 events behind, so missed ones are almost always already written.
 - Internal subscribers: the automations dispatcher (first) and the history writer. History batches up to 256 events per transaction and retries a failed batch with backoff (stalling the bus rather than dropping). On shutdown core waits up to 10 s for it to drain. Retention purge runs hourly.
 - Events deeper than 10 are dropped in the owner task.
+- `Update::RoomDeleted(id)` clears that room from stored labels and devices in one update (one `device.changed` per affected device).

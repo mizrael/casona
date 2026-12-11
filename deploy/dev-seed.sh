@@ -43,7 +43,9 @@ fi
 
 wait_for "[ \"\$(api $base/devices | jq length)\" -ge 1 ]" 150
 first="$(api "$base/devices" | jq -r 'sort_by(.name) | .[0].id')"
-jq -n '{room: "Living room"}' | api -X PATCH "$base/devices/$first" -d @- >/dev/null
+room="$(api "$base/rooms" | jq -r 'first(.[] | select(.name == "Living room") | .id) // empty')"
+[ -n "$room" ] || room="$(jq -n '{name: "Living room", icon: "living"}' | api -X POST "$base/rooms" -d @- | jq -r .id)"
+jq -n --argjson r "$room" '{room: $r}' | api -X PATCH "$base/devices/$first" -d @- >/dev/null
 
 entities="$(api "$base/entities")"
 temp="$(echo "$entities" | jq -r --arg d "$first" 'first(.[] | select(.device == $d and .unit == "°C") | .id)')"

@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import type { Device, Entity, Room } from './api/client'
+import { deviceEntities } from './kinds'
+import { applyMessage, emptyState } from './live'
+import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
+
+const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
+const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true })
+const entity = (device: string, key: string, kind: Entity['kind'], state: unknown, unit: string | null = null): Entity => ({
+  id: `${device}.${key}`,
+  device,
+  key,
+  kind,
+  name: key,
+  state,
+  unit,
+  available: true,
+})
+
+const rooms = [room(1, 'Kitchen'), room(2, 'Attic')]
+const devices = new Map([device('a', 1), device('b', null), device('c', 9)].map((d) => [d.id, d]))
+const entities = new Map(
+  [
+    entity('a', 't', 'sensor', 20.5, '°C'),
+    entity('a', 'h', 'sensor', 48, '%'),
+    entity('b', 'heat', 'thermostat', { current: 21.5, heat_setpoint: 22, mode: 'heat', unit: '°C' }),
+    entity('b', 'win', 'binary', false),
+    entity('c', 'cam', 'camera', null),
+  ].map((e) => [e.id, e]),
+)
+const world = { devices, entities, rooms }
+
+describe('widgets', () => {
+  it('builds the default Home from rooms with devices, then a No room group', () => {
+    const home = defaultHome(rooms, devices.values())
+    expect(home.map((w) => [w.room ?? null, w.id])).toEqual([[1, -1], [null, LOOSE]])
+    expect(resolve(home[1], world)?.devices.map((d) => d.id)).toEqual(['b', 'c'])
+  })
+
+  it('marks widgets whose sources are gone as unavailable', () => {
+    expect(resolve({ id: 1, type: 'value', entities: ['a.t'] }, world)?.entities[0].id).toBe('a.t')
+    expect(resolve({ id: 1, type: 'chart', entities: ['a.t', 'gone.x'] }, world)).toBeNull()
+    expect(resolve({ id: 1, type: 'group', room: 7 }, world)).toBeNull()
+    expect(resolve({ id: 1, type: 'group', device: 'zz' }, world)).toBeNull()
+  })
+
+  it('offers only entities that fit the widget type', () => {
+    const ids = (t: Parameters<typeof candidates>[0]) => candidates(t, entities.values()).map((e) => e.id)
+    expect(ids('value')).toEqual(['a.t', 'a.h', 'b.heat', 'b.win'])
+    expect(ids('control')).toEqual(['b.heat'])
+    expect(ids('chart')).toEqual(['a.t', 'a.h', 'b.heat'])
+    expect(ids('camera')).toEqual(['c.cam'])
+    expect(ids('group')).toEqual([])
+  })
+
+  it('puts the device control first and summarizes rows', () => {
+    expect(deviceEntities('b', entities.values()).map((e) => e.key)).toEqual(['heat', 'win'])
+    expect(deviceSummary('b', entities.values())).toMatchObject({ main: '21.5°', small: '→ 22°' })
+    expect(deviceSummary('a', entities.values())).toMatchObject({ main: '20.5°', small: '48%' })
+  })
+
+  it('records the layout revision from the socket', () => {
+    const s = emptyState()
+    applyMessage(s, { type: 'layout', revision: 3 })
+    expect(s.layoutRevision).toBe(3)
+  })
+})

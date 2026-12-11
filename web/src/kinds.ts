@@ -1,4 +1,4 @@
-import type { Entity } from './api/client'
+import type { Entity, Kind, WidgetType } from './api/client'
 import type { IconName } from './icons'
 
 export type Mode = 'off' | 'heat' | 'cool' | 'auto'
@@ -30,6 +30,7 @@ export function isTemperature(e: Entity): boolean {
 export function entityIcon(e: Entity): IconName {
   switch (e.kind) {
     case 'sensor':
+      if (/floor/.test(e.key)) return 'floor'
       if (isTemperature(e)) return 'thermo'
       if (e.unit === '%') return 'drop'
       return 'chart'
@@ -74,4 +75,38 @@ export function formatState(e: Entity): string {
     default:
       return ''
   }
+}
+
+const PRIMARY: Kind[] = ['thermostat', 'switch', 'camera', 'button']
+
+function rank(e: Entity): number {
+  const i = PRIMARY.indexOf(e.kind)
+  return i < 0 ? PRIMARY.length : i
+}
+
+export function deviceEntities(device: string, entities: Iterable<Entity>): Entity[] {
+  const list = [...entities].filter((e) => e.device === device)
+  return list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+}
+
+export function tileIcon(e: Entity): IconName {
+  return e.kind === 'thermostat' ? 'thermo' : e.kind === 'button' ? 'bell' : entityIcon(e)
+}
+
+export function current(e: Entity): unknown {
+  return e.kind === 'thermostat' ? (e.state as Thermostat | null)?.current : e.state
+}
+
+export function setpoint(e: Entity): number | null {
+  const t = e.state as Thermostat | null
+  if (!t) return null
+  const v = t.mode === 'cool' ? t.cool_setpoint : t.mode === 'off' ? null : t.heat_setpoint
+  return typeof v === 'number' ? v : null
+}
+
+export const WIDGET_KINDS: Record<Exclude<WidgetType, 'group'>, { kinds: Kind[]; max: number }> = {
+  value: { kinds: ['sensor', 'thermostat', 'binary'], max: 1 },
+  control: { kinds: ['switch', 'thermostat', 'button'], max: 1 },
+  chart: { kinds: ['sensor', 'thermostat'], max: 3 },
+  camera: { kinds: ['camera'], max: 1 },
 }

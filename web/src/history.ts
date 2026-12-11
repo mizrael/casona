@@ -1,4 +1,6 @@
+import { ref, shallowRef, watch } from 'vue'
 import { api, type Entity, type Event } from './api/client'
+import { live } from './live'
 
 export const DAY = 24 * 60 * 60 * 1000
 
@@ -68,7 +70,7 @@ export interface ChartGeometry {
   max: number
 }
 
-export function chart(points: Point[], now: number, width = 600, height = 130, span = DAY): ChartGeometry | null {
+export function chart(points: Point[], now: number, width = 600, height = 130, span = DAY, from?: number): ChartGeometry | null {
   if (points.length < 2) return null
   const values = points.map((p) => p.v)
   const min = Math.min(...values)
@@ -76,7 +78,7 @@ export function chart(points: Point[], now: number, width = 600, height = 130, s
   const pad = max === min ? 1 : (max - min) * 0.1
   const lo = min - pad
   const hi = max + pad
-  const start = Math.max(now - span, points[0].t)
+  const start = from ?? Math.max(now - span, points[0].t)
   const range = Math.max(now - start, 1)
   const x = (t: number) => (Math.max(0, t - start) / range) * width
   const y = (v: number) => height - ((v - lo) / (hi - lo)) * (height - 10)
@@ -88,4 +90,69 @@ export function chart(points: Point[], now: number, width = 600, height = 130, s
 
 export function clock(t: number): string {
   return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+const MAX_LIVE = 500
+
+function entityOf(e: Event): string | undefined {
+  const data: unknown = e.data
+  if (!data || typeof data !== 'object') return undefined
+  const entity = (data as { entity?: unknown }).entity
+  return typeof entity === 'string' ? entity : undefined
+}
+
+export function useHistory(ids: () => string[]) {
+  const now = ref(Date.now())
+  const events = shallowRef<Event[]>([])
+  const extra = ref<Record<string, Change[]>>({})
+  const seen = ref<Event[]>([])
+  let token = 0
+
+  async function load(key: string) {
+    const mine = ++token
+    now.value = Date.now()
+    extra.value = {}
+    seen.value = []
+    const list = key ? await loadHistory(key, now.value) : []
+    if (mine === token) events.value = list
+  }
+
+  watch(() => ids().join(','), load, { immediate: true })
+  watch(
+    () => ids().map((id) => {
+      const e = live.entities.get(id)
+      return e ? JSON.stringify([e.state, e.available]) : ''
+    }),
+    (values, old) => {
+      ids().forEach((id, i) => {
+        const e = live.entities.get(id)
+        if (!e || !old || old[i] === undefined || old[i] === '' || values[i] === old[i]) return
+        now.value = Date.now()
+        const list = (extra.value[id] ??= [])
+        list.push({ t: now.value, state: e.available ? e.state : null, source: '' })
+        if (list.length > MAX_LIVE) list.splice(0, list.length - MAX_LIVE)
+      })
+    },
+  )
+  watch(
+    () => live.event,
+    (e) => {
+      if (!e) return
+      const id = entityOf(e)
+      if (!id || !ids().includes(id) || events.value.some((x) => x.id === e.id)) return
+      seen.value.push(e)
+      if (seen.value.length > MAX_LIVE) seen.value.splice(0, seen.value.length - MAX_LIVE)
+    },
+  )
+
+  function changesOf(id: string): Change[] {
+    const stored = changes(events.value.filter((e) => entityOf(e) === id))
+    return [...stored, ...(extra.value[id] ?? [])].filter((c) => c.t >= now.value - DAY)
+  }
+
+  function eventsOf(id: string): Event[] {
+    return [...events.value, ...seen.value].filter((e) => entityOf(e) === id)
+  }
+
+  return { now, changesOf, eventsOf }
 }

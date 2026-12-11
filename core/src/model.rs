@@ -21,7 +21,7 @@ pub struct Device {
     pub entry: String,
     pub key: String,
     pub name: String,
-    pub room: Option<String>,
+    pub room: Option<i64>,
     pub model: Option<String>,
     pub manufacturer: Option<String>,
     pub available: bool,
@@ -30,7 +30,7 @@ pub struct Device {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Label {
     pub name: Option<String>,
-    pub room: Option<String>,
+    pub room: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

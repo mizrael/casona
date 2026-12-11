@@ -2,13 +2,22 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { whenUnauthorized } from './api/client'
 import { isAdmin, loadMe, setUser } from './session'
 
+export function entityRedirect(id: string) {
+  const dot = id.indexOf('.')
+  return dot > 0 ? { path: `/device/${id.slice(0, dot)}`, query: { tile: id.slice(dot + 1) } } : '/'
+}
+
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: () => import('./views/Login.vue'), meta: { public: true } },
-    { path: '/', name: 'home', component: () => import('./views/Home.vue') },
-    { path: '/room/:name?', name: 'room', component: () => import('./views/Room.vue') },
-    { path: '/entity/:id', name: 'entity', component: () => import('./views/Entity.vue') },
+    { path: '/', name: 'home', component: () => import('./views/Dashboard.vue') },
+    { path: '/dashboards/new', name: 'dashboard-new', component: () => import('./views/DashboardNew.vue'), meta: { admin: true } },
+    { path: '/dashboards/:id(\\d+)', name: 'dashboard', component: () => import('./views/Dashboard.vue') },
+    { path: '/dashboards/:id(\\d+)/add', name: 'widget-new', component: () => import('./views/WidgetWizard.vue'), meta: { admin: true } },
+    { path: '/room/:name?', redirect: '/' },
+    { path: '/entity/:id', redirect: (to) => entityRedirect(String(to.params.id)) },
+    { path: '/device/:id', name: 'device', component: () => import('./views/Device.vue') },
     { path: '/device/:id/edit', name: 'device-edit', component: () => import('./views/DeviceEdit.vue'), meta: { admin: true } },
     { path: '/automations', name: 'automations', component: () => import('./views/Automations.vue'), meta: { admin: true } },
     { path: '/automations/new', name: 'automation-new', component: () => import('./views/AutomationWizard.vue'), meta: { admin: true } },
@@ -22,6 +31,9 @@ export const router = createRouter({
     { path: '/settings', name: 'users', component: () => import('./views/Users.vue'), meta: { admin: true } },
     { path: '/settings/users/new', name: 'user-new', component: () => import('./views/UserNew.vue'), meta: { admin: true } },
     { path: '/settings/tokens', name: 'tokens', component: () => import('./views/Tokens.vue'), meta: { admin: true } },
+    { path: '/settings/rooms', name: 'rooms', component: () => import('./views/Rooms.vue'), meta: { admin: true } },
+    { path: '/settings/rooms/new', name: 'room-new', component: () => import('./views/RoomEdit.vue'), meta: { admin: true } },
+    { path: '/settings/rooms/:id(\\d+)', name: 'room-edit', component: () => import('./views/RoomEdit.vue'), meta: { admin: true } },
     { path: '/settings/logs', name: 'logs', component: () => import('./views/Logs.vue'), meta: { admin: true } },
     { path: '/settings/tokens/new', name: 'token-new', component: () => import('./views/TokenNew.vue'), meta: { admin: true } },
     { path: '/:rest(.*)*', redirect: '/' },

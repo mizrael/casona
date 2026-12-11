@@ -6,10 +6,11 @@ import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { useInventory } from '../inventory'
-import { entityIcon, isOn } from '../kinds'
+import { deviceEntities, entityIcon } from '../kinds'
+import { layout } from '../layout'
 import { live } from '../live'
 import { useLogs } from '../logs'
-import { roomIcon } from '../rooms'
+import { byName, roomIcon, roomOf } from '../rooms'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,12 +18,12 @@ const id = computed(() => String(route.params.entry))
 const { entries, loaded, devicesOf, health } = useInventory()
 const entry = computed(() => entries.value.find((e) => e.id === id.value))
 const state = computed(() => (entry.value ? health(entry.value) : 'idle'))
-const rows = computed(() => {
-  const devices = new Map(devicesOf(id.value).map((d) => [d.id, d]))
-  return [...live.entities.values()]
-    .filter((e) => devices.has(e.device))
-    .map((e) => ({ entity: e, room: devices.get(e.device)?.room ?? null }))
-})
+const rows = computed(() =>
+  byName(devicesOf(id.value)).map((d) => {
+    const first = deviceEntities(d.id, live.entities.values())[0]
+    return { device: d, icon: first ? entityIcon(first) : ('cpu' as const), room: roomOf(layout.rooms, d) }
+  }),
+)
 const { logs } = useLogs(() => ({ entry: id.value, level: 'error', limit: 1 }))
 const problem = computed(() => (state.value === 'bad' ? logs.value[0] : undefined))
 const error = ref('')
@@ -49,10 +50,10 @@ async function remove() {
       <Icon name="err" />{{ problem.message }}<span class="icon-btn" aria-hidden="true"><Icon name="log" /></span>
     </RouterLink>
     <section v-if="rows.length" class="card">
-      <RouterLink v-for="r in rows" :key="r.entity.id" class="row" :to="{ name: 'entity', params: { id: r.entity.id } }">
-        <span :class="['ico', { on: isOn(r.entity) }]"><Icon :name="entityIcon(r.entity)" /></span>
-        <span class="name">{{ r.entity.name }}<small v-if="r.room" class="where"><Icon :name="roomIcon(r.room)" />{{ r.room }}</small></span>
-        <StatusDot :health="r.entity.available ? 'ok' : 'bad'" />
+      <RouterLink v-for="r in rows" :key="r.device.id" class="row" :to="{ name: 'device', params: { id: r.device.id } }">
+        <span class="ico"><Icon :name="r.icon" /></span>
+        <span class="name">{{ r.device.name }}<small v-if="r.room" class="where"><Icon :name="roomIcon(r.room)" />{{ r.room.name }}</small></span>
+        <StatusDot :health="r.device.available ? 'ok' : 'bad'" />
       </RouterLink>
     </section>
     <div v-else-if="loaded && entry" class="empty small" role="img" aria-label="No devices"><Icon name="cpu" /></div>

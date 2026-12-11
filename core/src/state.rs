@@ -34,6 +34,7 @@ pub enum Update {
         device: String,
         label: Label,
     },
+    RoomDeleted(i64),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -184,6 +185,7 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
         Update::ReplaceEntry { entry, devices } => replace_entry(state, &entry, devices),
         Update::EntryDown { entry } => entry_down(state, &entry),
         Update::Label { device, label } => set_label(state, device, label),
+        Update::RoomDeleted(room) => room_deleted(state, room),
         Update::Fire(event) => {
             if event.depth > MAX_DEPTH {
                 tracing::warn!(kind = %event.kind, depth = event.depth, "event chain too deep, dropped");
@@ -223,12 +225,41 @@ fn set_label(state: &mut Snapshot, device: String, label: Label) -> Vec<Event> {
     upsert_device(state, current, entities)
 }
 
+fn room_deleted(state: &mut Snapshot, room: i64) -> Vec<Event> {
+    let devices: Vec<String> = state
+        .labels
+        .iter_mut()
+        .filter(|(_, l)| l.room == Some(room))
+        .map(|(id, l)| {
+            l.room = None;
+            id.clone()
+        })
+        .collect();
+    let mut events = Vec::new();
+    for id in devices {
+        if let Some(device) = state.devices.get_mut(&id)
+            && device.room == Some(room)
+        {
+            let old = device.clone();
+            device.room = None;
+            events.push(new_event(
+                DEVICE_CHANGED,
+                "core".into(),
+                json!({ "device": id, "old": old, "new": device }),
+                None,
+                0,
+            ));
+        }
+    }
+    events
+}
+
 fn upsert_device(state: &mut Snapshot, mut device: Device, entities: Vec<Entity>) -> Vec<Event> {
     if let Some(label) = state.labels.get(&device.id) {
         if let Some(name) = &label.name {
             device.name = name.clone();
         }
-        device.room = label.room.clone();
+        device.room = label.room;
     }
     let plugin = device.plugin.clone();
     let mut events = Vec::new();
@@ -454,6 +485,48 @@ mod tests {
         assert_eq!(out[0].entity(), Some(e.id.as_str()));
         assert_eq!(out[0].device(), Some(d.id.as_str()));
         assert_eq!(out[0].event.source, "plugin:test");
+    }
+
+    #[test]
+    fn deleting_a_room_clears_it_from_labels_and_devices() {
+        let mut s = Snapshot::default();
+        let (a, _) = device("a");
+        let (b, _) = device("b");
+        for d in [&a, &b] {
+            apply(
+                &mut s,
+                Update::UpsertDevice {
+                    device: d.clone(),
+                    entities: vec![],
+                },
+            );
+        }
+        for (d, room) in [(&a, 1), (&b, 2)] {
+            apply(
+                &mut s,
+                Update::Label {
+                    device: d.id.clone(),
+                    label: Label {
+                        name: None,
+                        room: Some(room),
+                    },
+                },
+            );
+        }
+        let out = apply(&mut s, Update::RoomDeleted(1));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].device(), Some(a.id.as_str()));
+        assert_eq!(s.devices[&a.id].room, None);
+        assert_eq!(s.devices[&b.id].room, Some(2));
+        assert_eq!(s.labels[&a.id].room, None);
+        apply(
+            &mut s,
+            Update::UpsertDevice {
+                device: a.clone(),
+                entities: vec![],
+            },
+        );
+        assert_eq!(s.devices[&a.id].room, None);
     }
 
     #[test]

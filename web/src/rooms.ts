@@ -1,69 +1,60 @@
-import type { Device, Entity } from './api/client'
+import type { Device, Room, RoomIcon } from './api/client'
 import type { IconName } from './icons'
-import { isOn, isTemperature } from './kinds'
 
-export interface Room {
-  key: string
-  name: string | null
-  devices: Device[]
-  entities: Entity[]
-  temperature: Entity | null
-  on: number
+export const ROOM_ICONS: Record<RoomIcon, IconName> = {
+  living: 'sofa',
+  kitchen: 'pot',
+  bedroom: 'bed',
+  bathroom: 'bath',
+  entrance: 'door',
+  office: 'monitor',
+  basement: 'stairs',
+  garage: 'car',
+  garden: 'leaf',
+  laundry: 'washer',
+  kids: 'star',
+  other: 'dots',
 }
 
-export function roomKey(room: string | null | undefined): string {
-  return room ?? ''
+export const ROOM_ICON_LABELS: Record<RoomIcon, string> = {
+  living: 'Living',
+  kitchen: 'Kitchen',
+  bedroom: 'Bedroom',
+  bathroom: 'Bathroom',
+  entrance: 'Entrance',
+  office: 'Office',
+  basement: 'Basement',
+  garage: 'Garage',
+  garden: 'Garden',
+  laundry: 'Laundry',
+  kids: 'Kids',
+  other: 'Other',
 }
 
-export function groupRooms(devices: Iterable<Device>, entities: Iterable<Entity>): Room[] {
-  const byDevice = new Map<string, Entity[]>()
-  for (const e of entities) {
-    const list = byDevice.get(e.device)
-    if (list) list.push(e)
-    else byDevice.set(e.device, [e])
-  }
-  const rooms = new Map<string, Room>()
+export const ICON_ORDER = Object.keys(ROOM_ICONS) as RoomIcon[]
+
+export function roomIcon(room: Room | null | undefined): IconName {
+  return room ? ROOM_ICONS[room.icon] : 'dots'
+}
+
+export function roomOf(rooms: Room[], device: Device | undefined): Room | undefined {
+  return device?.room == null ? undefined : rooms.find((r) => r.id === device.room)
+}
+
+export function byName<T extends { name: string }>(list: T[]): T[] {
+  return list.slice().sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function devicesByRoom(rooms: Room[], devices: Iterable<Device>): { room: Room | null; devices: Device[] }[] {
+  const groups = new Map<number | null, Device[]>()
+  for (const r of rooms) groups.set(r.id, [])
+  const loose: Device[] = []
   for (const d of devices) {
-    const key = roomKey(d.room)
-    let room = rooms.get(key)
-    if (!room) {
-      room = { key, name: d.room ?? null, devices: [], entities: [], temperature: null, on: 0 }
-      rooms.set(key, room)
-    }
-    room.devices.push(d)
-    room.entities.push(...(byDevice.get(d.id) ?? []))
+    const list = d.room == null ? undefined : groups.get(d.room)
+    if (list) list.push(d)
+    else loose.push(d)
   }
-  for (const room of rooms.values()) {
-    room.devices.sort((a, b) => a.name.localeCompare(b.name))
-    room.entities.sort((a, b) => a.name.localeCompare(b.name))
-    room.temperature = room.entities.find((e) => isTemperature(e) && e.available && typeof e.state === 'number') ?? null
-    room.on = room.entities.filter((e) => e.kind === 'switch' && isOn(e)).length
-  }
-  return [...rooms.values()].sort((a, b) => {
-    if (a.name === null) return 1
-    if (b.name === null) return -1
-    return a.name.localeCompare(b.name)
-  })
-}
-
-const ROOM_ICONS: [RegExp, IconName][] = [
-  [/living|lounge|sofa|salon|soggiorno/i, 'sofa'],
-  [/bed|sleep|camera da letto/i, 'bed'],
-  [/kitchen|cucina/i, 'pot'],
-  [/bath|shower|wc|bagno/i, 'bath'],
-  [/entr|hall|door|ingresso/i, 'door'],
-  [/garden|yard|outdoor|giardino/i, 'tree'],
-  [/office|study|studio/i, 'desk'],
-]
-
-export function roomIcon(name: string | null): IconName {
-  if (name === null) return 'cpu'
-  return ROOM_ICONS.find(([re]) => re.test(name))?.[1] ?? 'house'
-}
-
-export function roomColor(name: string | null): string {
-  if (name === null) return 'c3'
-  let h = 0
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return `c${h % 6}`
+  const out: { room: Room | null; devices: Device[] }[] = rooms.map((r) => ({ room: r, devices: byName(groups.get(r.id) ?? []) }))
+  if (loose.length) out.push({ room: null, devices: byName(loose) })
+  return out
 }
