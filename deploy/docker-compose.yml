@@ -61,6 +61,22 @@ services:
     networks: [bus]
     depends_on: [mosquitto]
 
+  mysa:
+    <<: *hardened
+    image: ghcr.io/mizrael/casona-plugin-mysa
+    build:
+      context: ../plugins
+      dockerfile: mysa/Dockerfile
+    restart: unless-stopped
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: mysa
+    secrets:
+      - source: mqtt_mysa_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
 secrets:
   master_key:
     file: ./secrets/master_key
@@ -70,6 +86,8 @@ secrets:
     file: ./secrets/mqtt_discovery_password
   mqtt_esphome_password:
     file: ./secrets/mqtt_esphome_password
+  mqtt_mysa_password:
+    file: ./secrets/mqtt_mysa_password
 
 volumes:
   core-data: {}

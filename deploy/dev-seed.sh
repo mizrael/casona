@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 umask 077
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-[ -s secrets/master_key ] && [ -s secrets/mqtt_discovery_password ] || ./init.sh
+[ -s secrets/master_key ] && [ -s secrets/mqtt_mysa_password ] || ./init.sh
 [ -s secrets/sim_node_key ] || openssl rand -base64 32 | tr -d '\n' > secrets/sim_node_key
 [ -s secrets/admin_password ] || openssl rand -base64 18 | tr -d '\n' > secrets/admin_password
 chmod 600 secrets/sim_node_key secrets/admin_password
@@ -13,7 +13,7 @@ SIM_NODE_KEY="$(cat secrets/sim_node_key)"
 export SIM_NODE_KEY
 compose() { docker compose -f docker-compose.yml -f docker-compose.dev.yml "$@"; }
 
-compose build core esphome discovery
+compose build core esphome mysa discovery
 compose run --rm -T core user add admin --admin < secrets/admin_password 2>/dev/null || true
 compose up -d
 compose kill -s HUP mosquitto >/dev/null

@@ -1,0 +1,2 @@
+pymysa @ https://github.com/axelrtgs/mysa/releases/download/v0.2.0/pymysa-0.2.0-py3-none-any.whl#sha256=4e936c9865f61b2bad673dc7ec343ea7e35a60d4677ae11c9ef54c468679b5c8
+aiomqtt>=2.5,<3

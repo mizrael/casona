@@ -11,7 +11,7 @@ echo "<admin password>" | docker compose run --rm -T core user add admin --admin
 docker compose up -d
 ```
 
-The built-in plugins and the `discovery` container start with the stack. Found devices show on the Plugins screen; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`.
+The built-in plugins and the `discovery` container start with the stack. Found devices show on the Plugins screen; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`. Mysa thermostats are added from the Plugins screen with the Mysa app's email and password. After upgrading, run `./init.sh` again to create users for new built-in plugins, then `docker compose kill -s HUP mosquitto`.
 
 Approve any other plugin by creating its MQTT user, then start it with its profile:
 
@@ -34,4 +34,4 @@ Web UI: `cd web && npm ci && npm run build`, served by core with `CASONA_WEB=web
 
 Try everything locally: `deploy/dev-seed.sh` builds and starts core, Mosquitto, discovery, the esphome plugin and two simulated nodes, then seeds an admin (password in `deploy/secrets/admin_password`), one node with a room and an automation; the second node shows up as found. Stop with `docker compose -f docker-compose.yml -f docker-compose.dev.yml down` in `deploy/`.
 
-Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]"`, then `pytest` in each package. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
+Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]" -e "plugins/mysa[test]"`, then `pytest` in each package. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "casona-mysa"
+version = "0.1.0"
+description = "Casona plugin for Mysa thermostats through the Mysa cloud"
+requires-python = ">=3.12"
+dependencies = [
+  "casona-plugin",
+  "pymysa @ https://github.com/axelrtgs/mysa/releases/download/v0.2.0/pymysa-0.2.0-py3-none-any.whl#sha256=4e936c9865f61b2bad673dc7ec343ea7e35a60d4677ae11c9ef54c468679b5c8",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120

@@ -61,6 +61,12 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - Third-party plugins run under compose profiles, so an unapproved plugin (no secret file) is never started.
 - ESPHome: `docker-compose.dev.yml` runs a simulated `host`-platform node (`plugins/esphome/dev/node.yaml`) with `SIM_NODE_KEY`.
 - esphome maps sensor, binary_sensor, switch, light (on/off) and button; ESPHome `event` entities become `esphome.event {entity, event_type}`. Climate is not mapped yet.
+- mysa: pymysa is REST-only, so the plugin polls one `/state/batch` per entry every 60 s (±10 %); failures back off to 15 min and mark entities unavailable after 3.
+- mysa: a command replies `ok` only once the thermostat reports the new value (pymysa re-reads every 0.6 s for up to 8 s; one command at a time per account), else `error`. It calls pymysa's private `MysaDevice._set(..., wait=True)` because `set_mode` has no `wait`; the pin by hash keeps that stable, and the tests break if it changes.
+- mysa: entry data is `{username, refresh_token, home}`; the password only reaches pymysa's SRP login during setup. A rotated refresh token is saved with `entry/update` from the poller, never inside `start` (its reply can't wait).
+- mysa: only heating models pymysa maps (BB-V1-0, BB-V3-0); AC models and models without a mode map are skipped. Rejections reply with fixed text, never the cloud's response body. A token rotated before a failed `start` is still saved. Devices are listed on `start` only; a new thermostat shows after the next restart of the entry.
+- mysa: logs carry exception types and HTTP status or AWS error codes only, never pymysa's messages (they can echo response bodies).
+- mysa: `requirements.txt` pins pymysa and every dependency by hash (`pip-compile --generate-hashes` from `requirements.in`); the image installs it with `--require-hashes`.
 - On a first start with the node unreachable the plugin replies `error` (core retries); after a successful connect, a lost node shows as unavailable entities.
 - SDK: requests run concurrently; the reply cache never evicts unexpired ids (replies `busy` when full); SIGTERM publishes retained `offline` before disconnecting.
 - Migration 0002 is not reversible by image rollback; restore a backup taken before upgrading.
