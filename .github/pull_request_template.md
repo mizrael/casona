@@ -1,0 +1,1 @@
+- [ ] New or upgraded third-party dependency: the description lists its latest release and commit dates, advisories checked (cargo audit, pip-audit, npm audit, GitHub advisories), licence and exact pin, per `docs/notes/dependencies.md`.

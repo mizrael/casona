@@ -1,0 +1,84 @@
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /core
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directories:
+      - /plugins
+      - /plugins/sdk-python
+      - /plugins/esphome
+      - /plugins/resideo
+      - /plugins/tapo
+      - /plugins/discovery
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    ignore:
+      - dependency-name: casona-plugin
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+    groups:
+      pip-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directories:
+      - /web
+      - /plugins
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: casona-plugin
+      - dependency-name: casona-mysa
+    groups:
+      npm-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories:
+      - /core
+      - /plugins/esphome
+      - /plugins/resideo
+      - /plugins/tapo
+      - /plugins/discovery
+      - /plugins/mysa
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+    groups:
+      docker-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+    groups:
+      compose-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]

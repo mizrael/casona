@@ -10,5 +10,5 @@
 - [web](web.md): Vue SPA serving, generated API types, live store, rooms, wizard limits, dev seed
 - [discovery](discovery.md): discovery container, loopback MQTT listener, found items, validation and limits
 - [logs](logs.md): log table bounds, message checks, rate limit, what core logs
-- [dependencies](dependencies.md): dependency bar, locks and hashes, image digests, action SHAs, CI audits
+- [dependencies](dependencies.md): dependency bar and PR evidence, Dependabot, locks and hashes, image digests, action SHAs, CI audits
 - [cameras](cameras.md): tapo plugin, stream URL checks, go2rtc registration, stream WebSocket relay, MSE player, sim camera

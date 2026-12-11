@@ -23,6 +23,10 @@ docker compose --profile <plugin> up -d
 
 Core serves the web UI and API on https://localhost:8443 (self-signed until you put `cert.pem` and `key.pem` in `/data/tls`). For a certificate the browser trusts, run `deploy/local-cert.sh` (needs `brew install mkcert`; add names or IPs used by other devices, and install `$(mkcert -CAROOT)/rootCA.pem` on phones; see [deploy notes](docs/notes/deploy.md)). API: `/api/v1`, spec at `/api/v1/openapi.json`.
 
+## Dependencies
+
+A new third-party dependency must be maintained (release or commit in the last 12 months), have no open advisory, carry a known licence and be pinned exactly. A PR adding one shows that evidence in its description. Details: [docs/notes/dependencies.md](docs/notes/dependencies.md).
+
 ## Develop
 
 ```sh
@@ -34,4 +38,4 @@ Web UI: `cd web && npm ci && npm run build`, served by core with `CASONA_WEB=web
 
 Try everything locally: `deploy/dev-seed.sh` builds and starts core, Mosquitto, discovery, the esphome plugin and two simulated nodes, then seeds an admin (password in `deploy/secrets/admin_password`), one node with a room and an automation; the second node shows up as found. Stop with `docker compose -f docker-compose.yml -f docker-compose.dev.yml down` in `deploy/`.
 
-Plugins: `pip install -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/discovery[test]"`, then `pytest` in each package. Node plugins (`sdk-node`, `mysa`): `cd plugins && npm ci --ignore-scripts && npm run typecheck && npm run lint && npm test`. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
+Plugins: `pip install --require-hashes -r plugins/<plugin>/requirements.txt && pip install --no-deps -e plugins/sdk-python -e "plugins/<plugin>" && pip install pytest pytest-asyncio`, then `pytest` in the package (`sdk-python`: `pip install -e "plugins/sdk-python[test]"`). Node plugins (`sdk-node`, `mysa`): `cd plugins && npm ci --ignore-scripts && npm run typecheck && npm run lint && npm test`. Simulated ESPHome nodes: `SIM_NODE_KEY=<base64 key> docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.

@@ -7,7 +7,7 @@ name = "casona-discovery"
 version = "0.1.0"
 description = "Finds devices on the LAN and announces them to Casona core"
 requires-python = ">=3.12"
-dependencies = ["aiomqtt>=2.5,<3", "zeroconf==0.154.1", "python-kasa==0.13.0", "defusedxml==0.7.1"]
+dependencies = ["aiomqtt>=2.5,<3", "zeroconf>=0.154.1,<1", "python-kasa>=0.13.0,<1", "defusedxml>=0.7.1,<1"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]
