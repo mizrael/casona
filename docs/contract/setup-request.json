@@ -1,17 +1,17 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "additionalProperties": false,
   "properties": {
-    "callback": {
+    "id": {
       "type": "string"
     },
-    "context": true,
-    "data": true,
     "expires": {
-      "format": "int64",
-      "type": "integer"
+      "type": "integer",
+      "format": "int64"
     },
-    "id": {
+    "data": true,
+    "context": true,
+    "callback": {
       "type": "string"
     }
   },
@@ -23,5 +23,5 @@
     "callback"
   ],
   "title": "SetupRequest",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

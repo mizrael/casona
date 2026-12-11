@@ -54,7 +54,7 @@ export function fieldsFrom(schema: Record<string, unknown>): Field[] {
     const initial = type === 'boolean' ? s.default === true : s.default === undefined || s.default === null ? '' : String(s.default)
     fields.push({ key, label: label(key, s), type, options: (s.enum as string[]) ?? [], required: required.has(key), icon: icon(key, type), initial })
   }
-  return fields.sort((a, b) => Number(b.required) - Number(a.required))
+  return fields
 }
 
 export function dataFrom(fields: Field[], values: Record<string, string | number | boolean>): Record<string, unknown> {

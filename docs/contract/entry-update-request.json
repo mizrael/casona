@@ -1,18 +1,18 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "additionalProperties": false,
   "properties": {
-    "data": true,
-    "entry": {
+    "id": {
       "type": "string"
     },
     "expires": {
-      "format": "int64",
-      "type": "integer"
+      "type": "integer",
+      "format": "int64"
     },
-    "id": {
+    "entry": {
       "type": "string"
-    }
+    },
+    "data": true
   },
   "required": [
     "id",
@@ -21,5 +21,5 @@
     "data"
   ],
   "title": "EntryUpdateRequest",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

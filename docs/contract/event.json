@@ -1,29 +1,29 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "additionalProperties": false,
   "properties": {
-    "data": {
-      "default": null
-    },
-    "device": {
-      "default": null,
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "entity": {
-      "default": null,
-      "type": [
-        "string",
-        "null"
-      ]
-    },
     "entry": {
       "type": "string"
     },
+    "device": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "entity": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "name": {
       "type": "string"
+    },
+    "data": {
+      "default": null
     }
   },
   "required": [
@@ -31,5 +31,5 @@
     "name"
   ],
   "title": "EventMessage",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

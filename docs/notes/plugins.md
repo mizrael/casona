@@ -22,6 +22,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 
 - Requests set MQTT 5 response topic `hub/plugins/<id>/reply/<request id>`, correlation data = request id, and message expiry. `expires` is unix ms. Both sides subscribe to `reply/#` with no-local.
 - Receivers drop expired requests and answer a repeated id with the cached reply.
+- serde_json has `preserve_order`, so setup schemas keep the plugin's property order through core to the form; the generated `docs/contract` schemas follow struct field order.
 - Messages carry keys, not ids; core derives ids from entry + keys, so ownership is "the entry belongs to the plugin in the topic".
 - Entities arrive unavailable with `null` state; the plugin sends `state` for each.
 

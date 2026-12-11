@@ -731,6 +731,96 @@ async fn websocket_accepts_bearer_without_origin() {
 }
 
 #[tokio::test]
+async fn setup_forms_keep_the_plugin_property_order() {
+    use casona::entries::{Entries, MasterKey};
+    use casona::plugins::{Input, Plugins};
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(64);
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
+        .await
+        .unwrap();
+    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+        .await
+        .unwrap();
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let router = api::router(
+        AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries),
+        false,
+        None,
+    );
+    let admin = login(&router, "admin", "admin-password-1").await;
+    let msg = |topic: &str, payload: String| Input::Message {
+        topic: topic.into(),
+        payload: payload.into_bytes(),
+    };
+    let order = ["username", "password", "host", "account"];
+    let props = |keys: &[&str]| {
+        let body = keys
+            .iter()
+            .map(|k| format!(r#""{k}":{{"type":"string"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(r#"{{"type":"object","properties":{{{body}}}}}"#)
+    };
+    let keys = |v: &Value| v["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    tx.send(Input::Connected).await.unwrap();
+    tx.send(msg(
+        "hub/plugins/esp/manifest",
+        format!(r#"{{"version":"1","setup":{}}}"#, props(&order)),
+    ))
+    .await
+    .unwrap();
+    tx.send(msg("hub/plugins/esp/status", "online".into())).await.unwrap();
+
+    let mut body = Value::Null;
+    for _ in 0..500 {
+        body = call(&router, "GET", "/api/v1/plugins", Some(&admin), None).await.1;
+        if body[0]["online"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(keys(&body[0]["setup"]), order);
+
+    let r = router.clone();
+    let a = admin.clone();
+    let setup = tokio::spawn(async move {
+        call(
+            &r,
+            "POST",
+            "/api/v1/plugins/esp/setup",
+            Some(&a),
+            Some(json!({"data": {}})),
+        )
+        .await
+    });
+    let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let id = serde_json::from_slice::<Value>(&o.payload).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reversed: Vec<&str> = order.iter().rev().copied().collect();
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{id}"),
+        format!(r#"{{"type":"form","schema":{},"context":null}}"#, props(&reversed)),
+    ))
+    .await
+    .unwrap();
+    let (status, body, _) = setup.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(keys(&body["schema"]), reversed);
+}
+
+#[tokio::test]
 async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     use casona::entries::{Entries, MasterKey};
     use casona::plugins::{Input, Plugins};

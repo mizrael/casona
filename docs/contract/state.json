@@ -1,9 +1,9 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "additionalProperties": false,
   "properties": {
-    "available": {
-      "type": "boolean"
+    "entry": {
+      "type": "string"
     },
     "device": {
       "type": "string"
@@ -11,17 +11,17 @@
     "entity": {
       "type": "string"
     },
-    "entry": {
-      "type": "string"
+    "state": true,
+    "available": {
+      "type": "boolean"
     },
     "request": {
-      "default": null,
       "type": [
         "string",
         "null"
-      ]
-    },
-    "state": true
+      ],
+      "default": null
+    }
   },
   "required": [
     "entry",
@@ -31,5 +31,5 @@
     "available"
   ],
   "title": "StateMessage",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

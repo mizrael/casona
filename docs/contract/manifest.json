@@ -1,18 +1,46 @@
 {
-  "$defs": {
-    "OAuth": {
-      "additionalProperties": false,
-      "properties": {
-        "portal": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "portal"
-      ],
-      "type": "object"
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string"
     },
+    "setup": true,
+    "events": {
+      "type": "object",
+      "additionalProperties": true,
+      "default": {}
+    },
+    "ui": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Ui"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "oauth": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OAuth"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "setup"
+  ],
+  "title": "Manifest",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
     "Ui": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "element": {
@@ -25,47 +53,19 @@
       "required": [
         "element",
         "sha256"
-      ],
-      "type": "object"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "properties": {
-    "events": {
-      "additionalProperties": true,
-      "default": {},
-      "type": "object"
-    },
-    "oauth": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/OAuth"
-        },
-        {
-          "type": "null"
-        }
       ]
     },
-    "setup": true,
-    "ui": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Ui"
-        },
-        {
-          "type": "null"
+    "OAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "portal": {
+          "type": "string"
         }
+      },
+      "required": [
+        "portal"
       ]
-    },
-    "version": {
-      "type": "string"
     }
-  },
-  "required": [
-    "version",
-    "setup"
-  ],
-  "title": "Manifest",
-  "type": "object"
+  }
 }

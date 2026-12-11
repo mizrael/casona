@@ -1,15 +1,15 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "additionalProperties": false,
   "properties": {
-    "entry": {
+    "id": {
       "type": "string"
     },
     "expires": {
-      "format": "int64",
-      "type": "integer"
+      "type": "integer",
+      "format": "int64"
     },
-    "id": {
+    "entry": {
       "type": "string"
     }
   },
@@ -19,5 +19,5 @@
     "entry"
   ],
   "title": "StopRequest",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

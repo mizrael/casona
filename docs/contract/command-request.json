@@ -1,27 +1,27 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
   "additionalProperties": false,
   "properties": {
-    "data": true,
+    "id": {
+      "type": "string"
+    },
+    "expires": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "entry": {
+      "type": "string"
+    },
     "device": {
       "type": "string"
     },
     "entity": {
       "type": "string"
     },
-    "entry": {
-      "type": "string"
-    },
-    "expires": {
-      "format": "int64",
-      "type": "integer"
-    },
-    "id": {
-      "type": "string"
-    },
     "name": {
       "type": "string"
-    }
+    },
+    "data": true
   },
   "required": [
     "id",
@@ -33,5 +33,5 @@
     "data"
   ],
   "title": "CommandRequest",
-  "type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

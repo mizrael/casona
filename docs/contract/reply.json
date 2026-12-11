@@ -1,91 +1,91 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "oneOf": [
     {
-      "additionalProperties": false,
+      "type": "object",
       "properties": {
         "type": {
-          "const": "ok",
-          "type": "string"
+          "type": "string",
+          "const": "ok"
         }
       },
       "required": [
         "type"
       ],
-      "type": "object"
+      "additionalProperties": false
     },
     {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "message": {
-          "type": "string"
-        },
         "type": {
-          "const": "error",
+          "type": "string",
+          "const": "error"
+        },
+        "message": {
           "type": "string"
         }
       },
       "required": [
         "type",
         "message"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "context": true,
-        "schema": true,
         "type": {
-          "const": "form",
-          "type": "string"
-        }
+          "type": "string",
+          "const": "form"
+        },
+        "schema": true,
+        "context": true
       },
       "required": [
         "type",
         "schema",
         "context"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "context": true,
         "type": {
-          "const": "redirect",
-          "type": "string"
+          "type": "string",
+          "const": "redirect"
         },
         "url": {
           "type": "string"
-        }
+        },
+        "context": true
       },
       "required": [
         "type",
         "url",
         "context"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "data": true,
+        "type": {
+          "type": "string",
+          "const": "done"
+        },
         "title": {
           "type": "string"
         },
-        "type": {
-          "const": "done",
-          "type": "string"
-        }
+        "data": true
       },
       "required": [
         "type",
         "title",
         "data"
-      ],
-      "type": "object"
+      ]
     }
   ],
-  "title": "Reply"
+  "title": "Reply",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

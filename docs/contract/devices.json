@@ -1,46 +1,73 @@
 {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "entry": {
+      "type": "string"
+    },
+    "request": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    }
+  },
+  "required": [
+    "entry",
+    "devices"
+  ],
+  "title": "DevicesMessage",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "DeviceInfo": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "entities": {
-          "items": {
-            "$ref": "#/$defs/EntityInfo"
-          },
-          "type": "array"
-        },
         "key": {
           "type": "string"
-        },
-        "manufacturer": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "model": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "name": {
           "type": "string"
         },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "manufacturer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "secrets": {
           "default": null
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EntityInfo"
+          }
         }
       },
       "required": [
         "key",
         "name",
         "entities"
-      ],
-      "type": "object"
+      ]
     },
     "EntityInfo": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "key": {
@@ -53,21 +80,21 @@
           "type": "string"
         },
         "unit": {
-          "default": null,
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         }
       },
       "required": [
         "key",
         "kind",
         "name"
-      ],
-      "type": "object"
+      ]
     },
     "Kind": {
+      "type": "string",
       "enum": [
         "sensor",
         "binary",
@@ -75,34 +102,7 @@
         "thermostat",
         "camera",
         "button"
-      ],
-      "type": "string"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "properties": {
-    "devices": {
-      "items": {
-        "$ref": "#/$defs/DeviceInfo"
-      },
-      "type": "array"
-    },
-    "entry": {
-      "type": "string"
-    },
-    "request": {
-      "default": null,
-      "type": [
-        "string",
-        "null"
       ]
     }
-  },
-  "required": [
-    "entry",
-    "devices"
-  ],
-  "title": "DevicesMessage",
-  "type": "object"
+  }
 }
