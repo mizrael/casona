@@ -30,7 +30,7 @@ function label(key: string, schema: PropSchema): string {
 function icon(key: string, type: Field['type']): IconName {
   if (type === 'password') return 'key'
   if (/host|address|url|ip/i.test(key)) return 'wifi'
-  if (/mail|user|name|login/i.test(key)) return 'user'
+  if (/mail|user|name|login|account/i.test(key)) return 'user'
   return 'edit'
 }
 

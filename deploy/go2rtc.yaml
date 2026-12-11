@@ -1,0 +1,14 @@
+api:
+  listen: ":1984"
+  username: core
+  password: ${go2rtc_password}
+  local_auth: true
+  allow_paths: [/api/streams, /api/ws]
+rtsp:
+  listen: ""
+webrtc:
+  listen: ""
+srtp:
+  listen: ""
+log:
+  level: warn

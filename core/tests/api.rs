@@ -742,7 +742,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx)
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
         .await
         .unwrap();
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
@@ -815,6 +815,19 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
 
     let (status, _, _) = call(&router, "POST", &flow, Some(&admin), Some(json!({"data": {}}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let r = router.clone();
+    let a = admin.clone();
+    let f = flow.clone();
+    let setup = tokio::spawn(async move { call(&r, "POST", &f, Some(&a), Some(json!({"data": {"pin": "1"}}))).await });
+    let id = next(&mut out).await["id"].as_str().unwrap().to_owned();
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{id}"),
+        json!({"type": "done", "title": "Node", "data": {"host": "elsewhere"}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(setup.await.unwrap().0, StatusCode::UNPROCESSABLE_ENTITY);
 
     let r = router.clone();
     let a = admin.clone();
@@ -897,7 +910,7 @@ async fn found_items_are_admin_only_prefill_setup_and_stay_hidden_once_ignored()
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx)
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
         .await
         .unwrap();
     let (found_tx, found_rx) = mpsc::channel(16);
@@ -1039,7 +1052,7 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx)
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
         .await
         .unwrap();
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
@@ -1197,4 +1210,219 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
         callback(&format!("state={secret}&code=c")).await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[derive(Default)]
+struct FakeGo2rtc {
+    calls: std::sync::Mutex<Vec<(String, String)>>,
+    streams: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
+    use axum::extract::ws::{Message as AxMessage, WebSocketUpgrade};
+    use axum::extract::{RawQuery, State};
+    use axum::http::Method;
+    use axum::routing::{any, get};
+    use std::sync::Arc;
+
+    fn param(query: &str, key: &str) -> String {
+        query
+            .split('&')
+            .find_map(|p| p.strip_prefix(&format!("{key}=")))
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn authorized(headers: &axum::http::HeaderMap) -> bool {
+        headers.get("authorization").and_then(|v| v.to_str().ok()) == Some("Basic Y29yZTpnMnItcGFzcw==")
+    }
+
+    async fn streams(
+        State(fake): State<Arc<FakeGo2rtc>>,
+        method: Method,
+        headers: axum::http::HeaderMap,
+        RawQuery(query): RawQuery,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        if !authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let query = query.unwrap_or_default();
+        fake.calls.lock().unwrap().push((method.to_string(), query.clone()));
+        match method {
+            Method::GET => axum::Json(json!({"stale": {}})).into_response(),
+            Method::PUT => {
+                fake.streams.lock().unwrap().insert(param(&query, "name"));
+                StatusCode::OK.into_response()
+            }
+            _ => {
+                fake.streams.lock().unwrap().remove(&param(&query, "src"));
+                StatusCode::OK.into_response()
+            }
+        }
+    }
+
+    async fn ws(
+        State(fake): State<Arc<FakeGo2rtc>>,
+        headers: axum::http::HeaderMap,
+        RawQuery(query): RawQuery,
+        upgrade: WebSocketUpgrade,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        if !authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let known = fake
+            .streams
+            .lock()
+            .unwrap()
+            .contains(&param(&query.unwrap_or_default(), "src"));
+        upgrade.on_upgrade(move |mut socket| async move {
+            let Some(Ok(AxMessage::Text(hello))) = socket.recv().await else {
+                return;
+            };
+            assert_eq!(serde_json::from_str::<Value>(&hello).unwrap()["type"], "mse");
+            if !known {
+                let error = json!({"type": "error", "value": "mse: stream not found"}).to_string();
+                let _ = socket.send(AxMessage::Text(error.into())).await;
+                return;
+            }
+            let mime = json!({"type": "mse", "value": "video/mp4; codecs=\"avc1.640029\""});
+            let _ = socket.send(AxMessage::Text(mime.to_string().into())).await;
+            let other = json!({"type": "debug", "value": "rtsp://u:p@192.168.1.40/stream1"});
+            let _ = socket.send(AxMessage::Text(other.to_string().into())).await;
+            let _ = socket.send(AxMessage::Binary(vec![1u8, 2, 3].into())).await;
+            while socket.recv().await.is_some() {}
+        })
+    }
+
+    let fake = Arc::new(FakeGo2rtc::default());
+    let router = Router::new()
+        .route("/api/streams", any(streams))
+        .route("/api/ws", get(ws))
+        .with_state(fake.clone());
+    (serve(router).await, fake)
+}
+
+#[tokio::test]
+async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
+    use casona::cameras::{Cameras, stream_name};
+
+    let (g2r, fake) = fake_go2rtc().await;
+    let mut t = setup().await;
+    let cameras = Cameras::spawn(format!("http://{g2r}"), "g2r-pass");
+    t.state = t.state.clone().with_cameras(Some(cameras.clone()));
+    t.router = api::router(t.state.clone(), false, None);
+    let sensor = add_device(&t.state.hub).await;
+    let id = device_id("entry1", "cam1");
+    let camera = entity_id(&id, "camera");
+    t.state
+        .hub
+        .send(Update::UpsertDevice {
+            device: Device {
+                id: id.clone(),
+                plugin: "tapo".into(),
+                entry: "entry1".into(),
+                key: "cam1".into(),
+                name: "Camera".into(),
+                room: None,
+                model: None,
+                manufacturer: None,
+                available: true,
+            },
+            entities: vec![Entity {
+                id: camera.clone(),
+                device: id,
+                key: "camera".into(),
+                kind: Kind::Camera,
+                name: "Camera".into(),
+                state: Value::Null,
+                unit: None,
+                available: true,
+            }],
+        })
+        .await
+        .unwrap();
+    while t.state.hub.read(|s| !s.entities.contains_key(&camera)) {
+        tokio::task::yield_now().await;
+    }
+    cameras.replace(
+        "entry1",
+        vec![(camera.clone(), "rtsp://u:p@192.168.1.40/stream1".into())],
+    );
+    let name = stream_name(&camera);
+    for _ in 0..200 {
+        if fake.streams.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    {
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(calls[0].0, "GET");
+        assert_eq!(calls[1], ("DELETE".into(), "src=stale".into()));
+        assert_eq!(
+            calls[2],
+            (
+                "PUT".into(),
+                format!("name={name}&src=rtsp%3A%2F%2Fu%3Ap%40192.168.1.40%2Fstream1")
+            )
+        );
+    }
+    fake.streams.lock().unwrap().clear();
+
+    let cookie = login(&t.router, "bob", "bob-password-12").await;
+    let addr = serve(t.router.clone()).await;
+    let url = |entity: &str| format!("ws://{addr}/api/v1/cameras/{entity}/stream");
+    let request = |entity: &str, origin: Option<&str>| {
+        let mut req = url(entity).into_client_request().unwrap();
+        req.headers_mut().insert("cookie", cookie.parse().unwrap());
+        if let Some(origin) = origin {
+            req.headers_mut().insert("origin", origin.parse().unwrap());
+        }
+        req
+    };
+    let origin = format!("https://{addr}");
+    assert!(tokio_tungstenite::connect_async(url(&camera)).await.is_err());
+    assert!(
+        tokio_tungstenite::connect_async(request(&camera, Some("https://evil.example")))
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio_tungstenite::connect_async(request(&sensor.id, Some(&origin)))
+            .await
+            .is_err()
+    );
+
+    let (mut bad, _) = tokio_tungstenite::connect_async(request(&camera, Some(&origin)))
+        .await
+        .unwrap();
+    bad.send(Message::Text(
+        json!({"type": "mse", "value": "avc1\"x"}).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    assert!(matches!(bad.next().await, Some(Ok(Message::Close(_))) | None));
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(request(&camera, Some(&origin)))
+        .await
+        .unwrap();
+    ws.send(Message::Text(
+        json!({"type": "mse", "value": "avc1.640029"}).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    let Some(Ok(Message::Text(mime))) = ws.next().await else {
+        panic!("no mse reply")
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&mime).unwrap(),
+        json!({"type": "mse", "value": "video/mp4; codecs=\"avc1.640029\""})
+    );
+    let Some(Ok(Message::Binary(media))) = ws.next().await else {
+        panic!("no media")
+    };
+    assert_eq!(&media[..], &[1, 2, 3]);
+    assert!(fake.streams.lock().unwrap().contains(&name));
 }

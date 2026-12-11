@@ -6,6 +6,7 @@ use sqlx::SqlitePool;
 
 use crate::auth::RateLimiter;
 use crate::automations::Automations;
+use crate::cameras::Cameras;
 use crate::entries::Entries;
 use crate::found::Found;
 use crate::plugins::Plugins;
@@ -20,6 +21,7 @@ pub struct AppState {
     pub token_limit: Arc<RateLimiter>,
     pub plugins: Option<(Plugins, Entries)>,
     pub found: Option<Found>,
+    pub cameras: Option<Cameras>,
     pub flows: Arc<Mutex<HashMap<String, Flow>>>,
     pub labels: Arc<tokio::sync::Mutex<()>>,
 }
@@ -32,6 +34,7 @@ pub struct Flow {
     pub context: serde_json::Value,
     pub schema: Arc<jsonschema::Validator>,
     pub found: Option<i64>,
+    pub host: Option<serde_json::Value>,
     pub expires: Instant,
 }
 
@@ -50,6 +53,7 @@ impl AppState {
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             plugins: None,
             found: None,
+            cameras: None,
             flows: Arc::default(),
             labels: Arc::default(),
         }
@@ -62,6 +66,11 @@ impl AppState {
 
     pub fn with_found(mut self, found: Found) -> Self {
         self.found = Some(found);
+        self
+    }
+
+    pub fn with_cameras(mut self, cameras: Option<Cameras>) -> Self {
+        self.cameras = cameras;
         self
     }
 }

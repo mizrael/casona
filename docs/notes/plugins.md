@@ -48,7 +48,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - Every retained `online` restarts the plugin's entries; `offline`, an empty status or losing the broker marks them down.
 - A command's request id is its `command.sent` event id; `state` carrying it gets that id as `cause` for 60 s.
 - Core replies to `entry/update` on `hub/plugins/<topic plugin>/reply/<id>`, never on the request's response topic.
-- `devices` `secrets` stay in the actor's memory; nothing reads them until cameras (M5).
+- `devices` `secrets`: only `stream` is read (see cameras.md); the rest is ignored.
 - Entry data: AES-256-GCM, 12-byte random nonce prepended, `plugin\0entry id` as AAD so a row can't be swapped onto another entry or plugin. Master key: base64 of 32 bytes.
 - `entry/update` ids are stored with the update in one transaction and purged after a day.
 - Setup flows live in core memory (10 min, max 64, bound to the admin and the session or token that started them); each step's input is validated against the form that step returned; a failed step keeps the flow. The plugin's `context` never reaches the browser.

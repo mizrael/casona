@@ -133,6 +133,7 @@ a.row:hover, .row > a:hover { background: var(--bg); }
 .live { position: relative; aspect-ratio: 16/9; border-radius: var(--radius); overflow: hidden; background: linear-gradient(170deg, #55636a 0%, #2a3337 55%, #3a352c 100%); }
 .live .tag { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center; background: #000b; color: #fff; padding: 6px 12px; border-radius: 99px; font-weight: 700; font-size: 14px; }
 .live .tag .dot { background: #ff4d3d; }
+.live video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .live .full { position: absolute; right: 12px; bottom: 12px; background: #000b; color: #fff; }
 
 .mono { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; font-weight: 800; color: #fff; flex: none; font-size: 18px; }

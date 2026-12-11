@@ -72,6 +72,40 @@ services:
     volumes: [fake-resideo-certs:/certs:ro]
     depends_on: [fake-resideo]
 
+  sim-camera:
+    image: ghcr.io/mizrael/casona-plugin-tapo
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    user: "0:0"
+    tmpfs: [/tmp]
+    command: ["python", "/fakecam.py"]
+    environment:
+      SIM_CAMERA_IP: 172.31.250.10
+      SIM_CAMERA_PASSWORD: ${SIM_CAMERA_PASSWORD:?set SIM_CAMERA_PASSWORD}
+    volumes: [../plugins/tapo/dev/fakecam.py:/fakecam.py:ro]
+    networks:
+      camlan:
+        ipv4_address: 172.31.250.10
+
+  sim-camera-rtsp:
+    image: bluenviron/mediamtx:1.22.1-ffmpeg@sha256:60dfca38d79bdf40b608011396ef4f0ed8435c8d5419d99776dee0d0964d180e
+    network_mode: service:sim-camera
+    environment:
+      MTX_AUTHINTERNALUSERS_1_PASS: ${SIM_CAMERA_PASSWORD:?set SIM_CAMERA_PASSWORD}
+    volumes: [../plugins/tapo/dev/mediamtx.yml:/mediamtx.yml:ro]
+
+  tapo:
+    networks: [bus, camlan]
+
+  go2rtc:
+    networks: [video, camlan]
+
 volumes:
   mysa-dev-ca: {}
   fake-resideo-certs: {}
+
+networks:
+  camlan:
+    ipam:
+      config: [{subnet: 172.31.250.0/24}]

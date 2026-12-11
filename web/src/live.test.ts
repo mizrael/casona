@@ -38,4 +38,12 @@ describe('applyMessage', () => {
     applyMessage(s, { type: 'snapshot', revision: 9, devices: [], entities: [] })
     expect(s.ready && s.devices.size === 0 && s.floor === 9).toBe(true)
   })
+
+  it('keeps the latest other event for views that follow events', () => {
+    const s = emptyState()
+    applyMessage(s, { type: 'snapshot', revision: 1, devices: [], entities: [] })
+    const event = { id: 'm', type: 'tapo.motion_detected', source: 'plugin:tapo', time: 1, depth: 0, data: { entity: 'd.camera' } }
+    applyMessage(s, { type: 'event', revision: 2, event })
+    expect(s.event).toEqual(event)
+  })
 })

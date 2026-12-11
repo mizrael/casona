@@ -1,0 +1,462 @@
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
+use axum::response::Response;
+use futures_util::{SinkExt, StreamExt};
+use http_body_util::{BodyExt, Empty};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio_tungstenite::tungstenite;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+use crate::app::AppState;
+use crate::auth::{self, AuthUser, Credential};
+use crate::error::{ApiError, ApiResult};
+use crate::found::local;
+use crate::model::Kind;
+
+const MAX_URL: usize = 1024;
+const MAX_CODECS: usize = 256;
+const MAX_MIME: usize = 256;
+const MAX_VIEWERS: usize = 16;
+const MAX_MEDIA_FRAME: usize = 8 * 1024 * 1024;
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+const GO2RTC_TIMEOUT: Duration = Duration::from_secs(10);
+const REVALIDATE: Duration = Duration::from_secs(30);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const RETRY_MIN: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
+pub fn valid_stream(url: &str, host: IpAddr) -> bool {
+    if url.len() > MAX_URL || !url.bytes().all(|b| b.is_ascii_graphic()) || url.contains('#') {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("rtsp://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.contains('?') {
+        return false;
+    }
+    let hostport = authority.rsplit('@').next().unwrap_or_default();
+    let (ip, port) = match hostport.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((ip, "")) => (ip, None),
+            Some((ip, port)) => match port.strip_prefix(':') {
+                Some(port) => (ip, Some(port)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match hostport.split_once(':') {
+            Some((ip, port)) => (ip, Some(port)),
+            None => (hostport, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0));
+    port_ok && local(host) && ip.parse::<IpAddr>().is_ok_and(|ip| ip == host)
+}
+
+pub fn stream_name(entity: &str) -> String {
+    let digest = Sha256::digest(entity.as_bytes());
+    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("c{hex}")
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 3);
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn valid_codecs(codecs: &str) -> bool {
+    codecs.len() <= MAX_CODECS
+        && codecs
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b',')
+}
+
+fn valid_mime(mime: &str) -> bool {
+    !mime.is_empty() && mime.len() <= MAX_MIME && mime.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+}
+
+#[derive(Default)]
+struct Streams {
+    urls: HashMap<String, String>,
+    owned: HashMap<String, Vec<String>>,
+    dirty: HashSet<String>,
+}
+
+struct Inner {
+    base: String,
+    auth: String,
+    http: Client<HttpConnector, Empty<Bytes>>,
+    streams: Mutex<Streams>,
+    wake: Notify,
+    viewers: Arc<Semaphore>,
+}
+
+#[derive(Clone)]
+pub struct Cameras {
+    inner: Arc<Inner>,
+}
+
+impl Cameras {
+    pub fn spawn(base: String, password: &str) -> Cameras {
+        let cameras = Cameras::new(base, password);
+        tokio::spawn(cameras.clone().sync());
+        cameras
+    }
+
+    fn new(base: String, password: &str) -> Cameras {
+        use base64::Engine;
+        let credentials = base64::engine::general_purpose::STANDARD.encode(format!("core:{password}"));
+        Cameras {
+            inner: Arc::new(Inner {
+                base: base.trim_end_matches('/').to_owned(),
+                auth: format!("Basic {credentials}"),
+                http: Client::builder(TokioExecutor::new()).build_http(),
+                streams: Mutex::default(),
+                wake: Notify::new(),
+                viewers: Arc::new(Semaphore::new(MAX_VIEWERS)),
+            }),
+        }
+    }
+
+    pub fn replace(&self, entry: &str, streams: Vec<(String, String)>) {
+        let mut s = self.inner.streams.lock().unwrap();
+        let old = s.owned.remove(entry).unwrap_or_default();
+        let new: HashSet<&str> = streams.iter().map(|(e, _)| e.as_str()).collect();
+        for entity in old.iter().filter(|e| !new.contains(e.as_str())) {
+            s.urls.remove(entity);
+            s.dirty.insert(entity.clone());
+        }
+        let mut owned = Vec::with_capacity(streams.len());
+        for (entity, url) in streams {
+            if s.urls.get(&entity) != Some(&url) {
+                s.dirty.insert(entity.clone());
+                s.urls.insert(entity.clone(), url);
+            }
+            owned.push(entity);
+        }
+        if !owned.is_empty() {
+            s.owned.insert(entry.to_owned(), owned);
+        }
+        let changed = !s.dirty.is_empty();
+        drop(s);
+        if changed {
+            self.inner.wake.notify_one();
+        }
+    }
+
+    pub fn has(&self, entity: &str) -> bool {
+        self.inner.streams.lock().unwrap().urls.contains_key(entity)
+    }
+
+    fn url(&self, entity: &str) -> Option<String> {
+        self.inner.streams.lock().unwrap().urls.get(entity).cloned()
+    }
+
+    async fn call(&self, method: Method, query: String) -> anyhow::Result<Bytes> {
+        let uri = format!("{}/api/streams?{query}", self.inner.base);
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(AUTHORIZATION, &self.inner.auth)
+            .body(Empty::new())?;
+        let res = tokio::time::timeout(GO2RTC_TIMEOUT, self.inner.http.request(req)).await??;
+        let status = res.status();
+        let body = tokio::time::timeout(GO2RTC_TIMEOUT, res.into_body().collect()).await??;
+        if status != StatusCode::OK {
+            anyhow::bail!("go2rtc answered {status}");
+        }
+        Ok(body.to_bytes())
+    }
+
+    async fn put(&self, entity: &str) -> anyhow::Result<()> {
+        let name = stream_name(entity);
+        match self.url(entity) {
+            Some(url) => {
+                self.call(Method::PUT, format!("name={name}&src={}", encode(&url)))
+                    .await
+            }
+            None => self.call(Method::DELETE, format!("src={name}")).await,
+        }
+        .map(|_| ())
+    }
+
+    async fn clear(&self) -> anyhow::Result<()> {
+        let body = self.call(Method::GET, String::new()).await?;
+        let names: HashMap<String, serde_json::Value> = serde_json::from_slice(&body)?;
+        for name in names.keys() {
+            self.call(Method::DELETE, format!("src={}", encode(name))).await?;
+        }
+        Ok(())
+    }
+
+    async fn sync(self) {
+        let mut delay = RETRY_MIN;
+        while let Err(e) = self.clear().await {
+            tracing::warn!(error = %e, "go2rtc unreachable; retrying");
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(RETRY_MAX);
+        }
+        delay = RETRY_MIN;
+        loop {
+            let dirty: Vec<String> = std::mem::take(&mut self.inner.streams.lock().unwrap().dirty)
+                .into_iter()
+                .collect();
+            if dirty.is_empty() {
+                self.inner.wake.notified().await;
+                continue;
+            }
+            let mut failed = Vec::new();
+            for entity in dirty {
+                if let Err(e) = self.put(&entity).await {
+                    tracing::warn!(entity, error = %e, "go2rtc stream registration failed");
+                    failed.push(entity);
+                }
+            }
+            if failed.is_empty() {
+                delay = RETRY_MIN;
+                continue;
+            }
+            self.inner.streams.lock().unwrap().dirty.extend(failed);
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(RETRY_MAX);
+        }
+    }
+
+    fn ws_url(&self, entity: &str) -> String {
+        let base = self.inner.base.replacen("http://", "ws://", 1);
+        format!("{base}/api/ws?src={}", encode(&stream_name(entity)))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Mse {
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+}
+
+pub async fn upgrade(
+    user: AuthUser,
+    State(state): State<AppState>,
+    Path(entity): Path<String>,
+    headers: HeaderMap,
+    uri: Uri,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    if user.via_cookie() && !auth::same_origin(&headers, &uri) {
+        return Err(ApiError::Forbidden);
+    }
+    let cameras = state.cameras.clone().ok_or(ApiError::NotFound)?;
+    let camera = state
+        .hub
+        .read(|s| s.entities.get(&entity).is_some_and(|e| e.kind == Kind::Camera));
+    if !camera || !cameras.has(&entity) {
+        return Err(ApiError::NotFound);
+    }
+    let permit = cameras
+        .inner
+        .viewers
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::Unavailable("too many camera streams".into()))?;
+    let pool = state.pool.clone();
+    Ok(ws
+        .max_message_size(4 * 1024)
+        .on_upgrade(move |socket| relay(socket, cameras, entity, pool, user.credential, permit)))
+}
+
+type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open(cameras: &Cameras, entity: &str, codecs: &str) -> anyhow::Result<(Upstream, String)> {
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_MEDIA_FRAME))
+        .max_frame_size(Some(MAX_MEDIA_FRAME));
+    let mut request = cameras.ws_url(entity).into_client_request()?;
+    request
+        .headers_mut()
+        .insert(AUTHORIZATION, HeaderValue::from_str(&cameras.inner.auth)?);
+    let (mut upstream, _) = tokio::time::timeout(
+        GO2RTC_TIMEOUT,
+        tokio_tungstenite::connect_async_with_config(request, Some(config), false),
+    )
+    .await??;
+    let hello = serde_json::to_string(&Mse {
+        kind: "mse".into(),
+        value: codecs.into(),
+    })?;
+    upstream.send(tungstenite::Message::text(hello)).await?;
+    let reply = tokio::time::timeout(GO2RTC_TIMEOUT, async {
+        while let Some(msg) = upstream.next().await {
+            if let tungstenite::Message::Text(text) = msg? {
+                return Ok(serde_json::from_str::<Mse>(&text)?);
+            }
+        }
+        anyhow::bail!("go2rtc closed")
+    })
+    .await??;
+    if reply.kind != "mse" || !valid_mime(&reply.value) {
+        anyhow::bail!("go2rtc refused the stream");
+    }
+    Ok((upstream, reply.value))
+}
+
+async fn hello(socket: &mut WebSocket) -> Option<String> {
+    let msg = tokio::time::timeout(HELLO_TIMEOUT, async {
+        loop {
+            match socket.recv().await? {
+                Ok(Message::Text(text)) => return Some(text),
+                Ok(Message::Close(_)) | Err(_) => return None,
+                Ok(_) => continue,
+            }
+        }
+    })
+    .await
+    .ok()??;
+    let mse: Mse = serde_json::from_str(&msg).ok()?;
+    (mse.kind == "mse" && valid_codecs(&mse.value)).then_some(mse.value)
+}
+
+async fn relay(
+    mut socket: WebSocket,
+    cameras: Cameras,
+    entity: String,
+    pool: sqlx::SqlitePool,
+    credential: Credential,
+    _permit: OwnedSemaphorePermit,
+) {
+    let Some(codecs) = hello(&mut socket).await else {
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    };
+    let opened = match open(&cameras, &entity, &codecs).await {
+        Ok(opened) => Ok(opened),
+        Err(_) => match cameras.put(&entity).await {
+            Ok(()) => open(&cameras, &entity, &codecs).await,
+            Err(e) => Err(e),
+        },
+    };
+    let (mut upstream, mime) = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
+            tracing::info!(entity, error = %e, "camera stream unavailable");
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
+    };
+    let reply = serde_json::to_string(&Mse {
+        kind: "mse".into(),
+        value: mime,
+    })
+    .unwrap_or_default();
+    if socket.send(Message::Text(Utf8Bytes::from(reply))).await.is_err() {
+        return;
+    }
+    let mut revalidate = tokio::time::interval(REVALIDATE);
+    revalidate.tick().await;
+    loop {
+        tokio::select! {
+            media = upstream.next() => match media {
+                Some(Ok(tungstenite::Message::Binary(data))) => {
+                    if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Binary(data))).await, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                Some(Ok(tungstenite::Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
+            _ = revalidate.tick() => {
+                if !auth::still_valid(&pool, &credential).await {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = tokio::time::timeout(SEND_TIMEOUT, upstream.close(None)).await;
+    let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(None))).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_urls_must_point_at_the_entry_host() {
+        let host: IpAddr = "192.168.1.40".parse().unwrap();
+        assert!(valid_stream("rtsp://u:p%40x@192.168.1.40:554/stream1", host));
+        assert!(valid_stream("rtsp://192.168.1.40/stream1", host));
+        for bad in [
+            "http://192.168.1.40/stream1",
+            "rtsp://u:p@192.168.1.41:554/stream1",
+            "rtsp://u:p@evil.example@192.168.1.41/x",
+            "rtsp://192.168.1.40.evil.example/x",
+            "rtsp://u:p@192.168.1.40:554/stream1#backchannel=1",
+            "rtsp://u:p@192.168.1.40:0/stream1",
+            "rtsp://u:p@192.168.1.40:554/str eam1",
+            "rtsp://192.168.1.40?x/stream1",
+            "exec:ffmpeg rtsp://192.168.1.40/x",
+        ] {
+            assert!(!valid_stream(bad, host), "{bad}");
+        }
+        let v6: IpAddr = "fd00::1".parse().unwrap();
+        assert!(valid_stream("rtsp://u:p@[fd00::1]:554/s", v6));
+        assert!(!valid_stream("rtsp://8.8.8.8/s", "8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn names_are_opaque_and_stable() {
+        assert_eq!(stream_name("a.camera"), stream_name("a.camera"));
+        assert_ne!(stream_name("a.camera"), stream_name("b.camera"));
+        assert!(stream_name("a.camera").bytes().all(|b| b.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn codecs_and_mime_are_restricted() {
+        assert!(valid_codecs("avc1.640029,hvc1.1.6.L153.B0,mp4a.40.2,opus"));
+        assert!(!valid_codecs("avc1\"}"));
+        assert!(valid_mime("video/mp4; codecs=\"avc1.640029\""));
+        assert!(!valid_mime("a\nb"));
+    }
+
+    #[test]
+    fn replace_tracks_changes_per_entry() {
+        let c = Cameras::new("http://go2rtc:1984".into(), "pw");
+        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into())]);
+        assert!(c.has("d.camera"));
+        assert_eq!(c.inner.streams.lock().unwrap().dirty.drain().count(), 1);
+        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into())]);
+        assert!(c.inner.streams.lock().unwrap().dirty.is_empty());
+        c.replace("e1", Vec::new());
+        assert!(!c.has("d.camera"));
+        assert_eq!(c.inner.streams.lock().unwrap().dirty.len(), 1);
+        assert_eq!(
+            c.ws_url("d.camera"),
+            format!("ws://go2rtc:1984/api/ws?src={}", stream_name("d.camera"))
+        );
+    }
+}

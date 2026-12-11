@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -6,6 +7,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use utoipa::ToSchema;
 
+use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
     CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, Manifest, Reply, SetupRequest, StartRequest,
     StateMessage, StopRequest, check_command, valid_state,
@@ -116,6 +118,7 @@ impl Plugins {
         out: mpsc::UnboundedSender<Outgoing>,
         tx: mpsc::Sender<Input>,
         rx: mpsc::Receiver<Input>,
+        cameras: Option<Cameras>,
     ) -> anyhow::Result<Plugins> {
         let known = entries
             .list()
@@ -127,6 +130,7 @@ impl Plugins {
                     EntryState {
                         plugin: e.plugin,
                         phase: Phase::Idle,
+                        host: None,
                     },
                 )
             })
@@ -143,7 +147,7 @@ impl Plugins {
             commands: HashMap::new(),
             chains: HashMap::new(),
             kinds: HashMap::new(),
-            secrets: HashMap::new(),
+            cameras,
             stopping: HashSet::new(),
         };
         tokio::spawn(actor.run(rx));
@@ -239,6 +243,7 @@ enum Buffered {
 struct EntryState {
     plugin: String,
     phase: Phase,
+    host: Option<IpAddr>,
 }
 
 enum Waiter {
@@ -264,7 +269,7 @@ struct Actor {
     commands: HashMap<String, (u32, Instant)>,
     chains: HashMap<String, (String, u32, Instant)>,
     kinds: HashMap<String, HashMap<String, Kind>>,
-    secrets: HashMap<String, HashMap<String, Value>>,
+    cameras: Option<Cameras>,
     stopping: HashSet<(String, String)>,
 }
 
@@ -318,6 +323,7 @@ impl Actor {
                     EntryState {
                         plugin: plugin.clone(),
                         phase: Phase::Idle,
+                        host: None,
                     },
                 );
                 if self.plugin_up(&plugin) {
@@ -426,6 +432,7 @@ impl Actor {
         };
         let id = request_id();
         if let Some(state) = self.entries.get_mut(entry) {
+            state.host = data.get("host").and_then(Value::as_str).and_then(|h| h.parse().ok());
             state.phase = Phase::Starting {
                 request: id.clone(),
                 buffer: Vec::new(),
@@ -483,7 +490,9 @@ impl Actor {
             self.stop(&state.plugin, &id);
         }
         self.kinds.remove(&id);
-        self.secrets.remove(&id);
+        if let Some(cameras) = &self.cameras {
+            cameras.replace(&id, Vec::new());
+        }
         let _ = self
             .hub
             .send(Update::ReplaceEntry {
@@ -680,7 +689,8 @@ impl Actor {
 
     async fn apply_devices(&mut self, plugin: &str, msg: DevicesMessage) {
         let mut devices = Vec::new();
-        let mut secrets = Vec::new();
+        let mut streams = Vec::new();
+        let host = self.entries.get(&msg.entry).and_then(|e| e.host);
         if msg.devices.len() > MAX_DEVICES {
             tracing::warn!(plugin, "too many devices, devices rejected");
             return;
@@ -719,7 +729,7 @@ impl Actor {
                 tracing::warn!(plugin, device = %id, "duplicate device, devices rejected");
                 return;
             }
-            let entities = info
+            let entities: Vec<Entity> = info
                 .entities
                 .into_iter()
                 .map(|e| Entity {
@@ -733,8 +743,16 @@ impl Actor {
                     available: false,
                 })
                 .collect();
-            if let Some(s) = info.secrets {
-                secrets.push((id.clone(), s));
+            if let Some(url) = info.secrets.as_ref().and_then(|s| s.get("stream")) {
+                match (url.as_str(), host) {
+                    (Some(url), Some(host)) if valid_stream(url, host) => streams.extend(
+                        entities
+                            .iter()
+                            .filter(|e| e.kind == Kind::Camera)
+                            .map(|e| (e.id.clone(), url.to_owned())),
+                    ),
+                    _ => tracing::warn!(plugin, device = %id, "camera stream rejected"),
+                }
             }
             devices.push((
                 Device {
@@ -757,7 +775,9 @@ impl Actor {
             .flat_map(|(_, entities)| entities.iter().map(|e| (e.id.clone(), e.kind)))
             .collect();
         self.kinds.insert(entry.clone(), kinds);
-        self.secrets.insert(entry.clone(), secrets.into_iter().collect());
+        if let Some(cameras) = &self.cameras {
+            cameras.replace(&entry, streams);
+        }
         let _ = self.hub.send(Update::ReplaceEntry { entry, devices }).await;
     }
 
@@ -864,6 +884,17 @@ impl Actor {
         if payload.len() > MAX_ENTRY_DATA {
             let reply = Reply::Error {
                 message: "entry data too large".into(),
+            };
+            self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
+            return;
+        }
+        let owned = self.entries.get(&req.entry).is_some_and(|e| e.plugin == plugin);
+        if owned
+            && let Ok(old) = self.store.data(&req.entry).await
+            && old.get("host") != req.data.get("host")
+        {
+            let reply = Reply::Error {
+                message: "host cannot change".into(),
             };
             self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
             return;
@@ -1038,6 +1069,7 @@ mod tests {
     use crate::entries::MasterKey;
 
     struct Fixture {
+        cameras: Cameras,
         plugins: Plugins,
         hub: Hub,
         out: mpsc::UnboundedReceiver<Outgoing>,
@@ -1052,10 +1084,12 @@ mod tests {
         let hub = Hub::spawn(vec![]);
         let (tx, out) = mpsc::unbounded_channel();
         let (itx, irx) = mpsc::channel(1024);
-        let plugins = Plugins::spawn(hub.clone(), entries.clone(), tx, itx, irx)
+        let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw");
+        let plugins = Plugins::spawn(hub.clone(), entries.clone(), tx, itx, irx, Some(cameras.clone()))
             .await
             .unwrap();
         Fixture {
+            cameras,
             plugins,
             hub,
             out,
@@ -1095,7 +1129,11 @@ mod tests {
         }
 
         async fn online(&mut self) -> (Entry, String) {
-            let entry = self.entries.create("esp", "Node", &json!({"host": "h"})).await.unwrap();
+            let entry = self
+                .entries
+                .create("esp", "Node", &json!({"host": "192.168.1.40"}))
+                .await
+                .unwrap();
             self.plugins.sender().send(Input::Connected).await.unwrap();
             self.send(
                 "hub/plugins/esp/manifest",
@@ -1107,7 +1145,7 @@ mod tests {
             self.send("hub/plugins/esp/status", json!("online")).await;
             let (o, start) = self.next().await;
             assert_eq!(o.topic, "hub/plugins/esp/start");
-            assert_eq!(start["data"], json!({"host": "h"}));
+            assert_eq!(start["data"], json!({"host": "192.168.1.40"}));
             (entry, start["id"].as_str().unwrap().to_owned())
         }
 
@@ -1133,6 +1171,29 @@ mod tests {
             let relay = entity_id(&device_id(&entry.id, "aa"), "relay");
             (entry, relay)
         }
+    }
+
+    #[tokio::test]
+    async fn camera_streams_must_point_at_the_entry_host() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        let devices = |url: &str| {
+            json!({"entry": entry.id, "devices": [{"key": "cam", "name": "Cam", "secrets": {"stream": url},
+                "entities": [{"key": "camera", "kind": "camera", "name": "Camera"}]}]})
+        };
+        let camera = entity_id(&device_id(&entry.id, "cam"), "camera");
+        f.send("hub/plugins/esp/devices", devices("rtsp://u:p@192.168.1.41/stream1"))
+            .await;
+        f.settle().await;
+        assert!(f.hub.read(|s| s.entities.contains_key(&camera)));
+        assert!(!f.cameras.has(&camera));
+        f.send("hub/plugins/esp/devices", devices("rtsp://u:p@192.168.1.40/stream1"))
+            .await;
+        f.settle().await;
+        assert!(f.cameras.has(&camera));
+        f.plugins.entry_removed(entry.id.clone()).await;
+        f.settle().await;
+        assert!(!f.cameras.has(&camera));
     }
 
     #[tokio::test]
@@ -1273,13 +1334,21 @@ mod tests {
     async fn entry_update_is_acked_after_commit() {
         let mut f = fixture().await;
         let (entry, _) = f.online().await;
-        let req = json!({"id": "u1", "expires": now_ms() + 5000, "entry": entry.id, "data": {"host": "new"}});
+        let moved =
+            json!({"id": "u0", "expires": now_ms() + 5000, "entry": entry.id, "data": {"host": "192.168.1.41"}});
+        f.send("hub/plugins/esp/entry/update", moved).await;
+        assert_eq!(
+            f.next().await.1,
+            json!({"type": "error", "message": "host cannot change"})
+        );
+        let data = json!({"host": "192.168.1.40", "token": "new"});
+        let req = json!({"id": "u1", "expires": now_ms() + 5000, "entry": entry.id, "data": data});
         f.send("hub/plugins/esp/entry/update", req.clone()).await;
         let (o, reply) = f.next().await;
         assert_eq!(o.topic, "hub/plugins/esp/reply/u1");
         assert_eq!(o.correlation.as_deref(), Some("u1"));
         assert_eq!(reply, json!({"type": "ok"}));
-        assert_eq!(f.entries.data(&entry.id).await.unwrap(), json!({"host": "new"}));
+        assert_eq!(f.entries.data(&entry.id).await.unwrap(), data);
 
         let expired = json!({"id": "u2", "expires": 1, "entry": entry.id, "data": {}});
         f.send("hub/plugins/esp/entry/update", expired).await;

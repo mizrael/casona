@@ -42,13 +42,14 @@ jobs:
           cache-dependency-path: |
             plugins/*/pyproject.toml
             plugins/mysa/requirements.txt
-      - run: pip install ruff -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/resideo[test]" -e "plugins/discovery[test]" -e "plugins/mysa[test]"
+      - run: pip install ruff -e "plugins/sdk-python[test]" -e "plugins/esphome[test]" -e "plugins/resideo[test]" -e "plugins/discovery[test]" -e "plugins/mysa[test]" -e "plugins/tapo[test]"
       - run: ruff check plugins && ruff format --check plugins
       - run: cd plugins/sdk-python && pytest
       - run: cd plugins/esphome && pytest
       - run: cd plugins/resideo && pytest
       - run: cd plugins/discovery && pytest
       - run: cd plugins/mysa && pytest
+      - run: cd plugins/tapo && pytest
 
   web:
     runs-on: ubuntu-latest
@@ -80,3 +81,4 @@ jobs:
       - run: docker build -t casona-plugin-resideo -f plugins/resideo/Dockerfile plugins
       - run: docker build -t casona-discovery -f plugins/discovery/Dockerfile plugins
       - run: docker build -t casona-plugin-mysa -f plugins/mysa/Dockerfile plugins
+      - run: docker build -t casona-plugin-tapo -f plugins/tapo/Dockerfile plugins

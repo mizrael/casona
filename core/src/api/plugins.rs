@@ -120,6 +120,7 @@ struct Step {
     context: Value,
     first: bool,
     found: Option<i64>,
+    host: Option<Value>,
     callback: String,
 }
 
@@ -131,6 +132,7 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
         context,
         first,
         found,
+        host,
         callback,
     } = s;
     let request = PluginSetup {
@@ -148,6 +150,7 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
         context,
         schema: Arc::new(schema),
         found,
+        host: host.clone(),
         expires: Instant::now() + FLOW_TTL,
     };
     match plugins.setup(request).await? {
@@ -171,6 +174,9 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
             Ok(Json(SetupStep::Redirect { url }))
         }
         Reply::Done { title, data } => {
+            if host.as_ref().is_some_and(|h| data.get("host") != Some(h)) {
+                return Err(ApiError::Unprocessable("the plugin changed the device address".into()));
+            }
             let claimed = match (found, state.found.as_ref()) {
                 (Some(id), Some(f)) if f.added(id).await? => Some((id, f)),
                 (Some(_), _) => return Err(ApiError::Conflict("already added".into())),
@@ -221,12 +227,14 @@ async fn start_setup(
         }
     }
     let callback = callback_url(&headers, &uri)?;
+    let host = data.get("host").cloned();
     let s = Step {
         plugin: id,
         data,
         context: Value::Null,
         first: true,
         found: input.found,
+        host,
         callback,
     };
     step(&state, &admin, s).await
@@ -243,7 +251,7 @@ async fn continue_setup(
     Json(input): Json<SetupInput>,
 ) -> ApiResult<Json<SetupStep>> {
     let callback = callback_url(&headers, &uri)?;
-    let (plugin, context, found, data) = {
+    let (plugin, context, found, host, data) = {
         let mut flows = state.flows.lock().unwrap_or_else(|e| e.into_inner());
         let f = match flows.get(&flow) {
             Some(f)
@@ -265,15 +273,16 @@ async fn continue_setup(
                     plugin,
                     context,
                     found,
+                    host,
                     redirect: Some(Redirect::Returned(code)),
                     ..
                 }) = flows.remove(&flow)
                 else {
                     return Err(ApiError::NotFound);
                 };
-                (plugin, context, found, serde_json::json!({ "code": code }))
+                (plugin, context, found, host, serde_json::json!({ "code": code }))
             }
-            None => (f.plugin.clone(), f.context.clone(), f.found, input.data),
+            None => (f.plugin.clone(), f.context.clone(), f.found, f.host.clone(), input.data),
         }
     };
     let s = Step {
@@ -282,6 +291,7 @@ async fn continue_setup(
         context,
         first: false,
         found,
+        host,
         callback,
     };
     let result = step(&state, &admin, s).await?;

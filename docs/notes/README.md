@@ -8,3 +8,4 @@
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
 - [web](web.md): Vue SPA serving, generated API types, live store, rooms, wizard limits, dev seed
 - [discovery](discovery.md): discovery container, loopback MQTT listener, found items, validation and limits
+- [cameras](cameras.md): tapo plugin, stream URL checks, go2rtc registration, stream WebSocket relay, MSE player, sim camera

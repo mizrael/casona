@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "casona-tapo"
+version = "0.1.0"
+description = "Casona plugin for TP-Link Tapo cameras"
+requires-python = ">=3.12"
+dependencies = ["casona-plugin", "pytapo==3.4.45", "onvif-zeep-async==4.3.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120

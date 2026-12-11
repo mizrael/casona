@@ -4,16 +4,18 @@ cd "$(dirname "$0")"
 umask 077
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-[ -s secrets/master_key ] && [ -s secrets/mqtt_mysa_password ] && [ -s secrets/mqtt_resideo_password ] || ./init.sh
+[ -s secrets/master_key ] && [ -s secrets/mqtt_mysa_password ] && [ -s secrets/mqtt_resideo_password ] && [ -s secrets/mqtt_tapo_password ] && [ -s secrets/go2rtc_password ] || ./init.sh
 [ -s secrets/sim_node_key ] || openssl rand -base64 32 | tr -d '\n' > secrets/sim_node_key
 [ -s secrets/admin_password ] || openssl rand -base64 18 | tr -d '\n' > secrets/admin_password
-chmod 600 secrets/sim_node_key secrets/admin_password
+[ -s secrets/sim_camera_password ] || openssl rand -hex 12 > secrets/sim_camera_password
+chmod 600 secrets/sim_node_key secrets/admin_password secrets/sim_camera_password
 
 SIM_NODE_KEY="$(cat secrets/sim_node_key)"
-export SIM_NODE_KEY
+SIM_CAMERA_PASSWORD="$(cat secrets/sim_camera_password)"
+export SIM_NODE_KEY SIM_CAMERA_PASSWORD
 compose() { docker compose -f docker-compose.yml -f docker-compose.dev.yml "$@"; }
 
-compose build core esphome mysa resideo discovery
+compose build core esphome mysa resideo discovery tapo
 compose run --rm -T core user add admin --admin < secrets/admin_password 2>/dev/null || true
 compose up -d
 compose kill -s HUP mosquitto >/dev/null
@@ -51,4 +53,5 @@ jq -n --arg t "$temp" --arg r "$relay" \
   api -X PUT "$base/automations/relay_on_when_warm" -d @- >/dev/null
 
 echo "Casona: https://localhost:8443  user: admin  password: deploy/secrets/admin_password"
+echo "Sim camera: 172.31.250.10, account casona, password in deploy/secrets/sim_camera_password"
 echo "Sim Node 2 is left unconfigured so discovery finds it; its key is in deploy/secrets/sim_node_key"

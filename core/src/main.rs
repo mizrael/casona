@@ -6,6 +6,7 @@ use std::time::Duration;
 use casona::app::AppState;
 use casona::auth::{self, Role};
 use casona::automations::{Automations, engine};
+use casona::cameras::Cameras;
 use casona::entries::{self, Entries, MasterKey};
 use casona::found::Found;
 use casona::plugins::Plugins;
@@ -59,6 +60,14 @@ struct MqttArgs {
     mqtt_password_file: PathBuf,
     #[arg(long, env = "CASONA_MASTER_KEY_FILE", default_value = "/run/secrets/master_key")]
     master_key_file: PathBuf,
+    #[arg(long, env = "CASONA_GO2RTC")]
+    go2rtc: Option<String>,
+    #[arg(
+        long,
+        env = "CASONA_GO2RTC_PASSWORD_FILE",
+        default_value = "/run/secrets/go2rtc_password"
+    )]
+    go2rtc_password_file: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -149,11 +158,21 @@ async fn serve(
             let (found_tx, found_rx) = tokio::sync::mpsc::channel(256);
             let events = mqtt::spawn(config, inputs_tx.clone(), found_tx, out_rx);
             let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events]);
-            let plugins = Plugins::spawn(hub.clone(), entries.clone(), out, inputs_tx, inputs_rx).await?;
+            let cameras = match mqtt.go2rtc {
+                Some(base) => {
+                    let password = std::fs::read_to_string(&mqtt.go2rtc_password_file)
+                        .map_err(|e| anyhow::anyhow!("reading {}: {e}", mqtt.go2rtc_password_file.display()))?;
+                    Some(Cameras::spawn(base, password.trim()))
+                }
+                None => None,
+            };
+            let plugins =
+                Plugins::spawn(hub.clone(), entries.clone(), out, inputs_tx, inputs_rx, cameras.clone()).await?;
             let found = Found::spawn(pool.clone(), hub.clone(), plugins.clone(), found_rx);
             AppState::new(pool.clone(), hub, automations)
                 .with_plugins(plugins, entries)
                 .with_found(found)
+                .with_cameras(cameras)
         }
     };
     api::devices::load_labels(&pool, &state.hub).await?;

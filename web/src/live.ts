@@ -16,10 +16,11 @@ export interface LiveState {
   entities: Map<string, Entity>
   found: number
   foundRevision: number
+  event: Event | null
 }
 
 export function emptyState(): LiveState {
-  return { floor: 0, ready: false, connected: false, devices: new Map(), entities: new Map(), found: 0, foundRevision: 0 }
+  return { floor: 0, ready: false, connected: false, devices: new Map(), entities: new Map(), found: 0, foundRevision: 0, event: null }
 }
 
 interface Change<T> {
@@ -53,6 +54,8 @@ export function applyMessage(state: LiveState, message: ServerMessage): void {
         const change = data as unknown as Change<Device> & { device: string }
         if (change.new) state.devices.set(change.device, change.new)
         else state.devices.delete(change.device)
+      } else {
+        state.event = message.event
       }
       return
     }

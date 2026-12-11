@@ -1,0 +1,25 @@
+logLevel: warn
+rtspAddress: :554
+rtspTransports: [tcp]
+rtspAuthMethods: [digest]
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+api: no
+metrics: no
+pprof: no
+playback: no
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1/32]
+    permissions:
+      - action: publish
+  - user: casona
+    pass: placeholder
+    permissions:
+      - action: read
+paths:
+  stream1:
+    runOnInit: ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc=size=640x360:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p -rtsp_transport tcp -f rtsp rtsp://127.0.0.1:554/stream1
+    runOnInitRestart: yes

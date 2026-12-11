@@ -73,6 +73,7 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
     let (api, doc) = api().split_for_parts();
     let api = api
         .route("/ws", get(crate::ws::upgrade))
+        .route("/cameras/{entity}/stream", get(crate::cameras::upgrade))
         .route("/openapi.json", get(move || async move { Json(doc) }))
         .fallback(|| async { ApiError::NotFound })
         .layer(middleware::from_fn(crate::auth::require_same_origin));
@@ -88,7 +89,7 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
         .layer(middleware::from_fn(cache_control))
         .layer(header(
             CONTENT_SECURITY_POLICY,
-            "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; media-src blob:",
         ))
         .layer(header(X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(header(X_FRAME_OPTIONS, "DENY"))

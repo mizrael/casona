@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { Event } from '../api/client'
+import CameraView from '../components/CameraView.vue'
 import Chart from '../components/Chart.vue'
 import Icon from '../components/Icon.vue'
 import Thermostat from '../components/Thermostat.vue'
@@ -21,12 +22,14 @@ const entity = computed(() => live.entities.get(id.value))
 const device = computed(() => (entity.value ? live.devices.get(entity.value.device) : undefined))
 const events = ref<Event[]>([])
 const extra = ref<Change[]>([])
+const seen = ref<Event[]>([])
 const now = ref(Date.now())
 const busy = ref(false)
 
 async function load() {
   now.value = Date.now()
   extra.value = []
+  seen.value = []
   events.value = await loadHistory(id.value, now.value)
 }
 
@@ -42,12 +45,27 @@ watch(
   },
 )
 
+watch(
+  () => live.event,
+  (e) => {
+    if (!e || (e.data as { entity?: string }).entity !== id.value || events.value.some((x) => x.id === e.id)) return
+    seen.value.push(e)
+    if (seen.value.length > MAX_LIVE) seen.value.splice(0, seen.value.length - MAX_LIVE)
+  },
+)
+
 const history = computed(() => [...changes(events.value), ...extra.value].filter((c) => c.t >= now.value - DAY))
 const points = computed(() =>
   numericPoints(history.value, entity.value?.kind === 'thermostat' ? (s) => (s as ThermostatState | null)?.current : undefined),
 )
 const bars = computed(() => segments(history.value, entity.value?.state === true, now.value))
 const recent = computed(() => history.value.slice(-5).reverse())
+const motions = computed(() =>
+  [...events.value, ...seen.value]
+    .filter((e) => e.type.endsWith('.motion_detected') || e.type.endsWith('.person_detected'))
+    .slice(-5)
+    .reverse(),
+)
 const presses = computed(() =>
   events.value
     .filter((e) => e.type === 'command.sent')
@@ -108,10 +126,11 @@ async function run(name: string) {
         </button>
       </section>
       <Thermostat v-else-if="entity.kind === 'thermostat'" :entity="entity" />
-      <section v-else class="card live" aria-label="Camera"><Icon name="video" size="xl" /></section>
+      <CameraView v-else-if="entity.kind === 'camera'" :entity="entity.id" />
 
-      <section class="card" aria-label="Last 24 hours">
-        <h3><Icon name="clock" />24 h</h3>
+      <section class="card" :aria-label="entity.kind === 'camera' ? 'Motion' : 'Last 24 hours'">
+        <h3 v-if="entity.kind === 'camera'"><Icon name="motion" />Motion</h3>
+        <h3 v-else><Icon name="clock" />24 h</h3>
         <Chart v-if="entity.kind === 'sensor' || entity.kind === 'thermostat'" :points="points" :unit="unit" :label="entity.name" :now="now" />
         <template v-else-if="entity.kind === 'binary' || entity.kind === 'switch'">
           <Timeline :segments="bars" :label="entity.name" />
@@ -123,6 +142,12 @@ async function run(name: string) {
             </li>
           </ul>
         </template>
+        <ul v-else-if="entity.kind === 'camera'" class="events">
+          <li v-for="e in motions" :key="e.id">
+            <span class="ico on"><Icon :name="e.type.endsWith('.person_detected') ? 'user' : 'motion'" /></span>
+            <time>{{ clock(e.time) }}</time>
+          </li>
+        </ul>
         <ul v-else-if="entity.kind === 'button'" class="events">
           <li v-for="e in presses" :key="e.id">
             <span class="ico on"><Icon name="hand" /></span>
