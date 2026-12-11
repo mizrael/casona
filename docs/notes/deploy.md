@@ -1,6 +1,9 @@
 # Deploy
 
-- TLS: `/data/tls/cert.pem` + `key.pem` if present (enables HSTS), otherwise `selfsigned-*.pem` generated once with rcgen.
+- TLS: `/data/tls/cert.pem` + `key.pem` if present (enables HSTS), otherwise `selfsigned-*.pem` generated once with rcgen. Read only at start: restart core after changing them.
+- HSTS is never sent for `localhost`, `*.localhost` or IP hosts: a 1-year pin there would block going back to the self-signed cert, and RFC 6797 has UAs ignore it for IPs anyway.
+- Trusted local cert: `COMPOSE_PROJECT_NAME=<project> deploy/local-cert.sh [--force] [names or IPs]` uses mkcert (`brew install mkcert`, or `go install filippo.io/mkcert@v1.4.4` without Xcode tools; `mkcert -install` asks for the sudo password to add its CA to the System keychain), streams the cert and key into core's `/data` through a throwaway `--volumes-from` container (key 0600, uid 65532), restarts core and checks core serves the new cert. It refuses to replace an existing `cert.pem` without `--force`. The CA key stays in `mkcert -CAROOT`.
+- Phones and other machines: install `$(mkcert -CAROOT)/rootCA.pem` (iOS: AirDrop it, install the profile, then enable it in Settings > General > About > Certificate Trust Settings; Android: Settings > Security > Install a certificate > CA). Pass the name or IP they use, e.g. `local-cert.sh --force casona.local 192.168.1.10`. For a stack on another host, run the script there and trust that host's `rootCA.pem` on each client.
 - rustls uses aws-lc-rs: ring is deprecated in rustls 0.23.
 - Image: static musl build on `distroless/static:nonroot`, uid 65532; `/data` is pre-owned so the named volume is writable.
 - First admin: `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.

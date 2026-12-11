@@ -95,7 +95,7 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
         .layer(header(X_FRAME_OPTIONS, "DENY"))
         .layer(header(REFERRER_POLICY, "no-referrer"));
     if hsts {
-        router.layer(header(STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
+        router.layer(middleware::from_fn(hsts_unless_local))
     } else {
         router
     }
@@ -122,12 +122,53 @@ async fn cache_control(req: Request, next: Next) -> Response {
     res
 }
 
+async fn hsts_unless_local(req: Request, next: Next) -> Response {
+    let local = crate::auth::request_host(req.headers(), req.uri()).is_some_and(is_local_host);
+    let mut res = next.run(req).await;
+    if !local {
+        res.headers_mut()
+            .insert(STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000"));
+    }
+    res
+}
+
+fn is_local_host(authority: &str) -> bool {
+    let Ok(authority) = authority.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    let host = authority.host().trim_start_matches('[').trim_end_matches(']');
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost") || host.parse::<std::net::IpAddr>().is_ok()
+}
+
 fn header(name: axum::http::HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
     SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hsts_skips_localhost_and_ip_hosts() {
+        for host in [
+            "localhost:8443",
+            "LocalHost.",
+            "app.localhost",
+            "127.0.0.1:8443",
+            "[::1]:8443",
+            "192.168.1.5",
+        ] {
+            assert!(super::is_local_host(host), "{host}");
+        }
+        for host in [
+            "casona.local:8443",
+            "hub.example.com",
+            "localhost.example.com",
+            "bad host",
+        ] {
+            assert!(!super::is_local_host(host), "{host}");
+        }
+    }
+
     #[test]
     fn openapi_file_is_current() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/openapi.json");
