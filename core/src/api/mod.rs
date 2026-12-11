@@ -74,7 +74,8 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
     let api = api
         .route("/ws", get(crate::ws::upgrade))
         .route("/openapi.json", get(move || async move { Json(doc) }))
-        .fallback(|| async { ApiError::NotFound });
+        .fallback(|| async { ApiError::NotFound })
+        .layer(middleware::from_fn(crate::auth::require_same_origin));
     let router = Router::new().nest("/api/v1", api);
     let router = match web {
         Some(dir) => router

@@ -44,6 +44,9 @@ async fn setup() -> TestHub {
     }
 }
 
+const HOST: &str = "hub.test";
+const ORIGIN: &str = "https://hub.test";
+
 async fn call(
     router: &Router,
     method: &str,
@@ -51,7 +54,21 @@ async fn call(
     auth: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value, Option<String>) {
-    let mut req = Request::builder().method(method).uri(uri);
+    send(router, method, uri, auth, body, Some(ORIGIN)).await
+}
+
+async fn send(
+    router: &Router,
+    method: &str,
+    uri: &str,
+    auth: Option<&str>,
+    body: Option<Value>,
+    origin: Option<&str>,
+) -> (StatusCode, Value, Option<String>) {
+    let mut req = Request::builder().method(method).uri(uri).header(header::HOST, HOST);
+    if let Some(origin) = origin {
+        req = req.header(header::ORIGIN, origin);
+    }
     if let Some(auth) = auth {
         req = if auth.starts_with("csn_") {
             req.header(header::AUTHORIZATION, format!("Bearer {auth}"))
@@ -128,6 +145,8 @@ async fn add_device(hub: &Hub) -> Entity {
 async fn login_sets_hardened_cookie_and_logout_revokes_it() {
     let t = setup().await;
     let req = Request::post("/api/v1/auth/login")
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({"name": "bob", "password": "bob-password-12"}).to_string(),
@@ -151,6 +170,71 @@ async fn login_sets_hardened_cookie_and_logout_revokes_it() {
     call(&t.router, "POST", "/api/v1/auth/logout", Some(&cookie), None).await;
     let (status, _, _) = call(&t.router, "GET", "/api/v1/auth/me", Some(&cookie), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn cookie_mutations_require_same_origin() {
+    let t = setup().await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let tokens = "/api/v1/tokens";
+    for origin in [
+        Some("https://evil.example"),
+        Some("https://sub.hub.test"),
+        Some("http://hub.test"),
+        None,
+    ] {
+        let (status, _, _) = send(
+            &t.router,
+            "POST",
+            tokens,
+            Some(&admin),
+            Some(json!({"name": "a"})),
+            origin,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{origin:?}");
+    }
+    let (status, created, _) = call(&t.router, "POST", tokens, Some(&admin), Some(json!({"name": "b"}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let secret = created["secret"].as_str().unwrap();
+    let (status, _, _) = send(
+        &t.router,
+        "POST",
+        tokens,
+        Some(secret),
+        Some(json!({"name": "c"})),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mixed = Request::post("/api/v1/auth/logout")
+        .header(header::HOST, HOST)
+        .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+        .header(header::COOKIE, &admin)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        t.router.clone().oneshot(mixed).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let (status, _, _) = send(
+        &t.router,
+        "GET",
+        tokens,
+        Some(&admin),
+        None,
+        Some("https://evil.example"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let creds = json!({"name": "bob", "password": "bob-password-12"});
+    let (status, _, cookie) = send(&t.router, "POST", "/api/v1/auth/login", None, Some(creds), None).await;
+    assert_eq!((status, cookie), (StatusCode::FORBIDDEN, None));
+    let (status, _, _) = send(&t.router, "POST", "/api/v1/auth/logout", Some(&admin), None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = call(&t.router, "GET", "/api/v1/auth/me", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

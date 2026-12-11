@@ -1,6 +1,5 @@
 use axum::extract::State;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::http::header::{HOST, ORIGIN};
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
@@ -85,21 +84,12 @@ pub async fn upgrade(
     uri: Uri,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    if user.via_cookie() && !same_origin(&headers, &uri) {
+    if user.via_cookie() && !auth::same_origin(&headers, &uri) {
         return Err(ApiError::Forbidden);
     }
     Ok(ws
         .max_message_size(64 * 1024)
         .on_upgrade(move |socket| session(socket, state, user)))
-}
-
-fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
-    let host = headers
-        .get(HOST)
-        .and_then(|h| h.to_str().ok())
-        .or_else(|| uri.authority().map(|a| a.as_str()));
-    let origin = headers.get(ORIGIN).and_then(|o| o.to_str().ok());
-    matches!((host, origin), (Some(h), Some(o)) if o == format!("https://{h}"))
 }
 
 async fn send(socket: &mut WebSocket, message: &ServerMessage<'_>) -> bool {
@@ -242,19 +232,5 @@ mod tests {
             ..Default::default()
         };
         assert!(by_type.matches(&user) && !by_type.matches(&state));
-    }
-
-    #[test]
-    fn origin_must_match_host_exactly() {
-        let mut h = HeaderMap::new();
-        h.insert(HOST, "hub.local:8443".parse().unwrap());
-        h.insert(ORIGIN, "https://hub.local:8443".parse().unwrap());
-        assert!(same_origin(&h, &Uri::from_static("/api/v1/ws")));
-        h.insert(ORIGIN, "https://evil.example".parse().unwrap());
-        assert!(!same_origin(&h, &Uri::from_static("/api/v1/ws")));
-        h.insert(ORIGIN, "http://hub.local:8443".parse().unwrap());
-        assert!(!same_origin(&h, &Uri::from_static("/api/v1/ws")));
-        h.remove(ORIGIN);
-        assert!(!same_origin(&h, &Uri::from_static("/api/v1/ws")));
     }
 }

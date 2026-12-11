@@ -21,7 +21,7 @@ compose kill -s HUP mosquitto >/dev/null
 base=https://localhost:8443/api/v1
 jar="$(mktemp)"
 trap 'rm -f "$jar"' EXIT
-api() { curl -ksf -b "$jar" -c "$jar" -H 'content-type: application/json' "$@"; }
+api() { curl -ksf -b "$jar" -c "$jar" -H 'origin: https://localhost:8443' -H 'content-type: application/json' "$@"; }
 wait_for() {
   i=0
   until eval "$1"; do

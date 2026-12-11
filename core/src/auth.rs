@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use axum::extract::{ConnectInfo, FromRequestParts};
-use axum::http::HeaderMap;
-use axum::http::header::{AUTHORIZATION, COOKIE};
+use axum::extract::{ConnectInfo, FromRequestParts, Request};
+use axum::http::header::{AUTHORIZATION, COOKIE, HOST, ORIGIN};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, Method, Uri};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -283,8 +285,27 @@ pub fn session_cookie(headers: &HeaderMap) -> Option<String> {
         .map(|(_, v)| v.to_owned())
 }
 
-fn bearer(parts: &Parts) -> Option<&str> {
-    parts.headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
+}
+
+pub fn same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
+    let host = headers
+        .get(HOST)
+        .and_then(|h| h.to_str().ok())
+        .or_else(|| uri.authority().map(|a| a.as_str()));
+    let origin = headers.get(ORIGIN).and_then(|o| o.to_str().ok());
+    matches!((host, origin), (Some(h), Some(o)) if o == format!("https://{h}"))
+}
+
+pub async fn require_same_origin(req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD);
+    let token_only = bearer(headers).is_some() && session_cookie(headers).is_none();
+    if safe || token_only || same_origin(headers, req.uri()) {
+        return next.run(req).await;
+    }
+    ApiError::Forbidden.into_response()
 }
 
 #[derive(Debug, Clone)]
@@ -321,7 +342,7 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        if let Some(token) = bearer(parts) {
+        if let Some(token) = bearer(&parts.headers) {
             let ip = client_ip(parts);
             if state.token_limit.blocked(ip) {
                 return Err(ApiError::TooManyRequests);
@@ -387,6 +408,21 @@ mod tests {
         assert!(!limiter.attempt(a));
         limiter.succeed(a);
         assert!(limiter.attempt(a));
+    }
+
+    #[test]
+    fn origin_must_match_host_exactly() {
+        let uri = Uri::from_static("/api/v1/ws");
+        let mut h = HeaderMap::new();
+        h.insert(HOST, "hub.local:8443".parse().unwrap());
+        h.insert(ORIGIN, "https://hub.local:8443".parse().unwrap());
+        assert!(same_origin(&h, &uri));
+        h.insert(ORIGIN, "https://evil.example".parse().unwrap());
+        assert!(!same_origin(&h, &uri));
+        h.insert(ORIGIN, "http://hub.local:8443".parse().unwrap());
+        assert!(!same_origin(&h, &uri));
+        h.remove(ORIGIN);
+        assert!(!same_origin(&h, &uri));
     }
 
     #[test]
