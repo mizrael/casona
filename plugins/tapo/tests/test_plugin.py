@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from casona_plugin import Done, Form, Hub, PluginError
+from onvif.exceptions import ONVIFAuthError
 
 import casona_tapo.plugin as plugin_module
 from casona_tapo.plugin import CLOUD_FORM, AuthError, Info, TapoPlugin
@@ -31,7 +32,10 @@ class FakeService:
         self.queue = queue
 
     async def PullMessages(self, params):
-        return SimpleNamespace(NotificationMessage=[await self.queue.get()])
+        item = await self.queue.get()
+        if isinstance(item, Exception):
+            raise item
+        return SimpleNamespace(NotificationMessage=[item])
 
 
 class FakeManager:
@@ -46,13 +50,16 @@ class FakeManager:
 
 
 class FakeCamera:
-    def __init__(self, queue):
-        self.queue = queue
+    def __init__(self, state):
+        self.state = state
+        self.queue = state.queue
 
     async def update_xaddrs(self):
         pass
 
     async def create_pullpoint_manager(self, interval, lost):
+        if self.state.down:
+            raise OSError(f"cannot reach rtsp://cam:secret@{DATA['host']}:554/stream1")
         return FakeManager(self.queue)
 
     async def close(self):
@@ -61,11 +68,15 @@ class FakeCamera:
 
 @pytest.fixture
 def fakes(monkeypatch):
-    state = SimpleNamespace(accounts={("cam", "secret")}, cloud=None, rtsp=True, logins=[], queue=asyncio.Queue())
+    state = SimpleNamespace(
+        accounts={("cam", "secret")}, cloud=None, rtsp=True, logins=[], queue=asyncio.Queue(), down=False
+    )
 
     async def probe(data, subscribe):
+        if state.down:
+            raise OSError("no route to host")
         if (data["account"], data["password"]) not in state.accounts:
-            raise RuntimeError("401")
+            raise ONVIFAuthError(f"Failed to authenticate to http://{data['account']}:{data['password']}@host")
         return Info(mac=MAC, model="C200", manufacturer="TP-Link", people=False)
 
     async def check(host, username, password):
@@ -89,7 +100,7 @@ def fakes(monkeypatch):
     monkeypatch.setattr(plugin_module, "login", login)
     monkeypatch.setattr(plugin_module, "privacy", privacy)
     monkeypatch.setattr(plugin_module, "set_privacy", set_privacy)
-    monkeypatch.setattr(plugin_module, "_camera", lambda data: FakeCamera(state.queue))
+    monkeypatch.setattr(plugin_module, "_camera", lambda data: FakeCamera(state))
     return state
 
 
@@ -110,7 +121,7 @@ async def test_setup_asks_for_the_cloud_password_only_when_the_account_login_is_
     fakes.cloud = "cloudpw"
     form = await plugin.setup(DATA, None, "")
     assert isinstance(form, Form) and form.schema == CLOUD_FORM
-    with pytest.raises(PluginError, match="cloud password rejected"):
+    with pytest.raises(PluginError, match="Sign-in refused: wrong Tapo cloud password"):
         await plugin.setup({"cloud_password": "nope"}, form.context, "")
     done = await plugin.setup({"cloud_password": "cloudpw"}, form.context, "")
     assert done == Done(title="Tapo C200", data={**DATA, "cloud_password": "cloudpw"})
@@ -121,8 +132,14 @@ async def test_setup_refuses_bad_ip_account_or_stream(plugin, fakes):
         await plugin.setup({**DATA, "host": "camera.local"}, None, "")
     with pytest.raises(PluginError, match="IP"):
         await plugin.setup({**DATA, "host": " 192.168.1.40"}, None, "")
-    with pytest.raises(PluginError, match="ONVIF"):
+    with pytest.raises(PluginError) as error:
         await plugin.setup({**DATA, "password": "bad"}, None, "")
+    assert str(error.value) == "Sign-in refused: wrong camera account or password"
+    fakes.down = True
+    with pytest.raises(PluginError) as error:
+        await plugin.setup(DATA, None, "")
+    assert str(error.value) == "Cannot reach the camera over ONVIF"
+    fakes.down = False
     fakes.rtsp = False
     with pytest.raises(PluginError, match="stream"):
         await plugin.setup(DATA, None, "")
@@ -161,3 +178,22 @@ async def test_start_reports_stream_secret_then_privacy_commands_and_motion(plug
         await plugin.command("e1", MAC, "camera", "turn_on", {}, "c2")
     await plugin.stop("e1")
     assert "e1" not in plugin.cameras
+
+
+async def test_lost_camera_is_logged_once_then_recovery_without_secrets(plugin, fakes, monkeypatch):
+    monkeypatch.setattr(plugin_module, "RETRY_MIN", 0.001)
+    monkeypatch.setattr(plugin_module, "RETRY_MAX", 0.002)
+    await plugin.start("e1", DATA, "s1")
+    await settle()
+    fakes.down = True
+    fakes.queue.put_nowait(OSError("connection reset"))
+    await asyncio.sleep(0.05)
+    fakes.down = False
+    await asyncio.sleep(0.05)
+    await plugin.stop("e1")
+    logs = [m for t, m in plugin.recorder.messages if t == "log"]
+    assert logs == [
+        {"level": "warning", "entry": "e1", "message": "Cannot reach the camera"},
+        {"level": "info", "entry": "e1", "message": "Connected again"},
+    ]
+    assert "secret" not in json.dumps(logs)

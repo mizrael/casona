@@ -131,6 +131,9 @@ class Recorder:
     def states(self):
         return [m for k, m in self.messages if k == "state"]
 
+    def logs(self):
+        return [(m["level"], m["message"]) for k, m in self.messages if k == "log"]
+
 
 @pytest.fixture
 def plugin(cloud):
@@ -154,8 +157,9 @@ async def test_setup_stores_refresh_token_not_password(plugin):
 
 
 async def test_setup_rejects_wrong_password(plugin):
-    with pytest.raises(PluginError, match="wrong email or password"):
+    with pytest.raises(PluginError) as error:
         await plugin.setup({"email": "me@example.com", "password": "nope"}, None, "")
+    assert str(error.value) == "Sign-in refused: wrong email or password"
 
 
 async def test_setup_asks_for_the_home_when_there_are_several(plugin, cloud):
@@ -184,6 +188,7 @@ async def test_start_publishes_heating_devices_of_the_home(plugin):
     assert states["thermostat"]["state"] == {"current": 20.5, "mode": "heat", "unit": "°C", "heat_setpoint": 21}
     assert states["thermostat"]["request"] == "s1"
     assert states["humidity"]["state"] == 41
+    assert plugin.recorder.logs() == [("info", "Skipped 1 thermostat Casona does not support")]
     await plugin.stop("e1")
 
 
@@ -208,8 +213,8 @@ async def test_commands(plugin, cloud):
 @pytest.mark.parametrize(
     "name,data,message",
     [
-        ("set_mode", {"mode": "cool"}, "not supported"),
-        ("set_mode", {"mode": "auto"}, "not supported"),
+        ("set_mode", {"mode": "cool"}, "only off and heat"),
+        ("set_mode", {"mode": "auto"}, "only off and heat"),
         ("set_setpoints", {"cool": 24}, "only heats"),
         ("set_setpoints", {"heat": 31}, "between"),
         ("set_setpoints", {"heat": 21.3}, "refused that value"),
@@ -240,12 +245,34 @@ async def test_poll_failures_back_off_and_mark_unavailable(plugin, cloud, monkey
     monkeypatch.setattr(plugin_module, "POLL_INTERVAL", 0.001)
     monkeypatch.setattr(plugin_module, "MAX_BACKOFF", 0.01)
     await entry(plugin)
+    plugin.recorder.messages.clear()
     cloud.fail = TransportError("/state/batch returned 429: slow down")
     await _until(lambda: any(not s["available"] for s in plugin.recorder.states()))
     assert plugin.accounts["e1"].failures >= plugin_module.FAILURES_BEFORE_UNAVAILABLE
+    await asyncio.sleep(0.05)
     cloud.fail = None
-    await _until(lambda: plugin.recorder.states()[-1]["available"])
+    await _until(lambda: plugin.recorder.logs()[-1][0] == "info")
+    assert plugin.recorder.logs() == [
+        ("warning", "Mysa is rate-limiting requests; retrying later"),
+        ("info", "Connected again"),
+    ]
+    assert plugin.recorder.states()[-1]["available"]
     await plugin.stop("e1")
+
+
+async def test_revoked_session_is_logged_once_without_secrets(plugin, cloud, monkeypatch):
+    monkeypatch.setattr(plugin_module, "POLL_INTERVAL", 0.001)
+    monkeypatch.setattr(plugin_module, "MAX_BACKOFF", 0.01)
+    await entry(plugin)
+    cloud.fail = AuthenticationError("Session refresh failed: NotAuthorizedException for me@example.com")
+    await _until(lambda: ("error", "Sign-in refused: set the account up again") in plugin.recorder.logs())
+    await asyncio.sleep(0.05)
+    await plugin.stop("e1")
+    logs = plugin.recorder.logs()
+    assert logs.count(("error", "Sign-in refused: set the account up again")) == 1
+    text = json.dumps(logs)
+    for secret in ("me@example.com", PASSWORD, "NotAuthorizedException"):
+        assert secret not in text
 
 
 async def test_command_not_applied_is_an_error(plugin, cloud):
@@ -273,7 +300,7 @@ async def test_failed_start_still_saves_a_rotated_token(plugin, cloud):
     done = await plugin.setup({"email": "me@example.com", "password": PASSWORD}, None, "")
     cloud.rotate = True
     cloud.fail = TransportError("/devices returned 503: {}")
-    with pytest.raises(PluginError, match="cannot reach Mysa"):
+    with pytest.raises(PluginError, match="Cannot reach Mysa"):
         await plugin.start("e1", done.data, "s1")
     await _until(lambda: plugin.recorder.updates)
     assert plugin.recorder.updates[0]["refresh_token"] == "r1+"

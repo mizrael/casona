@@ -5,6 +5,7 @@ import { api, errorText, type Entry, type FoundItem } from '../api/client'
 import Icon from '../components/Icon.vue'
 import SchemaForm from '../components/SchemaForm.vue'
 import { foundForm } from '../found'
+import { pluginTitle } from '../integrations'
 import { entityIcon, formatState } from '../kinds'
 import { live } from '../live'
 import { roomIcon } from '../rooms'
@@ -27,7 +28,7 @@ const done = ref<Entry | null>(null)
 const room = ref('')
 const busy = ref(false)
 const error = ref('')
-const title = computed(() => plugin.value.charAt(0).toUpperCase() + plugin.value.slice(1))
+const title = computed(() => pluginTitle(plugin.value))
 const step = computed(() => (done.value ? 3 : signIn.value || busy.value ? 2 : 1))
 const added = computed(() => (done.value ? [...live.devices.values()].filter((d) => d.entry === done.value?.id) : []))
 const pills = computed(() =>
@@ -107,7 +108,7 @@ async function finish() {
         return
       }
     }
-    await router.push({ name: found.value ? 'plugins' : 'home' })
+    await router.push({ name: 'device-group', params: { entry: done.value?.id } })
   } catch {
     error.value = 'Error'
   } finally {
@@ -120,7 +121,7 @@ async function finish() {
   <main class="app narrow">
     <header class="top">
       <button v-if="signIn" class="icon-btn" type="button" aria-label="Back" @click="restart"><Icon name="back" /></button>
-      <RouterLink v-else-if="!done" class="icon-btn" :to="{ name: found ? 'plugins' : 'plugin-add' }" aria-label="Back">
+      <RouterLink v-else-if="!done" class="icon-btn" :to="found ? { name: 'found' } : { name: 'integration', params: { id: plugin } }" aria-label="Back">
         <Icon name="back" />
       </RouterLink>
       <h1>{{ done ? (added[0]?.name ?? done.title) : title }}</h1>
@@ -152,7 +153,7 @@ async function finish() {
     </template>
     <template v-else-if="signIn || (busy && flow && portal)">
       <div class="center sign-in">
-        <span class="mono lg" aria-hidden="true">{{ title.charAt(0) }}</span>
+        <span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>
         <div class="sign-in-arrow" aria-hidden="true"><Icon name="arrow" /><Icon name="house" size="lg" /></div>
       </div>
       <p class="error" role="alert">{{ error }}</p>
@@ -171,15 +172,17 @@ async function finish() {
       </div>
       <section v-if="found" class="card found-head">
         <div class="row">
-          <span class="mono" aria-hidden="true">{{ title.charAt(0) }}</span>
+          <span :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>
           <span class="name">{{ found.name }}<small>{{ found.address }}</small></span>
           <span class="pill ok" role="img" aria-label="Found"><Icon name="wifi" /></span>
         </div>
       </section>
-      <div v-else-if="!portal" class="center setup-mark"><span class="mono lg" aria-hidden="true">{{ title.charAt(0) }}</span></div>
-      <SchemaForm :key="flow ?? 'first'" :schema="schema" :busy="busy" @submit="submit">
-        <p class="error" role="alert">{{ error }}</p>
-      </SchemaForm>
+      <div v-else-if="!portal" class="center setup-mark"><span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span></div>
+      <div v-if="error" class="errbox" role="alert">
+        <Icon name="err" />{{ error }}
+        <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin } }" aria-label="Open log"><Icon name="log" /></RouterLink>
+      </div>
+      <SchemaForm :key="flow ?? 'first'" :schema="schema" :busy="busy" @submit="submit" />
     </template>
   </main>
 </template>

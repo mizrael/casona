@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from casona_plugin import Done, Hub, Plugin, PluginError, PublishError, Redirect
+from casona_plugin import Done, Hub, Plugin, PluginError, Problem, PublishError, Redirect
 from casona_plugin import hub as hub_module
 
 PREFIX = "hub/plugins/demo/"
@@ -93,7 +93,7 @@ async def test_unexpected_exception_becomes_generic_error_reply(setup, caplog):
     await hub.dispatch(
         PREFIX + "setup", request(data={"fail": "crash", "secret": "secret-token"}), PREFIX + "reply/r1", b"r1"
     )
-    assert recorder.on("reply/r1")[0][0] == {"type": "error", "message": "internal error"}
+    assert recorder.on("reply/r1")[0][0] == {"type": "error", "message": "Internal error"}
     assert "secret-token" not in caplog.text
 
 
@@ -131,7 +131,7 @@ async def test_start_reply_is_error_when_publishing_fails(setup):
     hub, _, recorder = setup
     recorder.failing = True
     await hub.dispatch(PREFIX + "start", request("s1", entry="e1", data={}), PREFIX + "reply/s1", b"s1")
-    assert recorder.on("reply/s1")[0][0] == {"type": "error", "message": "publish failed"}
+    assert recorder.on("reply/s1")[0][0] == {"type": "error", "message": "Publish failed"}
 
 
 async def test_non_finite_state_is_published_as_null(setup):
@@ -155,7 +155,7 @@ async def test_full_cache_still_answers_duplicates_and_rejects_new_ids(setup, mo
         await hub.dispatch(PREFIX + "setup", request(request_id, data={}), PREFIX + "reply/" + request_id)
     assert plugin.calls == ["setup", "setup"]
     assert recorder.on("reply/r1")[1][0]["type"] == "done"
-    assert recorder.on("reply/r3")[0][0] == {"type": "error", "message": "busy"}
+    assert recorder.on("reply/r3")[0][0] == {"type": "error", "message": "Busy"}
 
 
 async def test_expired_replies_are_evicted(setup, monkeypatch):
@@ -188,3 +188,40 @@ async def test_update_entry_gives_up_at_deadline_without_exceeding_it(setup):
     assert len(sent) >= 2
     assert len({payload["id"] for payload in sent}) == 1
     assert all(payload["expires"] <= started + 120 + 5 for payload in sent)
+
+
+async def test_log_cleans_and_truncates_the_message(setup):
+    hub, _, recorder = setup
+    await hub.log("warning", "Cannot\nreach\tthe node" + "x" * 300, entry="e1")
+    await hub.log("info", "Connected again")
+    sent = [payload for payload, _ in recorder.on("log")]
+    assert sent[0]["level"] == "warning" and sent[0]["entry"] == "e1"
+    assert sent[0]["message"].startswith("Cannot reach the node")
+    assert len(sent[0]["message"]) == 256
+    assert sent[1] == {"level": "info", "message": "Connected again"}
+
+
+async def test_log_rejects_unknown_levels(setup):
+    hub, _, recorder = setup
+    with pytest.raises(ValueError):
+        await hub.log("debug", "hi")
+    assert recorder.on("log") == []
+
+
+async def test_problem_logs_changes_once_and_retries_failed_sends(setup):
+    hub, _, recorder = setup
+    problem = Problem(hub, "e1")
+    await problem.clear()
+    recorder.failing = True
+    await problem.report("warning", "Cannot reach the node")
+    recorder.failing = False
+    for _ in range(2):
+        await problem.report("warning", "Cannot reach the node")
+    await problem.report("error", "Sign-in refused: set the node up again")
+    await problem.clear()
+    await problem.clear()
+    assert [(p["level"], p["message"]) for p, _ in recorder.on("log")] == [
+        ("warning", "Cannot reach the node"),
+        ("error", "Sign-in refused: set the node up again"),
+        ("info", "Connected again"),
+    ]

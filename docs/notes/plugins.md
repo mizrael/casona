@@ -18,6 +18,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | `devices` | p→c | `{entry, request?, devices: [{key, name, model?, manufacturer?, secrets?, entities: [{key, kind, name, unit?}]}]}` |
 | `state` | p→c | `{entry, device, entity, state, available, request?}` (`device`, `entity` are keys) |
 | `event` | p→c | `{entry, device?, entity?, name, data}` (keys); fired as `<plugin>.<name>`, core adds `device`/`entity` ids to `data` |
+| `log` | p→c | `{level: info\|warning\|error, entry?, message}`; at most 1 KiB, `entry` must be the plugin's (see logs.md) |
 | `reply/<request id>` | both | `{type: "ok"}`, `{type: "error", message}`, or the setup replies above |
 
 - Requests set MQTT 5 response topic `hub/plugins/<id>/reply/<request id>`, correlation data = request id, and message expiry. `expires` is unix ms. Both sides subscribe to `reply/#` with no-local.
@@ -69,6 +70,8 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - mysa: logs carry exception types and HTTP status or AWS error codes only, never pymysa's messages (they can echo response bodies).
 - mysa: `requirements.txt` pins pymysa and every dependency by hash (`pip-compile --generate-hashes` from `requirements.in`); the image installs it with `--require-hashes`.
 - On a first start with the node unreachable the plugin replies `error` (core retries); after a successful connect, a lost node shows as unavailable entities.
+- SDK: `hub.log(level, message, entry)` strips control characters and truncates to 256; `Problem(hub, entry)` logs `report()` only when the message changes and `clear()` (`Connected again`) only after a reported problem, and swallows publish errors. Plugins log on transitions, never per poll.
+- Error and log texts are fixed, capitalized and secret-free: `Sign-in refused: …`, `Cannot reach …`, `… is rate-limiting requests; …` (HTTP 429 or AWS throttling), `Skipped N thermostats Casona does not support`. mysa logs a poll problem once 3 failures mark entities unavailable.
 - SDK: requests run concurrently; the reply cache never evicts unexpired ids (replies `busy` when full); SIGTERM publishes retained `offline` before disconnecting.
 - Migration 0002 is not reversible by image rollback; restore a backup taken before upgrading.
 - resideo: a small httpx client for Resideo's v2 REST API (`RESIDEO_API` overrides the base URL for the dev fake). Setup takes the user's own consumer key and secret, replies `redirect` to `/oauth2/authorize`, then exchanges the code; entry data is `{key, secret, refresh_token}`.

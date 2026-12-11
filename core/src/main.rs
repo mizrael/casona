@@ -9,6 +9,7 @@ use casona::automations::{Automations, engine};
 use casona::cameras::Cameras;
 use casona::entries::{self, Entries, MasterKey};
 use casona::found::Found;
+use casona::logs::Logs;
 use casona::plugins::Plugins;
 use casona::state::Hub;
 use casona::{api, db, history, mqtt, tls};
@@ -133,11 +134,17 @@ async fn serve(
     history::spawn_retention(pool.clone(), history_days);
     let tls = tls::load(&data.join("tls")).await?;
     let automations = Automations::load(pool.clone()).await?;
+    let logs = Logs::spawn(pool.clone());
     let (dispatcher, dispatcher_rx) = engine::channel();
     let state = match mqtt.mqtt_host {
         None => {
             tracing::warn!("CASONA_MQTT_HOST not set; plugins disabled");
-            AppState::new(pool.clone(), Hub::spawn(vec![dispatcher, writer]), automations)
+            AppState::new(
+                pool.clone(),
+                Hub::spawn_with(vec![dispatcher, writer], vec![logs.devices()]),
+                automations,
+                logs,
+            )
         }
         Some(host) => {
             let key = MasterKey::load(&mqtt.master_key_file)?;
@@ -157,7 +164,7 @@ async fn serve(
             };
             let (found_tx, found_rx) = tokio::sync::mpsc::channel(256);
             let events = mqtt::spawn(config, inputs_tx.clone(), found_tx, out_rx);
-            let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events]);
+            let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events, logs.devices()]);
             let cameras = match mqtt.go2rtc {
                 Some(base) => {
                     let password = std::fs::read_to_string(&mqtt.go2rtc_password_file)
@@ -166,10 +173,18 @@ async fn serve(
                 }
                 None => None,
             };
-            let plugins =
-                Plugins::spawn(hub.clone(), entries.clone(), out, inputs_tx, inputs_rx, cameras.clone()).await?;
+            let plugins = Plugins::spawn(
+                hub.clone(),
+                entries.clone(),
+                out,
+                inputs_tx,
+                inputs_rx,
+                cameras.clone(),
+                logs.clone(),
+            )
+            .await?;
             let found = Found::spawn(pool.clone(), hub.clone(), plugins.clone(), found_rx);
-            AppState::new(pool.clone(), hub, automations)
+            AppState::new(pool.clone(), hub, automations, logs)
                 .with_plugins(plugins, entries)
                 .with_found(found)
                 .with_cameras(cameras)

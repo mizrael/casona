@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 use tokio::sync::{Notify, mpsc, watch};
 use utoipa::ToSchema;
 
+use crate::bucket::Bucket;
 use crate::model::now_ms;
 use crate::plugins::Plugins;
 use crate::state::Hub;
@@ -131,31 +132,6 @@ pub fn parse(payload: &[u8]) -> Option<Sighting> {
         model,
         merge_by_address,
     })
-}
-
-struct Bucket {
-    tokens: f64,
-    at: Instant,
-}
-
-impl Bucket {
-    fn new() -> Self {
-        Bucket {
-            tokens: BURST,
-            at: Instant::now(),
-        }
-    }
-
-    fn take(&mut self, now: Instant) -> bool {
-        self.tokens = (self.tokens + now.duration_since(self.at).as_secs_f64() * PER_SECOND).min(BURST);
-        self.at = now;
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
-            true
-        } else {
-            false
-        }
-    }
 }
 
 pub async fn store(pool: &SqlitePool, s: &Sighting, now: i64) -> sqlx::Result<bool> {
@@ -359,7 +335,7 @@ fn log_drop(counter: &mut u64, what: &str) {
 }
 
 async fn ingest(found: Found, mut rx: mpsc::Receiver<Vec<u8>>) {
-    let mut bucket = Bucket::new();
+    let mut bucket = Bucket::new(BURST, PER_SECOND);
     let (mut limited, mut invalid) = (0u64, 0u64);
     while let Some(payload) = rx.recv().await {
         if !bucket.take(Instant::now()) {
@@ -452,14 +428,6 @@ mod tests {
         assert!(sighting(onvif("Acme")).is_none());
         let tplink = json!({"source": "tplink", "address": "10.0.0.9", "name": "C200", "id": "AA-BB-CC-DD-EE-FF"});
         assert_eq!(sighting(tplink).unwrap().ident, "aabbccddeeff");
-    }
-
-    #[test]
-    fn the_bucket_limits_bursts_and_refills() {
-        let mut b = Bucket::new();
-        let now = b.at;
-        assert_eq!((0..100).filter(|_| b.take(now)).count(), BURST as usize);
-        assert!(b.take(now + Duration::from_secs(1)));
     }
 
     async fn pool() -> (SqlitePool, tempfile::TempDir) {

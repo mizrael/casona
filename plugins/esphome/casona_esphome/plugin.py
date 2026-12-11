@@ -20,7 +20,7 @@ from aioesphomeapi import (
     ReconnectLogic,
     SwitchInfo,
 )
-from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError
+from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError, Problem
 
 from casona_esphome.mapping import entity_keys, to_device, to_entity, to_value
 
@@ -32,6 +32,8 @@ START_TIMEOUT = 10.0
 STATES_TIMEOUT = 5.0
 COMMAND_WINDOW = 5.0
 CLIENT_INFO = "casona"
+CANNOT_REACH = "Cannot reach the node"
+SIGN_IN_REFUSED = "Sign-in refused: set the node up again"
 
 MANIFEST = {
     "version": version("casona-esphome"),
@@ -68,6 +70,12 @@ def _client(data: dict[str, Any]) -> APIClient:
 Publication = Callable[[], Awaitable[None]]
 
 
+def _problem(error: Exception) -> tuple[str, str]:
+    if isinstance(error, InvalidEncryptionKeyAPIError):
+        return "error", SIGN_IN_REFUSED
+    return "warning", CANNOT_REACH
+
+
 class Node:
     def __init__(self, hub: Hub, entry: str, data: dict[str, Any]):
         self.hub = hub
@@ -75,7 +83,11 @@ class Node:
         self.data = data
         self.client = _client(data)
         self.logic = ReconnectLogic(
-            client=self.client, on_connect=self._on_connect, on_disconnect=self._on_disconnect, zeroconf_wake=False
+            client=self.client,
+            on_connect=self._on_connect,
+            on_disconnect=self._on_disconnect,
+            on_connect_error=self._on_connect_error,
+            zeroconf_wake=False,
         )
         self.device: Device | None = None
         self.infos: dict[str, EntityInfo] = {}
@@ -92,6 +104,8 @@ class Node:
         self.states_changed = asyncio.Event()
         self.queue: asyncio.Queue[tuple[Publication, asyncio.Future[None] | None]] = asyncio.Queue()
         self.writer: asyncio.Task[None] | None = None
+        self.problem = Problem(hub, entry)
+        self.error: tuple[str, str] = ("warning", CANNOT_REACH)
 
     async def start(self) -> None:
         self.writer = asyncio.create_task(self._write())
@@ -107,7 +121,7 @@ class Node:
 
     async def snapshot(self, request: str | None) -> None:
         if self.stopped:
-            raise PluginError("entry stopped")
+            raise PluginError("Entry stopped")
         future = asyncio.get_running_loop().create_future()
         self._enqueue(partial(self._snapshot, request), future)
         await future
@@ -115,9 +129,9 @@ class Node:
     def command(self, device: str, entity: str, name: str, request: str) -> None:
         info = self.infos.get(entity)
         if self.device is None or device != self.device.key or info is None:
-            raise PluginError("unknown entity")
+            raise PluginError("Unknown entity")
         if not self.connected:
-            raise PluginError("node unavailable")
+            raise PluginError("The node is unavailable")
         match info, name:
             case SwitchInfo(), "turn_on" | "turn_off":
                 self.client.switch_command(info.key, name == "turn_on", device_id=info.device_id)
@@ -126,7 +140,7 @@ class Node:
             case ButtonInfo(), "press":
                 self.client.button_command(info.key, device_id=info.device_id)
             case _:
-                raise PluginError("unknown command")
+                raise PluginError("Unknown command")
         self.commands[entity] = (request, time.monotonic() + COMMAND_WINDOW)
 
     def _enqueue(self, publication: Publication, future: asyncio.Future[None] | None = None) -> None:
@@ -200,6 +214,13 @@ class Node:
         log.info("entry %s: node connected", self.entry)
         if self.announced:
             self._enqueue(partial(self._snapshot, None))
+            self._enqueue(self.problem.clear)
+
+    async def _on_connect_error(self, error: Exception) -> None:
+        log.info("entry %s: cannot connect (%s)", self.entry, type(error).__name__)
+        self.error = _problem(error)
+        if self.announced:
+            self._enqueue(partial(self.problem.report, *self.error))
 
     async def _on_disconnect(self, expected_disconnect: bool) -> None:
         self.generation += 1
@@ -249,17 +270,17 @@ class EsphomePlugin(Plugin):
                 "encryption_key": str(data["encryption_key"]),
             }
         except (KeyError, TypeError, ValueError):
-            raise PluginError("host and encryption_key are required") from None
+            raise PluginError("Host and encryption key are required") from None
         client = _client(data)
         try:
             async with asyncio.timeout(SETUP_TIMEOUT):
                 await client.connect(login=True, log_errors=False)
                 info = await client.device_info()
         except InvalidEncryptionKeyAPIError:
-            raise PluginError("invalid encryption key") from None
+            raise PluginError("Sign-in refused: wrong encryption key") from None
         except Exception as error:  # noqa: BLE001
             log.info("setup: cannot reach node (%s)", type(error).__name__)
-            raise PluginError("cannot connect to node") from None
+            raise PluginError(CANNOT_REACH) from None
         finally:
             await client.disconnect()
         return Done(title=info.friendly_name or info.name, data=data)
@@ -278,11 +299,11 @@ class EsphomePlugin(Plugin):
             await asyncio.wait_for(node.ready.wait(), START_TIMEOUT)
         async with self.locks[entry]:
             if self.nodes.get(entry) is not node:
-                raise PluginError("start superseded")
+                raise PluginError("Start superseded")
             if node.device is None:
                 if created:
                     await self._stop(entry)
-                raise PluginError("node unreachable")
+                raise PluginError(node.error[1])
             node.announced = True
             await node.snapshot(request)
 
@@ -295,7 +316,7 @@ class EsphomePlugin(Plugin):
     ) -> None:
         node = self.nodes.get(entry)
         if node is None:
-            raise PluginError("entry not started")
+            raise PluginError("Entry not started")
         node.command(device, entity, name, request)
 
     async def _stop(self, entry: str) -> None:

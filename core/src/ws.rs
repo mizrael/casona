@@ -72,6 +72,9 @@ enum ServerMessage<'a> {
         count: usize,
         revision: u64,
     },
+    Logs {
+        revision: u64,
+    },
     Error {
         message: &'a str,
     },
@@ -117,8 +120,18 @@ async fn changed(found: &mut Option<tokio::sync::watch::Receiver<Count>>) -> Cou
     std::future::pending().await
 }
 
+async fn revised(logs: &mut Option<tokio::sync::watch::Receiver<u64>>) -> u64 {
+    if let Some(rx) = logs
+        && rx.changed().await.is_ok()
+    {
+        return *rx.borrow_and_update();
+    }
+    std::future::pending().await
+}
+
 async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
     let credential: Credential = user.credential;
+    let mut logs = (user.user.role == Role::Admin).then(|| state.logs.revision());
     let mut found = match (&state.found, user.user.role) {
         (Some(f), Role::Admin) => Some(f.count()),
         _ => None,
@@ -161,6 +174,11 @@ async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
             },
             Count { count, revision } = changed(&mut found) => {
                 if !send(&mut socket, &ServerMessage::Found { count, revision }).await {
+                    return;
+                }
+            },
+            revision = revised(&mut logs) => {
+                if !send(&mut socket, &ServerMessage::Logs { revision }).await {
                     return;
                 }
             },

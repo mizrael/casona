@@ -69,23 +69,23 @@ def setpoints_change(device: dict[str, Any], data: dict[str, Any]) -> dict[str, 
     can = {"heat": bool(allowed & {"Heat", "EmergencyHeat", "Auto"}), "cool": bool(allowed & {"Cool", "Auto"})}
     given = {k: data[k] for k in ("heat", "cool") if data.get(k) is not None}
     if not given:
-        raise PluginError("no setpoint given")
+        raise PluginError("No setpoint given")
     for which, value in given.items():
         value = _number(value)
         if value is None:
-            raise PluginError(f"invalid {which} setpoint")
+            raise PluginError(f"Invalid {which} setpoint")
         if not can[which]:
-            raise PluginError(f"this thermostat cannot {which}")
+            raise PluginError(f"This thermostat cannot {which}")
         low = _number(device.get(f"min{which.capitalize()}Setpoint"))
         high = _number(device.get(f"max{which.capitalize()}Setpoint"))
         if (low is not None and value < low) or (high is not None and value > high):
-            raise PluginError(f"{which} setpoint out of range")
+            raise PluginError(f"{which.capitalize()} setpoint out of range")
         if value % _step(device):
-            raise PluginError(f"{which} setpoint must be a multiple of {_step(device):g}")
+            raise PluginError(f"{which.capitalize()} setpoint must be a multiple of {_step(device):g}")
         values[f"{which}Setpoint"] = value
     heat, cool = _number(values.get("heatSetpoint")), _number(values.get("coolSetpoint"))
     if values.get("mode") == "Auto" and heat is not None and cool is not None and heat > cool:
-        raise PluginError("heat setpoint above cool setpoint")
+        raise PluginError("Heat setpoint above cool setpoint")
     if values.get("thermostatSetpointStatus") == "NoHold":
         values["thermostatSetpointStatus"] = "TemporaryHold"
     return values
@@ -94,9 +94,9 @@ def setpoints_change(device: dict[str, Any], data: dict[str, Any]) -> dict[str, 
 def mode_change(device: dict[str, Any], mode: Any) -> dict[str, Any]:
     vendor = MODES.get(mode) if isinstance(mode, str) else None
     if vendor is None:
-        raise PluginError("unknown mode")
+        raise PluginError("Unknown mode")
     if vendor not in (device.get("allowedModes") or []):
-        raise PluginError(f"this thermostat cannot use mode {mode}")
+        raise PluginError(f"This thermostat cannot use mode {mode}")
     values = dict(device.get("changeableValues") or {})
     values["mode"] = vendor
     return values

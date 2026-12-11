@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import type { LogLevel } from '../api/client'
+import Icon from '../components/Icon.vue'
+import LogList from '../components/LogList.vue'
+import Seg from '../components/Seg.vue'
+import SettingsHeader from '../components/SettingsHeader.vue'
+import { pluginTitle } from '../integrations'
+import { useLogs } from '../logs'
+
+type Level = LogLevel | 'all'
+
+const LEVELS: { value: Level; label: string; icon: 'list' | 'warn' | 'err' }[] = [
+  { value: 'all', label: 'All', icon: 'list' },
+  { value: 'warning', label: 'Warnings', icon: 'warn' },
+  { value: 'error', label: 'Errors', icon: 'err' },
+]
+
+const route = useRoute()
+const router = useRouter()
+const plugin = computed(() => (typeof route.query.plugin === 'string' ? route.query.plugin : undefined))
+const level = computed<Level>({
+  get: () => (route.query.level === 'warning' || route.query.level === 'error' ? route.query.level : 'all'),
+  set: (value) => router.replace({ query: { ...route.query, level: value === 'all' ? undefined : value } }),
+})
+const { logs, loaded } = useLogs(() => ({
+  plugin: plugin.value,
+  level: level.value === 'all' ? undefined : level.value,
+}))
+</script>
+
+<template>
+  <main class="app narrow">
+    <SettingsHeader />
+    <div class="filters">
+      <span v-if="plugin" class="chip-x">
+        <span :class="['mono', 'xs', plugin]" aria-hidden="true">{{ plugin.charAt(0).toUpperCase() }}</span>{{ pluginTitle(plugin) }}
+        <RouterLink :to="{ name: 'logs', query: { ...route.query, plugin: undefined } }" aria-label="Clear filter"><Icon name="x" /></RouterLink>
+      </span>
+      <Seg v-model="level" :options="LEVELS" label="Level" small />
+    </div>
+    <section v-if="logs.length" class="card"><LogList :logs="logs" :filter="!plugin" /></section>
+    <div v-else-if="loaded" class="empty small" role="img" aria-label="Empty"><Icon name="log" /></div>
+  </main>
+</template>

@@ -4,6 +4,7 @@ import logging
 import math
 import time
 import traceback
+import unicodedata
 import uuid
 from collections.abc import Awaitable
 from dataclasses import asdict, dataclass, field
@@ -14,6 +15,8 @@ log = logging.getLogger("casona_plugin")
 REQUESTS = ("setup", "start", "stop", "command")
 CACHE_SIZE = 1024
 UPDATE_DEADLINE = 600.0
+LOG_LEVELS = ("info", "warning", "error")
+LOG_LENGTH = 256
 
 
 @dataclass
@@ -78,7 +81,7 @@ class Plugin:
     hub: "Hub"
 
     async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Redirect | Done:
-        raise PluginError("setup is not supported")
+        raise PluginError("Setup is not supported")
 
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
         pass
@@ -89,7 +92,7 @@ class Plugin:
     async def command(
         self, entry: str, device: str, entity: str, name: str, data: dict[str, Any], request: str
     ) -> None:
-        raise PluginError("unknown command")
+        raise PluginError("Unknown command")
 
 
 def now_ms() -> int:
@@ -200,6 +203,13 @@ class Hub:
         message = {"entry": entry, "device": device, "entity": entity, "name": name, "data": data}
         await self._publish(self._prefix + "event", encode(_without_none(message)))
 
+    async def log(self, level: str, message: str, entry: str | None = None) -> None:
+        if level not in LOG_LEVELS:
+            raise ValueError(f"unknown log level {level!r}")
+        text = "".join(" " if unicodedata.category(c) == "Cc" else c for c in message)[:LOG_LENGTH]
+        payload = {"level": level, "entry": entry, "message": text}
+        await self._publish(self._prefix + "log", encode(_without_none(payload)))
+
     async def update_entry(self, entry: str, data: dict[str, Any]) -> None:
         request_id = uuid.uuid4().hex
         deadline = now_ms() + int(self.update_deadline * 1000)
@@ -225,8 +235,8 @@ class Hub:
                     continue
                 if reply.get("type") == "ok":
                     return
-                raise PluginError(str(reply.get("message", "entry update failed")))
-            raise PluginError("entry update timed out")
+                raise PluginError(str(reply.get("message", "Entry update failed")))
+            raise PluginError("Entry update timed out")
         finally:
             self._pending.pop(request_id, None)
 
@@ -251,7 +261,7 @@ class Hub:
             del self._replies[expired]
         if len(self._replies) >= CACHE_SIZE:
             log.warning("reply cache full, rejecting %s request %s", kind, request_id)
-            return {"type": "error", "message": "busy"}
+            return {"type": "error", "message": "Busy"}
         future = asyncio.get_running_loop().create_future()
         self._replies[request_id] = (expires, future)
         try:
@@ -290,7 +300,7 @@ class Hub:
             return {"type": "error", "message": str(error)}
         except PublishError as error:
             log.warning("%s request %s failed to publish: %s", kind, request_id, error)
-            return {"type": "error", "message": "publish failed"}
+            return {"type": "error", "message": "Publish failed"}
         except Exception as error:  # noqa: BLE001
             log.error(
                 "%s request failed: %s\n%s",
@@ -298,4 +308,27 @@ class Hub:
                 type(error).__name__,
                 "".join(traceback.format_tb(error.__traceback__)),
             )
-            return {"type": "error", "message": "internal error"}
+            return {"type": "error", "message": "Internal error"}
+
+
+class Problem:
+    def __init__(self, hub: Hub, entry: str):
+        self.hub = hub
+        self.entry = entry
+        self.message: str | None = None
+
+    async def report(self, level: str, message: str) -> None:
+        if message != self.message and await self._log(level, message):
+            self.message = message
+
+    async def clear(self, message: str = "Connected again") -> None:
+        if self.message is not None and await self._log("info", message):
+            self.message = None
+
+    async def _log(self, level: str, message: str) -> bool:
+        try:
+            await self.hub.log(level, message, self.entry)
+        except PublishError as error:
+            log.warning("entry %s: log not sent (%s)", self.entry, error)
+            return False
+        return True

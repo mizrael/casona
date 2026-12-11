@@ -20,7 +20,7 @@ pub struct Config {
 
 pub const MAX_PACKET: u32 = 256 * 1024;
 
-const SUBSCRIPTIONS: [&str; 6] = ["manifest", "status", "devices", "state", "event", "entry/update"];
+const SUBSCRIPTIONS: [&str; 7] = ["manifest", "status", "devices", "state", "event", "entry/update", "log"];
 
 fn filters() -> Vec<Filter> {
     let mut filters: Vec<Filter> = SUBSCRIPTIONS

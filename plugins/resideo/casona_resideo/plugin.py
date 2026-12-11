@@ -9,9 +9,9 @@ from importlib.metadata import version
 from typing import Any, TypeVar
 
 import httpx
-from casona_plugin import Device, Done, Hub, Plugin, PluginError, Redirect
+from casona_plugin import Device, Done, Hub, Plugin, PluginError, Problem, Redirect
 
-from casona_resideo.client import DEFAULT_API, AuthError, Client, ResideoError, Tokens
+from casona_resideo.client import DEFAULT_API, AuthError, Client, ResideoError, Tokens, Unreachable
 from casona_resideo.mapping import available, mode_change, setpoints_change, states, thermostats, to_device
 
 log = logging.getLogger("casona_resideo")
@@ -38,6 +38,20 @@ MANIFEST = {
 T = TypeVar("T")
 
 
+def _problem(error: ResideoError, refused: str, later: str) -> tuple[str, str]:
+    if isinstance(error, AuthError) or error.status in (401, 403):
+        return "error", refused
+    if error.status == 429:
+        return "warning", f"Resideo is rate-limiting requests; {later}"
+    if isinstance(error, Unreachable) or (error.status or 0) >= 500:
+        return "warning", "Cannot reach Resideo"
+    return "warning", "Resideo rejected the request"
+
+
+def _runtime(error: ResideoError) -> tuple[str, str]:
+    return _problem(error, "Sign-in refused: set the account up again", "retrying later")
+
+
 class Account:
     def __init__(self, hub: Hub, entry: str, data: dict[str, Any], client: Client):
         self.hub = hub
@@ -51,6 +65,7 @@ class Account:
         self.devices: dict[str, tuple[str, dict[str, Any]]] = {}
         self.announced: list[Device] | None = None
         self.task: asyncio.Task[None] | None = None
+        self.problem = Problem(hub, entry)
 
     async def access(self, stale: str | None = None) -> str:
         async with self.lock:
@@ -105,8 +120,11 @@ class Account:
                 for key, (_, device) in self.devices.items():
                     with suppress(Exception):
                         await self.publish(key, device, up=False)
+                await self.problem.report(*_runtime(error))
             except Exception as error:  # noqa: BLE001
                 log.warning("entry %s: poll failed (%s)", self.entry, type(error).__name__)
+            else:
+                await self.problem.clear()
 
     async def command(self, device: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
         async with self.writing:
@@ -114,18 +132,21 @@ class Account:
 
     async def _command(self, device: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
         if entity != "thermostat" or device not in self.devices:
-            raise PluginError("unknown entity")
+            raise PluginError("Unknown entity")
         location, current = self.devices[device]
         if name == "set_setpoints":
             values = setpoints_change(current, data)
         elif name == "set_mode":
             values = mode_change(current, data.get("mode"))
         else:
-            raise PluginError("unknown command")
+            raise PluginError("Unknown command")
         try:
             await self.call(lambda access: self.client.change(access, location, device, values))
         except ResideoError as error:
-            raise PluginError(f"Resideo: {error}") from None
+            log.warning("entry %s: command %s failed (%s)", self.entry, name, error)
+            raise PluginError(
+                _problem(error, "Sign-in refused: set the account up again", "try again later")[1]
+            ) from None
         current = {**current, "changeableValues": values}
         self.devices[device] = (location, current)
         await self.publish(device, current, request)
@@ -147,19 +168,21 @@ class ResideoPlugin(Plugin):
     async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Redirect | Done:
         if not isinstance(context, dict):
             if not callback.startswith("https://"):
-                raise PluginError("no callback address")
+                raise PluginError("Casona has no HTTPS address for the sign-in callback")
             key, secret = str(data["consumer_key"]).strip(), str(data["consumer_secret"]).strip()
             url = self.client(key, secret).authorize_url(callback)
             return Redirect(url=url, context={"key": key, "secret": secret, "callback": callback})
         code = data.get("code")
         if not isinstance(code, str) or not code:
-            raise PluginError("sign-in failed")
+            raise PluginError("Sign-in did not finish; try again")
         client = self.client(context["key"], context["secret"])
         try:
             tokens = await client.exchange(code, context["callback"])
             locations = await client.locations(tokens.access)
         except ResideoError as error:
-            raise PluginError(f"Resideo: {error}") from None
+            log.info("setup: sign-in failed (%s)", error)
+            refused = "Sign-in refused: check the consumer key and secret"
+            raise PluginError(_problem(error, refused, "try again later")[1]) from None
         names = [str(loc.get("name")) for loc in locations if loc.get("name")]
         title = (names[0] if names else "Resideo")[:64]
         return Done(
@@ -174,9 +197,10 @@ class ResideoPlugin(Plugin):
         try:
             await account.refresh(request)
         except ResideoError as error:
-            raise PluginError(f"Resideo: {error}") from None
+            log.warning("entry %s: start failed (%s)", entry, error)
+            raise PluginError(_runtime(error)[1]) from None
         if self.accounts.get(entry) is not account:
-            raise PluginError("entry stopped")
+            raise PluginError("Entry stopped")
         if account.task is None:
             account.task = asyncio.create_task(account.run())
 
@@ -192,5 +216,5 @@ class ResideoPlugin(Plugin):
     ) -> None:
         account = self.accounts.get(entry)
         if account is None:
-            raise PluginError("entry not started")
+            raise PluginError("Entry not started")
         await account.command(device, entity, name, data, request)

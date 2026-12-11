@@ -226,3 +226,31 @@ a.choice { color: inherit; }
 .section-ico { color: var(--muted); margin: 8px 0 12px; display: block; }
 .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .found-head { margin-bottom: 18px; }
+.mono.tapo { background: #2d6a8a; } .mono.mysa { background: #c2410c; } .mono.resideo { background: #8a1c3c; } .mono.esphome { background: #3f5a3a; } .mono.core { background: var(--muted); }
+.mono.xs { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
+.top h1 .mono { width: 36px; height: 36px; border-radius: 12px; font-size: 16px; }
+.sdot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.sdot.bad { background: #a3251a; box-shadow: 0 0 0 3px #f6d9d5; }
+.sdot.idle { background: #8f877c; box-shadow: 0 0 0 3px var(--line); }
+.found-card .ico { background: var(--accent-soft); color: var(--accent-ink); }
+.found-card { border: 3px dashed var(--accent); margin-bottom: 16px; }
+.found-card .count { min-width: 32px; height: 32px; padding: 0 8px; border-radius: 99px; background: #a3251a; color: #fff; font-weight: 800; display: grid; place-items: center; }
+.lvl { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--bg); color: var(--muted); }
+.lvl.warning { background: #fbeccc; color: #7a4d00; }
+.lvl.error { background: #f6d9d5; color: #a3251a; }
+.log li { align-items: flex-start; padding: 10px 0; gap: 12px; }
+.log .msg { flex: 1; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.log .msg small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+.log .msg small a { display: flex; gap: 6px; align-items: center; min-height: 32px; text-decoration: underline; }
+.log time { margin-left: 8px; font-size: 14px; padding-top: 2px; }
+.log-head { display: flex; align-items: center; gap: 8px; }
+.log-head .icon-btn { margin-left: auto; }
+.errbox { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 18px; background: #f6d9d5; color: #7d1c13; font-weight: 700; margin-bottom: 18px; overflow-wrap: anywhere; }
+.errbox .icon-btn { margin-left: auto; color: #7d1c13; flex: none; }
+.chip-x { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 8px 0 14px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); font-weight: 700; }
+.chip-x a { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.filters .seg { flex: 1; min-width: 260px; }
+.remove { margin-top: 20px; }
+.name small.where { display: flex; gap: 6px; align-items: center; }
+.log .msg small .i { width: 16px; height: 16px; }

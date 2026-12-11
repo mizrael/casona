@@ -244,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins": {
         parameters: {
             query?: never;
@@ -426,6 +442,16 @@ export interface components {
             plugin: string;
             title: string;
         };
+        EntryInfo: {
+            /** Format: int64 */
+            created_at: number;
+            id: string;
+            plugin: string;
+            status: components["schemas"]["EntryStatus"];
+            title: string;
+        };
+        /** @enum {string} */
+        EntryStatus: "starting" | "ready" | "down";
         Event: {
             cause?: string | null;
             data: Record<string, unknown>;
@@ -467,6 +493,21 @@ export interface components {
         };
         /** @enum {string} */
         Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button";
+        LogEntry: {
+            entry?: string | null;
+            /** Format: int64 */
+            id: number;
+            level: components["schemas"]["LogLevel"];
+            message: string;
+            plugin: string;
+            source: components["schemas"]["LogSource"];
+            /** Format: int64 */
+            time: number;
+        };
+        /** @enum {string} */
+        LogLevel: "info" | "warning" | "error";
+        /** @enum {string} */
+        LogSource: "core" | "plugin";
         Login: {
             name: string;
             password: string;
@@ -980,7 +1021,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Entry"][];
+                    "application/json": components["schemas"]["EntryInfo"][];
                 };
             };
         };
@@ -1105,6 +1146,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_logs: {
+        parameters: {
+            query?: {
+                plugin?: string;
+                entry?: string;
+                level?: "info" | "warning" | "error";
+                since?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first; `level` is the minimum level */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogEntry"][];
+                };
             };
         };
     };

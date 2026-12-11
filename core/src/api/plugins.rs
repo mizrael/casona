@@ -13,10 +13,12 @@ use utoipa_axum::routes;
 
 use crate::app::{AppState, Flow, Redirect};
 use crate::auth::{Admin, random_secret, request_host};
+use crate::contract::LogLevel;
 use crate::contract::Reply;
 use crate::entries::{Entries, Entry};
 use crate::error::{ApiError, ApiResult};
-use crate::plugins::{PluginInfo, Plugins, SetupInput as PluginSetup, compile, https_url};
+use crate::logs::{WITHHELD, clean};
+use crate::plugins::{EntryStatus, PluginInfo, Plugins, RequestError, SetupInput as PluginSetup, compile, https_url};
 
 const FLOW_TTL: Duration = Duration::from_secs(600);
 const MAX_FLOWS: usize = 64;
@@ -153,7 +155,15 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
         host: host.clone(),
         expires: Instant::now() + FLOW_TTL,
     };
-    match plugins.setup(request).await? {
+    let reply = match plugins.setup(request).await {
+        Ok(reply) => reply,
+        Err(RequestError::Timeout) => {
+            state.logs.write(&plugin, None, LogLevel::Error, "Setup: no answer");
+            return Err(ApiError::Timeout);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    match reply {
         Reply::Form { schema, context } => {
             if schema.to_string().len() + context.to_string().len() > MAX_FLOW {
                 return Err(ApiError::Unprocessable("setup form too large".into()));
@@ -194,7 +204,11 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
             plugins.entry_added(entry.clone()).await;
             Ok(Json(SetupStep::Done { entry }))
         }
-        Reply::Error { message } => Err(ApiError::Unprocessable(message)),
+        Reply::Error { message } => {
+            let message = clean(&message).unwrap_or_else(|| WITHHELD.to_owned());
+            state.logs.write(&plugin, None, LogLevel::Error, &message);
+            Err(ApiError::Unprocessable(message))
+        }
         Reply::Ok => Err(ApiError::Unprocessable("unexpected reply".into())),
     }
 }
@@ -323,18 +337,41 @@ async fn setup_callback(State(state): State<AppState>, Query(q): Query<Callback>
         Some(code) => {
             let f = flows.get_mut(&id).ok_or(ApiError::NotFound)?;
             f.redirect = Some(Redirect::Returned(code));
-            Ok(Found303::to(&format!("/plugins/{}/setup?flow={id}", f.plugin)))
+            Ok(Found303::to(&format!("/integrations/{}/setup?flow={id}", f.plugin)))
         }
         None => {
             let f = flows.remove(&id).ok_or(ApiError::NotFound)?;
-            Ok(Found303::to(&format!("/plugins/{}/setup", f.plugin)))
+            Ok(Found303::to(&format!("/integrations/{}/setup", f.plugin)))
         }
     }
 }
 
-#[utoipa::path(get, path = "/entries", tag = "plugins", responses((status = 200, body = Vec<Entry>)))]
-async fn list_entries(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<Entry>>> {
-    Ok(Json(enabled(&state)?.1.list().await?))
+#[derive(Serialize, ToSchema)]
+pub struct EntryInfo {
+    pub id: String,
+    pub plugin: String,
+    pub title: String,
+    pub created_at: i64,
+    pub status: EntryStatus,
+}
+
+#[utoipa::path(get, path = "/entries", tag = "plugins", responses((status = 200, body = Vec<EntryInfo>)))]
+async fn list_entries(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<EntryInfo>>> {
+    let (plugins, entries) = enabled(&state)?;
+    let statuses = plugins.statuses().await;
+    let list = entries
+        .list()
+        .await?
+        .into_iter()
+        .map(|e| EntryInfo {
+            status: statuses.get(&e.id).copied().unwrap_or(EntryStatus::Down),
+            id: e.id,
+            plugin: e.plugin,
+            title: e.title,
+            created_at: e.created_at,
+        })
+        .collect();
+    Ok(Json(list))
 }
 
 #[utoipa::path(delete, path = "/entries/{id}", tag = "plugins", responses((status = 204), (status = 404)))]

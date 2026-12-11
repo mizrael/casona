@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from urllib.parse import parse_qs, urlparse
@@ -7,6 +8,7 @@ import pytest
 from casona_plugin import Done, PluginError, Redirect
 
 from casona_resideo import mapping
+from casona_resideo import plugin as plugin_module
 from casona_resideo.plugin import ResideoPlugin
 
 API = "https://resideo.test"
@@ -47,6 +49,7 @@ class Cloud:
         self.access = "a0"
         self.posts = []
         self.unauthorized_once = False
+        self.locations_status = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -54,7 +57,9 @@ class Cloud:
             assert request.headers["authorization"].startswith("Basic ")
             form = parse_qs(request.content.decode())
             if form["grant_type"] == ["authorization_code"]:
-                assert form["code"] == ["c1"] and form["redirect_uri"] == [CALLBACK]
+                assert form["redirect_uri"] == [CALLBACK]
+                if form["code"] != ["c1"]:
+                    return httpx.Response(400, json={"error": "invalid_grant", "client_id": "ck123"})
             elif form["refresh_token"] != [self.refresh]:
                 return httpx.Response(401)
             n = int(self.refresh[1:]) + 1
@@ -66,6 +71,8 @@ class Cloud:
             self.unauthorized_once = False
             return httpx.Response(401)
         assert request.url.params["apikey"] == "ck123"
+        if path == "/v2/locations" and self.locations_status:
+            return httpx.Response(self.locations_status, text="ck123 cs456 " + self.access)
         if path == "/v2/locations":
             return httpx.Response(200, json=[{"locationID": 7, "name": "Home", "devices": [self.device]}])
         if path == "/v2/devices/thermostats/LCC-00D02D" and request.method == "POST":
@@ -82,6 +89,10 @@ class FakeHub:
         self.updates = []
         self.devices = []
         self.states = {}
+        self.logs = []
+
+    async def log(self, level, message, entry=None):
+        self.logs.append((level, message, entry))
 
     async def update_entry(self, entry, data):
         self.updates.append(data)
@@ -221,3 +232,49 @@ async def test_network_errors_never_log_keys_or_tokens(world, caplog):
         assert secret not in text
     assert hub.states["thermostat"][1] is True
     await plugin.stop("e1")
+
+
+async def test_setup_with_a_wrong_key_or_secret_says_so(world):
+    plugin, _ = world
+    step = await plugin.setup({"consumer_key": "ck123", "consumer_secret": "cs456"}, None, CALLBACK)
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"code": "bad"}, step.context, CALLBACK)
+    assert str(error.value) == "Sign-in refused: check the consumer key and secret"
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, "Sign-in refused: set the account up again"),
+        (429, "Resideo is rate-limiting requests; retrying later"),
+        (503, "Cannot reach Resideo"),
+        (404, "Resideo rejected the request"),
+    ],
+)
+async def test_start_errors_are_fixed_messages(world, status, message):
+    plugin, cloud = world
+    cloud.locations_status = status
+    with pytest.raises(PluginError) as error:
+        await started(plugin, cloud)
+    assert str(error.value) == message
+
+
+async def test_poll_failure_is_logged_once_then_recovery(world, monkeypatch):
+    plugin, cloud = world
+    monkeypatch.setattr(plugin_module, "POLL", 0.001)
+    hub = await started(plugin, cloud)
+    cloud.locations_status = 503
+    await until(lambda: hub.logs and not hub.states["thermostat"][1])
+    await asyncio.sleep(0.05)
+    cloud.locations_status = None
+    await until(lambda: hub.logs[-1][0] == "info")
+    await plugin.stop("e1")
+    assert hub.logs == [("warning", "Cannot reach Resideo", "e1"), ("info", "Connected again", "e1")]
+    for secret in ("ck123", "cs456", cloud.refresh, cloud.access):
+        assert secret not in json.dumps(hub.logs)
+
+
+async def until(condition):
+    async with asyncio.timeout(2):
+        while not condition():
+            await asyncio.sleep(0.005)

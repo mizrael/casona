@@ -4,6 +4,7 @@ use schemars::{JsonSchema, Schema, schema_for};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 
 use crate::model::Kind;
 
@@ -149,6 +150,24 @@ pub struct EventMessage {
     pub data: Value,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LogMessage {
+    pub level: LogLevel,
+    #[serde(default)]
+    pub entry: Option<String>,
+    #[schemars(length(min = 1, max = 256))]
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThermostatMode {
@@ -260,6 +279,7 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("devices", schema_for!(DevicesMessage).to_value()),
         ("state", schema_for!(StateMessage).to_value()),
         ("event", schema_for!(EventMessage).to_value()),
+        ("log", schema_for!(LogMessage).to_value()),
         ("kinds", kinds()),
     ]
 }

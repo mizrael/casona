@@ -10,10 +10,16 @@ TIMEOUT = 8.0
 
 
 class ResideoError(Exception):
-    pass
+    def __init__(self, reason: str, status: int | None = None):
+        super().__init__(reason)
+        self.status = status
 
 
 class AuthError(ResideoError):
+    pass
+
+
+class Unreachable(ResideoError):
     pass
 
 
@@ -78,11 +84,11 @@ class Client:
         try:
             response = await self.http.request(method, self.api + path, timeout=TIMEOUT, **kwargs)
         except httpx.HTTPError as error:
-            raise ResideoError(type(error).__name__) from None
+            raise Unreachable(type(error).__name__) from None
         if response.status_code in auth_error:
-            raise AuthError(f"HTTP {response.status_code}")
+            raise AuthError(f"HTTP {response.status_code}", response.status_code)
         if response.status_code >= 400:
-            raise ResideoError(f"HTTP {response.status_code}")
+            raise ResideoError(f"HTTP {response.status_code}", response.status_code)
         if not response.content:
             return None
         try:

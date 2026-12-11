@@ -2,7 +2,17 @@ import asyncio
 import json
 
 import pytest
-from aioesphomeapi import DeviceInfo, Event, EventInfo, SensorInfo, SensorState, SwitchInfo, SwitchState
+from aioesphomeapi import (
+    DeviceInfo,
+    Event,
+    EventInfo,
+    InvalidEncryptionKeyAPIError,
+    SensorInfo,
+    SensorState,
+    SocketAPIError,
+    SwitchInfo,
+    SwitchState,
+)
 from casona_plugin import Hub, PluginError
 
 import casona_esphome.plugin as plugin_module
@@ -17,11 +27,14 @@ INFOS = [
 REACHABLE = {"host": "node", "encryption_key": "k"}
 SILENT = {"host": "silent", "encryption_key": "k"}
 UNREACHABLE = {"host": "off", "encryption_key": "k"}
+KEY = "c2VjcmV0LWtleS1zZWNyZXQta2V5LXNlY3JldC1rZXk="
+WRONG_KEY = {"host": "node", "encryption_key": KEY}
 
 
 class FakeClient:
     def __init__(self, host, port, password, **kwargs):
         self.host = host
+        self.key = kwargs["noise_psk"]
         self.on_state = None
         self.commands = []
 
@@ -37,6 +50,15 @@ class FakeClient:
     def switch_command(self, key, state, device_id=0):
         self.commands.append((key, state))
 
+    async def connect(self, login, log_errors):
+        if self.key == KEY:
+            raise InvalidEncryptionKeyAPIError(f"bad key {KEY}", "sim-node")
+        if self.host == "off":
+            raise SocketAPIError(f"cannot reach {self.host} with {self.key}")
+
+    async def device_info(self):
+        return DeviceInfo(name="sim-node", friendly_name="Sim node")
+
     async def disconnect(self):
         pass
 
@@ -46,10 +68,13 @@ class FakeLogic:
         self.client = client
         self.on_connect = on_connect
         self.on_disconnect = on_disconnect
+        self.on_connect_error = kwargs["on_connect_error"]
         self.connecting = None
 
     async def start(self):
-        if self.client.host != "off":
+        if self.client.key == KEY:
+            await self.on_connect_error(InvalidEncryptionKeyAPIError(f"bad key {KEY}", "sim-node"))
+        elif self.client.host != "off":
             self.connecting = asyncio.create_task(self.on_connect())
 
     async def stop(self):
@@ -65,6 +90,9 @@ class Recorder:
 
     def states(self):
         return [m for t, m in self.messages if t == "state"]
+
+    def logs(self):
+        return [m for t, m in self.messages if t == "log"]
 
 
 @pytest.fixture
@@ -137,7 +165,7 @@ async def test_disconnect_during_initial_wait_is_not_reported_ready(plugin):
     await node.logic.on_disconnect(False)
     await asyncio.wait_for(node.logic.connecting, 0.05)
     assert not node.ready.is_set()
-    with pytest.raises(PluginError, match="unreachable"):
+    with pytest.raises(PluginError, match="Cannot reach the node"):
         await start
     assert plugin.recorder.messages == []
     assert "e1" not in plugin.nodes
@@ -152,3 +180,31 @@ async def test_stale_start_does_not_stop_newer_node(plugin):
         await stale
     assert plugin.nodes["e1"] is newer
     assert not newer.stopped
+
+
+async def test_wrong_key_is_named_at_setup_and_start_without_the_key(plugin):
+    with pytest.raises(PluginError) as setup_error:
+        await plugin.setup(WRONG_KEY, None, "")
+    assert str(setup_error.value) == "Sign-in refused: wrong encryption key"
+    with pytest.raises(PluginError) as start_error:
+        await plugin.start("e1", WRONG_KEY, "s1")
+    assert str(start_error.value) == "Sign-in refused: set the node up again"
+    with pytest.raises(PluginError) as unreachable:
+        await plugin.setup(UNREACHABLE, None, "")
+    assert str(unreachable.value) == "Cannot reach the node"
+
+
+async def test_lost_node_is_logged_once_then_recovery(plugin):
+    await plugin.start("e1", REACHABLE, "s1")
+    node = plugin.nodes["e1"]
+    await node.logic.on_disconnect(False)
+    for _ in range(3):
+        await node.logic.on_connect_error(SocketAPIError(f"cannot reach node with {KEY}"))
+    await node.logic.on_connect()
+    await settle()
+    assert plugin.recorder.logs() == [
+        {"level": "warning", "entry": "e1", "message": "Cannot reach the node"},
+        {"level": "info", "entry": "e1", "message": "Connected again"},
+    ]
+    assert KEY not in json.dumps(plugin.recorder.messages)
+    await plugin.stop("e1")

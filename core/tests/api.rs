@@ -6,6 +6,7 @@ use axum::http::{Request, StatusCode, header};
 use casona::app::AppState;
 use casona::auth::{self, Role};
 use casona::automations::{Automations, engine};
+use casona::logs::Logs;
 use casona::model::{Device, Entity, Kind, device_id, entity_id};
 use casona::state::{Hub, Update};
 use casona::{api, db, history};
@@ -29,7 +30,7 @@ async fn setup() -> TestHub {
     let (dispatcher, rx) = engine::channel();
     let hub = Hub::spawn(vec![dispatcher, history::spawn_writer(pool.clone()).0]);
     engine::spawn(rx, automations.subscribe(), hub.clone(), None);
-    let state = AppState::new(pool.clone(), hub, automations);
+    let state = AppState::new(pool.clone(), hub, automations, Logs::spawn(pool.clone()));
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
         .await
         .unwrap();
@@ -742,7 +743,8 @@ async fn setup_forms_keep_the_plugin_property_order() {
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
         .await
         .unwrap();
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
@@ -750,7 +752,7 @@ async fn setup_forms_keep_the_plugin_property_order() {
         .unwrap();
     let automations = Automations::load(pool.clone()).await.unwrap();
     let router = api::router(
-        AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries),
+        AppState::new(pool.clone(), hub.clone(), automations, logs).with_plugins(plugins, entries),
         false,
         None,
     );
@@ -832,7 +834,8 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
         .await
         .unwrap();
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
@@ -840,7 +843,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
         .unwrap();
     let automations = Automations::load(pool.clone()).await.unwrap();
     let router = api::router(
-        AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries),
+        AppState::new(pool.clone(), hub.clone(), automations, logs).with_plugins(plugins, entries),
         false,
         None,
     );
@@ -984,7 +987,63 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let (status, body, _) = call(&router, "GET", "/api/v1/entries", Some(&admin), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body[0]["status"], "ready");
     assert!(!body.to_string().contains("\"h\""));
+
+    let r = router.clone();
+    let a = admin.clone();
+    let setup = tokio::spawn(async move {
+        call(
+            &r,
+            "POST",
+            "/api/v1/plugins/esp/setup",
+            Some(&a),
+            Some(json!({"data": {"host": "h2"}})),
+        )
+        .await
+    });
+    let id = next(&mut out).await["id"].as_str().unwrap().to_owned();
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{id}"),
+        json!({"type": "error", "message": "Sign-in refused for alice@example.com"}),
+    ))
+    .await
+    .unwrap();
+    let (status, body, _) = setup.await.unwrap();
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("Message withheld"))
+    );
+
+    auth::create_user(&pool, "bob", "bob-password-12".into(), Role::User)
+        .await
+        .unwrap();
+    let bob = login(&router, "bob", "bob-password-12").await;
+    let (status, _, _) = call(&router, "GET", "/api/v1/logs", Some(&bob), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut messages = Vec::new();
+    for _ in 0..100 {
+        let (status, body, _) = call(
+            &router,
+            "GET",
+            "/api/v1/logs?plugin=esp&level=error",
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        messages = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["message"].as_str().unwrap().to_owned())
+            .collect();
+        if messages.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(messages, ["Message withheld", "Command turn_on failed: relay stuck"]);
 }
 
 #[tokio::test]
@@ -1000,7 +1059,8 @@ async fn found_items_are_admin_only_prefill_setup_and_stay_hidden_once_ignored()
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
         .await
         .unwrap();
     let (found_tx, found_rx) = mpsc::channel(16);
@@ -1013,7 +1073,7 @@ async fn found_items_are_admin_only_prefill_setup_and_stay_hidden_once_ignored()
         .unwrap();
     let automations = Automations::load(pool.clone()).await.unwrap();
     let router = api::router(
-        AppState::new(pool, hub.clone(), automations)
+        AppState::new(pool.clone(), hub.clone(), automations, logs)
             .with_plugins(plugins, entries)
             .with_found(found),
         false,
@@ -1142,14 +1202,15 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
     let (out_tx, mut out) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::channel(64);
-    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None)
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
         .await
         .unwrap();
     auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
         .await
         .unwrap();
     let automations = Automations::load(pool.clone()).await.unwrap();
-    let state = AppState::new(pool, hub.clone(), automations).with_plugins(plugins, entries);
+    let state = AppState::new(pool.clone(), hub.clone(), automations, logs).with_plugins(plugins, entries);
     let router = api::router(state.clone(), false, None);
     let admin = login(&router, "admin", "admin-password-1").await;
     let other = login(&router, "admin", "admin-password-1").await;
@@ -1248,7 +1309,10 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
     let (status, location) = callback(&format!("state={secret}&code=c1")).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let location = location.unwrap();
-    let flow = location.strip_prefix("/plugins/res/setup?flow=").unwrap().to_owned();
+    let flow = location
+        .strip_prefix("/integrations/res/setup?flow=")
+        .unwrap()
+        .to_owned();
     assert_eq!(
         callback(&format!("state={secret}&code=c2")).await.0,
         StatusCode::BAD_REQUEST

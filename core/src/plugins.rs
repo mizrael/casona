@@ -9,10 +9,11 @@ use utoipa::ToSchema;
 
 use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
-    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, Manifest, Reply, SetupRequest, StartRequest,
-    StateMessage, StopRequest, check_command, valid_state,
+    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, Manifest, Reply,
+    SetupRequest, StartRequest, StateMessage, StopRequest, check_command, valid_state,
 };
 use crate::entries::{Entries, Entry};
+use crate::logs::{Logs, clean};
 use crate::model::{Device, Entity, Kind, device_id, entity_id, new_event, now_ms, valid_key};
 use crate::state::{Hub, Update};
 
@@ -29,6 +30,7 @@ const MAX_BUFFERED: usize = 4096;
 const MAX_DEVICES: usize = 1024;
 const MAX_ENTITIES: usize = 256;
 const MAX_TEXT: usize = 256;
+const MAX_LOG_PAYLOAD: usize = 1024;
 const RESERVED_PLUGINS: [&str; 7] = ["core", "state", "device", "command", "plugin", "user", "discovery"];
 
 pub fn valid_plugin_id(id: &str) -> bool {
@@ -80,6 +82,14 @@ pub fn https_url(value: &str) -> bool {
 
 type ReplyTx = oneshot::Sender<Result<Reply, RequestError>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryStatus {
+    Starting,
+    Ready,
+    Down,
+}
+
 pub enum Input {
     Connected,
     Disconnected,
@@ -100,6 +110,7 @@ pub enum Input {
     EntryAdded(Entry),
     EntryRemoved(String),
     List(oneshot::Sender<Vec<PluginInfo>>),
+    Statuses(oneshot::Sender<HashMap<String, EntryStatus>>),
     Online(oneshot::Sender<Vec<String>>),
     Expired(String),
     Retry(String),
@@ -119,6 +130,7 @@ impl Plugins {
         tx: mpsc::Sender<Input>,
         rx: mpsc::Receiver<Input>,
         cameras: Option<Cameras>,
+        logs: Logs,
     ) -> anyhow::Result<Plugins> {
         let known = entries
             .list()
@@ -131,6 +143,7 @@ impl Plugins {
                         plugin: e.plugin,
                         phase: Phase::Idle,
                         host: None,
+                        error: None,
                     },
                 )
             })
@@ -149,6 +162,7 @@ impl Plugins {
             kinds: HashMap::new(),
             cameras,
             stopping: HashSet::new(),
+            logs,
         };
         tokio::spawn(actor.run(rx));
         Ok(Plugins { tx })
@@ -212,6 +226,14 @@ impl Plugins {
         rx.await.unwrap_or_default()
     }
 
+    pub async fn statuses(&self) -> HashMap<String, EntryStatus> {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(Input::Statuses(reply)).await.is_err() {
+            return HashMap::new();
+        }
+        rx.await.unwrap_or_default()
+    }
+
     pub async fn online(&self) -> Vec<String> {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(Input::Online(reply)).await.is_err() {
@@ -244,12 +266,18 @@ struct EntryState {
     plugin: String,
     phase: Phase,
     host: Option<IpAddr>,
+    error: Option<String>,
 }
 
 enum Waiter {
     Start(String),
     Stop(String),
     Reply(ReplyTx),
+    Command {
+        reply: ReplyTx,
+        entry: String,
+        name: String,
+    },
 }
 
 struct Pending {
@@ -271,6 +299,7 @@ struct Actor {
     kinds: HashMap<String, HashMap<String, Kind>>,
     cameras: Option<Cameras>,
     stopping: HashSet<(String, String)>,
+    logs: Logs,
 }
 
 pub fn compile(schema: &Value) -> Result<jsonschema::Validator, String> {
@@ -324,6 +353,7 @@ impl Actor {
                         plugin: plugin.clone(),
                         phase: Phase::Idle,
                         host: None,
+                        error: None,
                     },
                 );
                 if self.plugin_up(&plugin) {
@@ -333,6 +363,21 @@ impl Actor {
             Input::EntryRemoved(id) => self.entry_removed(id).await,
             Input::List(reply) => {
                 let _ = reply.send(self.list());
+            }
+            Input::Statuses(reply) => {
+                let statuses = self
+                    .entries
+                    .iter()
+                    .map(|(id, e)| {
+                        let status = match e.phase {
+                            Phase::Ready => EntryStatus::Ready,
+                            Phase::Starting { .. } if e.error.is_none() => EntryStatus::Starting,
+                            _ => EntryStatus::Down,
+                        };
+                        (id.clone(), status)
+                    })
+                    .collect();
+                let _ = reply.send(statuses);
             }
             Input::Online(reply) => {
                 let online = self.plugins.keys().filter(|p| self.plugin_up(p)).cloned().collect();
@@ -472,7 +517,7 @@ impl Actor {
             p.online = false;
         }
         for (_, pending) in self.pending.drain() {
-            if let Waiter::Reply(tx) = pending.waiter {
+            if let Waiter::Reply(tx) | Waiter::Command { reply: tx, .. } = pending.waiter {
                 let _ = tx.send(Err(RequestError::Timeout));
             }
         }
@@ -523,14 +568,35 @@ impl Actor {
             Waiter::Reply(tx) => {
                 let _ = tx.send(Err(RequestError::Timeout));
             }
+            Waiter::Command { reply, entry, name } => {
+                self.logs.write(
+                    &pending.plugin,
+                    Some(&entry),
+                    LogLevel::Warning,
+                    &format!("Command {name}: no answer"),
+                );
+                let _ = reply.send(Err(RequestError::Timeout));
+            }
             Waiter::Start(entry) => {
                 tracing::warn!(plugin = %pending.plugin, entry, "start timed out");
+                self.start_error(&pending.plugin, &entry, &id, "Start: no answer");
                 self.start_failed(&entry, &id).await;
             }
             Waiter::Stop(entry) => {
                 tracing::warn!(plugin = %pending.plugin, entry, "stop timed out");
                 self.stopping.remove(&(pending.plugin, entry));
             }
+        }
+    }
+
+    fn start_error(&mut self, plugin: &str, entry: &str, request: &str, message: &str) {
+        let Some(state) = self.entries.get_mut(entry) else {
+            return;
+        };
+        let current = matches!(&state.phase, Phase::Starting { request: r, .. } if r == request);
+        if current && state.error.as_deref() != Some(message) {
+            state.error = Some(message.to_owned());
+            self.logs.write(plugin, Some(entry), LogLevel::Error, message);
         }
     }
 
@@ -569,6 +635,7 @@ impl Actor {
             },
             "event" => self.event(&plugin, payload).await,
             "entry/update" => self.entry_update(&plugin, payload).await,
+            "log" => self.log(&plugin, payload),
             _ => {
                 if let Some(id) = suffix.strip_prefix("reply/").filter(|id| valid_request_id(id)) {
                     self.reply(&plugin, id, payload).await;
@@ -614,8 +681,16 @@ impl Actor {
 
     async fn status(&mut self, plugin: &str, payload: &[u8]) {
         let online = payload == b"online";
-        self.plugins.entry(plugin.to_owned()).or_default().online = online;
+        let was = std::mem::replace(&mut self.plugins.entry(plugin.to_owned()).or_default().online, online);
         tracing::info!(plugin, online, "plugin status");
+        if was != online {
+            let (level, text) = if online {
+                (LogLevel::Info, "Online")
+            } else {
+                (LogLevel::Warning, "Offline")
+            };
+            self.logs.write(plugin, None, level, text);
+        }
         let ids: Vec<String> = self
             .entries
             .iter()
@@ -881,37 +956,66 @@ impl Actor {
         if req.expires < now || req.expires > now + 3_600_000 || !valid_request_id(&req.id) {
             return;
         }
-        if payload.len() > MAX_ENTRY_DATA {
-            let reply = Reply::Error {
-                message: "entry data too large".into(),
-            };
-            self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
-            return;
-        }
         let owned = self.entries.get(&req.entry).is_some_and(|e| e.plugin == plugin);
-        if owned
+        let reply = if payload.len() > MAX_ENTRY_DATA {
+            Reply::Error {
+                message: "entry data too large".into(),
+            }
+        } else if owned
             && let Ok(old) = self.store.data(&req.entry).await
             && old.get("host") != req.data.get("host")
         {
-            let reply = Reply::Error {
+            Reply::Error {
                 message: "host cannot change".into(),
-            };
-            self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
-            return;
-        }
-        let reply = match self.store.update(plugin, &req.id, &req.entry, &req.data).await {
-            Ok(true) => Reply::Ok,
-            Ok(false) => Reply::Error {
-                message: "unknown entry".into(),
-            },
-            Err(e) => {
-                tracing::error!(plugin, error = %e, "entry update failed");
-                Reply::Error {
-                    message: "storage failed".into(),
+            }
+        } else {
+            match self.store.update(plugin, &req.id, &req.entry, &req.data).await {
+                Ok(true) => Reply::Ok,
+                Ok(false) => Reply::Error {
+                    message: "unknown entry".into(),
+                },
+                Err(e) => {
+                    tracing::error!(plugin, error = %e, "entry update failed");
+                    Reply::Error {
+                        message: "storage failed".into(),
+                    }
                 }
             }
         };
+        if let Reply::Error { message } = &reply
+            && owned
+        {
+            self.logs.write(
+                plugin,
+                Some(&req.entry),
+                LogLevel::Error,
+                &format!("Saving entry data failed: {message}"),
+            );
+        }
         self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
+    }
+
+    fn log(&mut self, plugin: &str, payload: &[u8]) {
+        let msg = match (payload.len() <= MAX_LOG_PAYLOAD).then(|| serde_json::from_slice::<LogMessage>(payload)) {
+            Some(Ok(msg)) => msg,
+            _ => {
+                tracing::warn!(plugin, "invalid log message");
+                return;
+            }
+        };
+        if msg
+            .entry
+            .as_ref()
+            .is_some_and(|e| !self.entries.get(e).is_some_and(|s| s.plugin == plugin))
+        {
+            tracing::warn!(plugin, "log message for an entry the plugin does not own");
+            return;
+        }
+        let Some(text) = clean(&msg.message) else {
+            tracing::warn!(plugin, "log message rejected");
+            return;
+        };
+        self.logs.write_plugin(plugin, msg.entry.as_deref(), msg.level, &text);
     }
 
     async fn reply(&mut self, plugin: &str, id: &str, payload: &[u8]) {
@@ -928,12 +1032,33 @@ impl Actor {
             Waiter::Reply(tx) => {
                 let _ = tx.send(Ok(reply));
             }
+            Waiter::Command { reply: tx, entry, name } => {
+                let reply = match reply {
+                    Reply::Error { message } => {
+                        let message = clean(&message).unwrap_or_else(|| crate::logs::WITHHELD.to_owned());
+                        self.logs.write(
+                            plugin,
+                            Some(&entry),
+                            LogLevel::Error,
+                            &format!("Command {name} failed: {message}"),
+                        );
+                        Reply::Error { message }
+                    }
+                    other => other,
+                };
+                let _ = tx.send(Ok(reply));
+            }
             Waiter::Stop(entry) => {
                 self.stopping.remove(&(plugin.to_owned(), entry));
             }
             Waiter::Start(entry) => {
                 if reply != Reply::Ok {
                     tracing::warn!(plugin, entry, "start failed");
+                    let text = match &reply {
+                        Reply::Error { message } => clean(message).unwrap_or_else(|| crate::logs::WITHHELD.to_owned()),
+                        _ => "Start failed".to_owned(),
+                    };
+                    self.start_error(plugin, &entry, id, &text);
                     self.start_failed(&entry, id).await;
                     return;
                 }
@@ -947,6 +1072,8 @@ impl Actor {
                         return;
                     }
                 };
+                state.error = None;
+                self.logs.write(plugin, Some(&entry), LogLevel::Info, "Started");
                 tracing::info!(plugin, entry, "entry ready");
                 for msg in buffer {
                     self.apply(plugin, msg).await;
@@ -1018,7 +1145,7 @@ impl Actor {
             entry: device.entry.clone(),
             device: device.key.clone(),
             entity: key,
-            name,
+            name: name.clone(),
             data,
         };
         self.request(
@@ -1027,7 +1154,11 @@ impl Actor {
             id,
             &body,
             COMMAND_TIMEOUT,
-            Waiter::Reply(reply),
+            Waiter::Command {
+                reply,
+                entry: device.entry.clone(),
+                name,
+            },
         );
     }
 
@@ -1070,6 +1201,7 @@ mod tests {
 
     struct Fixture {
         cameras: Cameras,
+        logs: Logs,
         plugins: Plugins,
         hub: Hub,
         out: mpsc::UnboundedReceiver<Outgoing>,
@@ -1080,16 +1212,26 @@ mod tests {
     async fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let pool = crate::db::open(&dir.path().join("t.db")).await.unwrap();
+        let logs = Logs::spawn(pool.clone());
         let entries = Entries::new(pool, MasterKey::from_bytes(&[1; 32]).unwrap());
         let hub = Hub::spawn(vec![]);
         let (tx, out) = mpsc::unbounded_channel();
         let (itx, irx) = mpsc::channel(1024);
         let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw");
-        let plugins = Plugins::spawn(hub.clone(), entries.clone(), tx, itx, irx, Some(cameras.clone()))
-            .await
-            .unwrap();
+        let plugins = Plugins::spawn(
+            hub.clone(),
+            entries.clone(),
+            tx,
+            itx,
+            irx,
+            Some(cameras.clone()),
+            logs.clone(),
+        )
+        .await
+        .unwrap();
         Fixture {
             cameras,
+            logs,
             plugins,
             hub,
             out,
@@ -1171,6 +1313,106 @@ mod tests {
             let relay = entity_id(&device_id(&entry.id, "aa"), "relay");
             (entry, relay)
         }
+    }
+
+    impl Fixture {
+        async fn logged(&self, n: usize) -> Vec<(String, Option<String>, LogLevel, String)> {
+            for _ in 0..100 {
+                let rows = self.logs.list(&crate::logs::Filter::default()).await.unwrap();
+                if rows.len() >= n {
+                    return rows
+                        .into_iter()
+                        .rev()
+                        .map(|l| (l.plugin, l.entry, l.level, l.message))
+                        .collect();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("expected {n} log entries");
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_log_messages_are_checked_and_rate_limited() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        let other = f.entries.create("tapo", "Cam", &json!({})).await.unwrap();
+        f.plugins.entry_added(other.clone()).await;
+        let log = |entry: &str, message: &str| json!({"level": "warning", "entry": entry, "message": message});
+        f.send("hub/plugins/esp/log", log(&entry.id, "Cannot reach the node"))
+            .await;
+        f.send("hub/plugins/esp/log", log(&other.id, "not my entry")).await;
+        f.send("hub/plugins/esp/log", log(&entry.id, "rtsp://admin:pw@cam/1"))
+            .await;
+        f.send(
+            "hub/plugins/esp/log",
+            json!({"level": "info", "message": "x", "extra": 1}),
+        )
+        .await;
+        for i in 0..20 {
+            f.send(
+                "hub/plugins/esp/log",
+                json!({"level": "info", "message": format!("m{i}")}),
+            )
+            .await;
+        }
+        f.settle().await;
+        let rows = f.logged(20).await;
+        let texts: Vec<&str> = rows.iter().map(|r| r.3.as_str()).collect();
+        assert_eq!(texts[..3], ["Online", "Started", "Cannot reach the node"]);
+        assert_eq!(texts.len(), 20, "{texts:?}");
+        assert!(rows.iter().all(|r| !r.3.contains("rtsp") && r.3 != "not my entry"));
+    }
+
+    #[tokio::test]
+    async fn start_and_command_failures_are_logged_once() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        for _ in 0..2 {
+            f.send("hub/plugins/esp/status", json!("online")).await;
+            let (_, start) = f.next().await;
+            let id = start["id"].as_str().unwrap().to_owned();
+            f.send(
+                &format!("hub/plugins/esp/reply/{id}"),
+                json!({"type": "error", "message": "Cannot reach the node"}),
+            )
+            .await;
+        }
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        let (_, start) = f.next().await;
+        let id = start["id"].as_str().unwrap().to_owned();
+        f.send(&format!("hub/plugins/esp/reply/{id}"), json!({"type": "ok"}))
+            .await;
+        f.settle().await;
+        assert_eq!(f.plugins.statuses().await[&entry.id], EntryStatus::Ready);
+
+        let plugins = f.plugins.clone();
+        let call = tokio::spawn(async move {
+            plugins
+                .command(relay, "turn_on".into(), json!({}), "user:1".into(), None, 0)
+                .await
+        });
+        let (_, req) = f.next().await;
+        let id = req["id"].as_str().unwrap().to_owned();
+        f.send(
+            &format!("hub/plugins/esp/reply/{id}"),
+            json!({"type": "error", "message": "Relay stuck"}),
+        )
+        .await;
+        call.await.unwrap().unwrap();
+        let rows = f.logged(5).await;
+        let texts: Vec<(&str, LogLevel)> = rows.iter().map(|r| (r.3.as_str(), r.2)).collect();
+        assert_eq!(
+            texts,
+            [
+                ("Online", LogLevel::Info),
+                ("Started", LogLevel::Info),
+                ("Cannot reach the node", LogLevel::Error),
+                ("Started", LogLevel::Info),
+                ("Command turn_on failed: Relay stuck", LogLevel::Error),
+            ]
+        );
+        assert!(rows[1..].iter().all(|r| r.1.as_deref() == Some(entry.id.as_str())));
     }
 
     #[tokio::test]

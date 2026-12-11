@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any
 
-from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError
+from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem
 from onvif import ONVIFCamera
+from onvif.exceptions import ONVIFAuthError
+from onvif.util import is_auth_error
 from pytapo import Tapo
 
 from casona_tapo import rtsp
@@ -28,6 +30,8 @@ PRIVACY_POLL = 60.0
 RETRY_MIN = 5.0
 RETRY_MAX = 60.0
 CLOUD_USER = "admin"
+SIGN_IN_REFUSED = "Sign-in refused: set the camera up again"
+CANNOT_REACH = "Cannot reach the camera"
 
 _EVENT = {"type": "object", "properties": {}, "additionalProperties": False}
 
@@ -72,6 +76,13 @@ class Info:
     people: bool
 
 
+def refused(error: BaseException) -> bool:
+    return any(
+        isinstance(e, AuthError | ONVIFAuthError) or (isinstance(e, Exception) and is_auth_error(e))
+        for e in (error, error.__cause__)
+    )
+
+
 def _mac(value: Any) -> str | None:
     text = "".join(c for c in str(value or "").lower() if c in "0123456789abcdef")
     return text if len(text) == 12 else None
@@ -106,9 +117,9 @@ async def probe(data: dict[str, Any], subscribe: bool) -> Info:
         await camera.close()
     mac = next((m for i in interfaces or [] if (m := _mac(getattr(getattr(i, "Info", None), "HwAddress", None)))), None)
     if mac is None:
-        raise PluginError("camera did not report its MAC address")
+        raise PluginError("The camera did not report its MAC address")
     if MOTION_TOPIC not in topics:
-        raise PluginError("camera has no ONVIF motion events")
+        raise PluginError("The camera has no ONVIF motion events")
     model = str(getattr(info, "Model", "") or "Camera")[:64]
     manufacturer = str(getattr(info, "Manufacturer", "") or "TP-Link")[:64]
     return Info(mac=mac, model=model, manufacturer=manufacturer, people=PEOPLE_TOPIC in topics)
@@ -144,7 +155,7 @@ def clean(data: Any) -> dict[str, str]:
         if str(ipaddress.ip_address(result["host"])) != result["host"]:
             raise ValueError
     except (KeyError, TypeError, ValueError):
-        raise PluginError("camera IP, account and password are required") from None
+        raise PluginError("Camera IP, account and password are required") from None
     if data.get("cloud_password"):
         result["cloud_password"] = str(data["cloud_password"])
     return result
@@ -163,6 +174,8 @@ class Camera:
         self.private: bool | None = None
         self.announced = False
         self.tasks: list[asyncio.Task[None]] = []
+        self.problem = Problem(hub, entry)
+        self.sign_in = Problem(hub, entry)
 
     @property
     def device(self) -> Device:
@@ -202,16 +215,16 @@ class Camera:
 
     async def command(self, entity: str, name: str, request: str) -> None:
         if entity != "privacy" or name not in ("turn_on", "turn_off"):
-            raise PluginError("unknown command")
+            raise PluginError("Unknown command")
         on = name == "turn_on"
         async with self.tapo_lock:
             if self.tapo is None:
-                raise PluginError("camera unavailable")
+                raise PluginError("The camera is unavailable")
             try:
                 await set_privacy(self.tapo, on)
             except Exception as error:  # noqa: BLE001
                 log.info("entry %s: privacy command failed (%s)", self.entry, type(error).__name__)
-                raise PluginError("camera rejected the command") from None
+                raise PluginError("The camera rejected the command") from None
         self.private = on
         await self._publish("privacy", on, True, request)
 
@@ -231,6 +244,10 @@ class Camera:
                 log.info("entry %s: privacy unavailable (%s)", self.entry, type(error).__name__)
                 self.tapo = None
                 self.private = None
+                if isinstance(error, AuthError):
+                    await self.sign_in.report("error", SIGN_IN_REFUSED)
+            else:
+                await self.sign_in.clear("Signed in again")
 
     async def _poll(self) -> None:
         while True:
@@ -253,12 +270,15 @@ class Camera:
             lost = asyncio.Event()
             camera = _camera(self.data)
             manager = None
+            connected = False
             try:
                 async with asyncio.timeout(ONVIF_TIMEOUT):
                     await camera.update_xaddrs()
                     manager = await camera.create_pullpoint_manager(SUBSCRIPTION, lost.set)
                 service = manager.get_service()
+                connected = True
                 await self._set_online(True)
+                await self.problem.clear()
                 delay = RETRY_MIN
                 while not lost.is_set():
                     result = await service.PullMessages({"MessageLimit": PULL_LIMIT, "Timeout": PULL_TIMEOUT})
@@ -268,6 +288,10 @@ class Camera:
                 raise
             except Exception as error:  # noqa: BLE001
                 log.info("entry %s: event subscription lost (%s)", self.entry, type(error).__name__)
+                if not connected:
+                    await self.problem.report(
+                        *(("error", SIGN_IN_REFUSED) if refused(error) else ("warning", CANNOT_REACH))
+                    )
             finally:
                 if manager is not None:
                     with suppress(Exception):
@@ -303,7 +327,7 @@ class TapoPlugin(Plugin):
             model = str(context.get("model", "Camera"))
             data = clean({**context, "cloud_password": data.get("cloud_password")})
             if "cloud_password" not in data:
-                raise PluginError("cloud password is required")
+                raise PluginError("Cloud password is required")
         else:
             data = clean(data)
             data.pop("cloud_password", None)
@@ -312,11 +336,11 @@ class TapoPlugin(Plugin):
             await login(data)
         except AuthError:
             if "cloud_password" in data:
-                raise PluginError("cloud password rejected") from None
+                raise PluginError("Sign-in refused: wrong Tapo cloud password") from None
             return Form(schema=CLOUD_FORM, context={**data, "model": model})
         except Exception as error:  # noqa: BLE001
             log.info("setup: camera login failed (%s)", type(error).__name__)
-            raise PluginError("cannot sign in to the camera") from None
+            raise PluginError("Cannot sign in to the camera") from None
         return Done(title=f"Tapo {model}", data=data)
 
     async def _check(self, data: dict[str, str]) -> Info:
@@ -326,14 +350,16 @@ class TapoPlugin(Plugin):
             raise
         except Exception as error:  # noqa: BLE001
             log.info("setup: ONVIF check failed (%s)", type(error).__name__)
-            raise PluginError("cannot reach the camera over ONVIF; check the camera account") from None
+            if refused(error):
+                raise PluginError("Sign-in refused: wrong camera account or password") from None
+            raise PluginError("Cannot reach the camera over ONVIF") from None
         try:
             ok = await rtsp.check(data["host"], data["account"], data["password"])
         except Exception as error:  # noqa: BLE001
             log.info("setup: RTSP check failed (%s)", type(error).__name__)
-            raise PluginError("cannot reach the camera stream") from None
+            raise PluginError("Cannot reach the camera stream") from None
         if not ok:
-            raise PluginError("camera stream rejected the camera account")
+            raise PluginError("Sign-in refused: the stream rejected the camera account")
         return info
 
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
@@ -351,7 +377,7 @@ class TapoPlugin(Plugin):
                     raise
                 except Exception as error:  # noqa: BLE001
                     log.info("entry %s: camera unreachable (%s)", entry, type(error).__name__)
-                    raise PluginError("camera unreachable") from None
+                    raise PluginError(SIGN_IN_REFUSED if refused(error) else CANNOT_REACH) from None
                 self.cameras[entry] = camera
             await camera.snapshot(request)
 
@@ -364,7 +390,7 @@ class TapoPlugin(Plugin):
     ) -> None:
         camera = self.cameras.get(entry)
         if camera is None or camera.info is None or camera.info.mac != device:
-            raise PluginError("unknown entity")
+            raise PluginError("Unknown entity")
         await camera.command(entity, name, request)
 
     async def _stop(self, entry: str) -> None:

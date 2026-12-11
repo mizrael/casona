@@ -1,0 +1,10 @@
+# Logs
+
+- `logs.rs` owns the table: `Logs::write` is a sync `try_send` into a 1024-slot queue (drops counted in tracing), so the plugins actor never waits on SQLite. The writer inserts up to 64 rows per transaction and prunes each touched plugin to its newest 500 (`id <= (… OFFSET 500)` on `(plugin, id)`); an hourly task deletes rows older than 7 days. `AUTOINCREMENT` keeps ids monotonic after deletes.
+- `clean()` runs on every stored message: trimmed, 1-256 chars, no control or bidi/zero-width characters, no `rtsp`, no word with text on both sides of `@` (credential URLs, emails), no token-like word of 32+ base64/hex characters. Plugin `log` failing it is dropped; core text that embeds plugin text (setup, start, command errors) falls back to `Message withheld`. Setup and command 422 bodies use the same cleaned text.
+- One token bucket per integration (burst 20, 0.2/s) in `Logs::write` covers every writer, core included, so a plugin can't flood the shared queue through `entry/update` failures or device flaps either; after a drop streak the next accepted entry first writes `N log entries dropped (rate limit)`. Keys are plugin ids (MQTT users) and `core`, so the map stays small.
+- `source` (`core` or `plugin`) is set by core, never by the payload; the UI marks plugin-written entries with a plug icon.
+- Start failures are logged once per distinct message per entry and only for the current start request (retries every 30 s would flood); every successful start logs `Started`, which also refreshes entry status in the UI. `GET /entries` reports `down` while a start error is outstanding.
+- Device availability comes from a best-effort hub subscriber watching `device.changed`: available→unavailable logs a warning; the reverse logs only for devices it saw go down, so core and entry starts don't log every device.
+- Plugin online/offline is logged on change; a broker reconnect logs `Online` again for each plugin.
+- Level is stored as 0/1/2 so the API filters by minimum level with `level >= ?`.

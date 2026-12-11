@@ -9,6 +9,7 @@ use crate::automations::Automations;
 use crate::cameras::Cameras;
 use crate::entries::Entries;
 use crate::found::Found;
+use crate::logs::Logs;
 use crate::plugins::Plugins;
 use crate::state::Hub;
 
@@ -17,6 +18,7 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub hub: Hub,
     pub automations: Automations,
+    pub logs: Logs,
     pub login_limit: Arc<RateLimiter>,
     pub token_limit: Arc<RateLimiter>,
     pub plugins: Option<(Plugins, Entries)>,
@@ -44,11 +46,12 @@ pub enum Redirect {
 }
 
 impl AppState {
-    pub fn new(pool: SqlitePool, hub: Hub, automations: Automations) -> Self {
+    pub fn new(pool: SqlitePool, hub: Hub, automations: Automations, logs: Logs) -> Self {
         AppState {
             pool,
             hub,
             automations,
+            logs,
             login_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             plugins: None,

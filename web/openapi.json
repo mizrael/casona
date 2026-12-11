@@ -413,7 +413,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Entry"
+                    "$ref": "#/components/schemas/EntryInfo"
                   }
                 }
               }
@@ -582,6 +582,79 @@
         "responses": {
           "204": {},
           "404": {}
+        }
+      }
+    },
+    "/logs": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "operationId": "list_logs",
+        "parameters": [
+          {
+            "name": "plugin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first; `level` is the minimum level",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogEntry"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1105,6 +1178,42 @@
           }
         }
       },
+      "EntryInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "plugin",
+          "title",
+          "created_at",
+          "status"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EntryStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EntryStatus": {
+        "type": "string",
+        "enum": [
+          "starting",
+          "ready",
+          "down"
+        ]
+      },
       "Event": {
         "type": "object",
         "required": [
@@ -1279,6 +1388,60 @@
           "thermostat",
           "camera",
           "button"
+        ]
+      },
+      "LogEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "plugin",
+          "source",
+          "level",
+          "message"
+        ],
+        "properties": {
+          "entry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "$ref": "#/components/schemas/LogLevel"
+          },
+          "message": {
+            "type": "string"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/LogSource"
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LogLevel": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning",
+          "error"
+        ]
+      },
+      "LogSource": {
+        "type": "string",
+        "enum": [
+          "core",
+          "plugin"
         ]
       },
       "Login": {
