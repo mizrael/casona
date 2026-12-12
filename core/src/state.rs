@@ -35,6 +35,7 @@ pub enum Update {
         label: Label,
     },
     RoomDeleted(i64),
+    ReplaceLabels(HashMap<String, Label>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -186,6 +187,7 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
         Update::EntryDown { entry } => entry_down(state, &entry),
         Update::Label { device, label } => set_label(state, device, label),
         Update::RoomDeleted(room) => room_deleted(state, room),
+        Update::ReplaceLabels(labels) => replace_labels(state, labels),
         Update::Fire(event) => {
             if event.depth > MAX_DEPTH {
                 tracing::warn!(kind = %event.kind, depth = event.depth, "event chain too deep, dropped");
@@ -223,6 +225,25 @@ fn set_label(state: &mut Snapshot, device: String, label: Label) -> Vec<Event> {
         .map(|(_, e)| e.clone())
         .collect();
     upsert_device(state, current, entities)
+}
+
+fn replace_labels(state: &mut Snapshot, labels: HashMap<String, Label>) -> Vec<Event> {
+    let old = std::mem::replace(&mut state.labels, labels);
+    let changed: Vec<String> = state
+        .devices
+        .keys()
+        .filter(|id| old.get(*id) != state.labels.get(*id))
+        .cloned()
+        .collect();
+    let mut events = Vec::new();
+    for id in changed {
+        let kept = state.labels.get(&id).cloned();
+        events.extend(set_label(state, id.clone(), kept.clone().unwrap_or_default()));
+        if kept.is_none() {
+            state.labels.remove(&id);
+        }
+    }
+    events
 }
 
 fn room_deleted(state: &mut Snapshot, room: i64) -> Vec<Event> {

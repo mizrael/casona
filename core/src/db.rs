@@ -28,6 +28,44 @@ pub async fn backup(pool: &SqlitePool, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn exclusive(path: &Path) -> anyhow::Result<SqlitePool> {
+    let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?.foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    let (mode,): (String,) = sqlx::query_as("PRAGMA journal_mode = DELETE").fetch_one(&pool).await?;
+    anyhow::ensure!(mode == "delete", "{} is in use", path.display());
+    Ok(pool)
+}
+
+pub async fn rollback(db: &Path, snapshot: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(snapshot.is_file(), "{} not found", snapshot.display());
+    let staged = db.with_extension("db.rollback");
+    if staged.exists() {
+        std::fs::remove_file(&staged)?;
+    }
+    std::fs::copy(snapshot, &staged)?;
+    let copy = exclusive(&staged).await?;
+    let (check,): (String,) = sqlx::query_as("PRAGMA integrity_check").fetch_one(&copy).await?;
+    anyhow::ensure!(check == "ok", "{} is damaged", snapshot.display());
+    sqlx::query("DELETE FROM sessions").execute(&copy).await?;
+    copy.close().await;
+    std::fs::File::open(&staged)?.sync_all()?;
+    if db.exists() {
+        exclusive(db)
+            .await
+            .map_err(|e| anyhow::anyhow!("stop core first: {e}"))?
+            .close()
+            .await;
+    }
+    std::fs::rename(&staged, db)?;
+    if let Some(dir) = db.parent() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +151,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
+    async fn rollback_restores_the_snapshot_without_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("casona.db");
+        let pool = open(&live).await.unwrap();
+        sqlx::query("INSERT INTO users (name, password_hash, role, created_at) VALUES ('a', 'x', 'admin', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sessions (hash, user_id, expires_at) VALUES ('s', 1, 9999999999999)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let snapshot = dir.path().join("snap.db");
+        backup(&pool, &snapshot).await.unwrap();
+        sqlx::query("DELETE FROM users").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO users (name, password_hash, role, created_at) VALUES ('b', 'x', 'admin', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        rollback(&live, &snapshot).await.unwrap();
+        let pool = open(&live).await.unwrap();
+        let names: Vec<(String,)> = sqlx::query_as("SELECT name FROM users").fetch_all(&pool).await.unwrap();
+        assert_eq!(names, [("a".to_owned(),)]);
+        let (sessions,): (i64,) = sqlx::query_as("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(sessions, 0);
+    }
+
+    #[tokio::test]
+    async fn rollback_refuses_while_the_database_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("casona.db");
+        let pool = open(&live).await.unwrap();
+        let snapshot = dir.path().join("snap.db");
+        backup(&pool, &snapshot).await.unwrap();
+        assert!(rollback(&live, &snapshot).await.is_err());
+        pool.close().await;
     }
 }

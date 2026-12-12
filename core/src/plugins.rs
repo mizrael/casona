@@ -109,6 +109,7 @@ pub enum Input {
     Setup(SetupInput, ReplyTx),
     EntryAdded(Entry),
     EntryRemoved(String),
+    StopAll(oneshot::Sender<bool>),
     List(oneshot::Sender<Vec<PluginInfo>>),
     Statuses(oneshot::Sender<HashMap<String, EntryStatus>>),
     Online(oneshot::Sender<Vec<String>>),
@@ -165,6 +166,7 @@ impl Plugins {
             stopping: HashSet::new(),
             statuses,
             logs,
+            barrier: None,
         };
         tokio::spawn(actor.run(rx));
         Ok(Plugins { tx })
@@ -218,6 +220,16 @@ impl Plugins {
 
     pub async fn entry_removed(&self, id: String) {
         let _ = self.tx.send(Input::EntryRemoved(id)).await;
+    }
+
+    pub async fn stop_all(&self) -> bool {
+        let (done, rx) = oneshot::channel();
+        if self.tx.send(Input::StopAll(done)).await.is_err() {
+            return false;
+        }
+        tokio::time::timeout(STOP_TIMEOUT + Duration::from_secs(5), rx)
+            .await
+            .is_ok_and(|r| r.unwrap_or(false))
     }
 
     pub async fn list(&self) -> Vec<PluginInfo> {
@@ -289,6 +301,12 @@ struct Pending {
     waiter: Waiter,
 }
 
+struct Barrier {
+    waiting: HashSet<(String, String)>,
+    ok: bool,
+    done: oneshot::Sender<bool>,
+}
+
 struct Actor {
     hub: Hub,
     store: Entries,
@@ -305,6 +323,7 @@ struct Actor {
     stopping: HashSet<(String, String)>,
     statuses: HashMap<String, PluginStatus>,
     logs: Logs,
+    barrier: Option<Barrier>,
 }
 
 pub fn compile(schema: &Value) -> Result<jsonschema::Validator, String> {
@@ -366,6 +385,7 @@ impl Actor {
                 }
             }
             Input::EntryRemoved(id) => self.entry_removed(id).await,
+            Input::StopAll(done) => self.stop_all(done).await,
             Input::List(reply) => {
                 let _ = reply.send(self.list());
             }
@@ -521,14 +541,60 @@ impl Actor {
         for p in self.plugins.values_mut() {
             p.online = false;
         }
-        for (_, pending) in self.pending.drain() {
-            if let Waiter::Reply(tx) | Waiter::Command { reply: tx, .. } = pending.waiter {
-                let _ = tx.send(Err(RequestError::Timeout));
+        for (_, pending) in std::mem::take(&mut self.pending) {
+            match pending.waiter {
+                Waiter::Reply(tx) | Waiter::Command { reply: tx, .. } => {
+                    let _ = tx.send(Err(RequestError::Timeout));
+                }
+                Waiter::Stop(entry) => self.stopped(&pending.plugin, &entry, false),
+                Waiter::Start(_) => {}
             }
         }
         let ids: Vec<String> = self.entries.keys().cloned().collect();
         for id in ids {
             self.entry_down(&id).await;
+        }
+    }
+
+    fn stopped(&mut self, plugin: &str, entry: &str, ok: bool) {
+        let key = (plugin.to_owned(), entry.to_owned());
+        self.stopping.remove(&key);
+        if let Some(barrier) = &mut self.barrier
+            && barrier.waiting.remove(&key)
+        {
+            barrier.ok &= ok;
+            if barrier.waiting.is_empty() {
+                self.finish_barrier();
+            }
+        }
+    }
+
+    fn finish_barrier(&mut self) {
+        if let Some(barrier) = self.barrier.take() {
+            let _ = barrier.done.send(barrier.ok);
+        }
+    }
+
+    async fn stop_all(&mut self, done: oneshot::Sender<bool>) {
+        let ids: Vec<(String, String)> = self
+            .entries
+            .iter()
+            .map(|(id, e)| (id.clone(), e.plugin.clone()))
+            .collect();
+        let mut waiting = HashSet::new();
+        for (id, plugin) in ids {
+            if self.plugin_up(&plugin) {
+                waiting.insert((plugin, id.clone()));
+            }
+            self.entry_removed(id).await;
+        }
+        self.barrier = Some(Barrier {
+            waiting,
+            ok: true,
+            done,
+        });
+        if self.barrier.as_ref().is_some_and(|b| b.waiting.is_empty()) {
+            self.finish_barrier();
         }
     }
 
@@ -603,7 +669,7 @@ impl Actor {
             }
             Waiter::Stop(entry) => {
                 tracing::warn!(plugin = %pending.plugin, entry, "stop timed out");
-                self.stopping.remove(&(pending.plugin, entry));
+                self.stopped(&pending.plugin, &entry, false);
             }
         }
     }
@@ -1035,8 +1101,9 @@ impl Actor {
         let owned = self.entries.get(&req.entry).is_some_and(|e| e.plugin == plugin);
         let reply = if payload.len() > MAX_ENTRY_DATA {
             Reply::error("entry data too large")
-        } else if owned
-            && let Ok(old) = self.store.data(&req.entry).await
+        } else if !owned {
+            Reply::error("unknown entry")
+        } else if let Ok(old) = self.store.data(&req.entry).await
             && old.get("host") != req.data.get("host")
         {
             Reply::error("host cannot change")
@@ -1154,7 +1221,7 @@ impl Actor {
                 let _ = tx.send(Ok(reply));
             }
             Waiter::Stop(entry) => {
-                self.stopping.remove(&(plugin.to_owned(), entry));
+                self.stopped(plugin, &entry, reply == Reply::Ok);
             }
             Waiter::Start(entry) => {
                 if reply != Reply::Ok {

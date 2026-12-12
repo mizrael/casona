@@ -1880,3 +1880,344 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     assert_eq!(&media[..], &[1, 2, 3]);
     assert!(fake.streams.lock().unwrap().contains(&name));
 }
+
+struct BackupHub {
+    state: AppState,
+    router: Router,
+    entries: casona::entries::Entries,
+    dir: tempfile::TempDir,
+}
+
+async fn backup_hub(users: bool) -> BackupHub {
+    use casona::entries::{Entries, MasterKey};
+    use casona::plugins::Plugins;
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let (out_tx, mut out) = mpsc::unbounded_channel();
+    tokio::spawn(async move { while out.recv().await.is_some() {} });
+    let (tx, rx) = mpsc::channel(64);
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx, rx, None, logs.clone())
+        .await
+        .unwrap();
+    if users {
+        auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+            .await
+            .unwrap();
+        auth::create_user(&pool, "bob", "bob-password-12".into(), Role::User)
+            .await
+            .unwrap();
+    }
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let state = AppState::new(pool, hub, automations, logs)
+        .with_plugins(plugins, entries.clone())
+        .with_data(dir.path().to_owned());
+    let router = api::router(state.clone(), false, None);
+    BackupHub {
+        state,
+        router,
+        entries,
+        dir,
+    }
+}
+
+const PASSPHRASE: &str = "copper kettle harbour lamp";
+
+async fn upload(
+    router: &Router,
+    uri: &str,
+    auth: Option<&str>,
+    code: Option<&str>,
+    file: &[u8],
+    passphrase: &str,
+) -> (StatusCode, Value) {
+    use base64::Engine;
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(auth) = auth {
+        req = req.header(header::COOKIE, auth);
+    }
+    if let Some(code) = code {
+        req = req.header("x-casona-setup-code", code);
+    }
+    let body = json!({
+        "file": base64::engine::general_purpose::STANDARD.encode(file),
+        "passphrase": passphrase,
+    });
+    let res = router
+        .clone()
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn export(router: &Router, auth: Option<&str>, passphrase: &str) -> (StatusCode, Vec<u8>, Option<String>) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/backup/export")
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(auth) = auth {
+        req = req.header(header::COOKIE, auth);
+    }
+    let res = router
+        .clone()
+        .oneshot(
+            req.body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let name = res
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .map(|v| v.to_str().unwrap().to_owned());
+    (
+        status,
+        res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        name,
+    )
+}
+
+async fn stored_text(pool: &sqlx::SqlitePool) -> String {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as("SELECT message, details FROM logs")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    format!("{rows:?}")
+}
+
+#[tokio::test]
+async fn export_and_restore_replace_settings_and_end_sessions() {
+    let t = backup_hub(true).await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let entry = t
+        .entries
+        .create("mysa", "Home", &json!({"refresh_token": "s3cret-token"}))
+        .await
+        .unwrap();
+    let (status, room, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/rooms",
+        Some(&admin),
+        Some(json!({"name": "Kitchen", "icon": "kitchen"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, token, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/tokens",
+        Some(&admin),
+        Some(json!({"name": " script "})),
+    )
+    .await;
+    let secret = token["secret"].as_str().unwrap().to_owned();
+
+    assert_eq!(export(&t.router, None, PASSPHRASE).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(export(&t.router, Some(&bob), PASSPHRASE).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        export(&t.router, Some(&admin), "too short").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, file, name) = export(&t.router, Some(&admin), PASSPHRASE).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(name.unwrap().contains(".casona"));
+    assert!(!String::from_utf8_lossy(&file).contains("s3cret"));
+    let (_, last, _) = call(&t.router, "GET", "/api/v1/backup", Some(&admin), None).await;
+    assert!(last["last_export"]["at"].is_i64());
+
+    call(
+        &t.router,
+        "DELETE",
+        &format!("/api/v1/rooms/{}", room["id"]),
+        Some(&admin),
+        None,
+    )
+    .await;
+    call(
+        &t.router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"name": "carol", "password": "carol-password-1", "role": "user"})),
+    )
+    .await;
+    t.entries.delete(&entry.id).await.unwrap();
+
+    let addr = serve(t.router.clone()).await;
+    let mut req = format!("ws://{addr}/api/v1/ws").into_client_request().unwrap();
+    req.headers_mut().insert("cookie", bob.parse().unwrap());
+    req.headers_mut()
+        .insert("origin", format!("https://{addr}").parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    assert_eq!(next_json(&mut ws).await["type"], "snapshot");
+
+    let uri = "/api/v1/backup/inspect";
+    assert_eq!(
+        upload(&t.router, uri, Some(&bob), None, &file, PASSPHRASE).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = upload(&t.router, uri, Some(&admin), None, &file, "copper kettle harbour lamb").await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("Wrong passphrase"))
+    );
+    let (status, body) = upload(&t.router, uri, Some(&admin), None, &file[..file.len() - 1], PASSPHRASE).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("File damaged or not a Casona backup")
+        )
+    );
+    let (status, summary) = upload(&t.router, uri, Some(&admin), None, &file, PASSPHRASE).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        summary["counts"],
+        json!({"users": 2, "tokens": 1, "rooms": 1, "dashboards": 1, "automations": 0, "accounts": 1})
+    );
+
+    let (status, _) = upload(
+        &t.router,
+        "/api/v1/backup/restore",
+        Some(&admin),
+        None,
+        &file,
+        PASSPHRASE,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(_))) => continue,
+                _ => return,
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok());
+    assert_eq!(
+        call(&t.router, "GET", "/api/v1/auth/me", Some(&admin), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let (_, users, _) = call(&t.router, "GET", "/api/v1/users", Some(&admin), None).await;
+    let names: Vec<&str> = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["admin", "bob"]);
+    let (_, rooms, _) = call(&t.router, "GET", "/api/v1/rooms", Some(&admin), None).await;
+    assert_eq!(rooms[0]["name"], "Kitchen");
+    assert_eq!(
+        t.entries.data(&entry.id).await.unwrap(),
+        json!({"refresh_token": "s3cret-token"})
+    );
+    assert_eq!(
+        call(&t.router, "GET", "/api/v1/auth/me", Some(&secret), None).await.0,
+        StatusCode::OK
+    );
+    let snapshots = std::fs::read_dir(t.dir.path().join("snapshots")).unwrap().count();
+    assert_eq!(snapshots, 1);
+
+    let logged = stored_text(&t.state.pool).await;
+    assert!(logged.contains("Settings exported") && logged.contains("Settings restored"));
+    let (hash,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE name = 'admin'")
+        .fetch_one(&t.state.pool)
+        .await
+        .unwrap();
+    let (token_hash,): (String,) = sqlx::query_as("SELECT hash FROM tokens")
+        .fetch_one(&t.state.pool)
+        .await
+        .unwrap();
+    for secret in [PASSPHRASE, "s3cret", &hash, &token_hash] {
+        assert!(!logged.contains(secret));
+        assert!(!summary.to_string().contains(secret));
+    }
+}
+
+#[tokio::test]
+async fn first_run_needs_the_setup_code_and_it_works_once() {
+    let source = backup_hub(true).await;
+    let admin = login(&source.router, "admin", "admin-password-1").await;
+    let (_, file, _) = export(&source.router, Some(&admin), PASSPHRASE).await;
+
+    let t = backup_hub(false).await;
+    let (_, fresh, _) = call(&t.router, "GET", "/api/v1/first-run", None, None).await;
+    assert_eq!(fresh, json!({"fresh": true}));
+    let code = t.state.setup_code.generate();
+    let uri = "/api/v1/backup/inspect";
+    assert_eq!(
+        upload(&t.router, uri, None, None, &file, PASSPHRASE).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        upload(&t.router, uri, None, Some("WRONG-CODE"), &file, PASSPHRASE)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _) = upload(&t.router, uri, None, Some(&code.to_lowercase()), &file, PASSPHRASE).await;
+    assert_eq!(status, StatusCode::OK);
+    let restore = "/api/v1/backup/restore";
+    assert_eq!(
+        upload(&t.router, restore, None, Some(&code), &file, PASSPHRASE).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        upload(&t.router, restore, None, Some(&code), &file, PASSPHRASE).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(!std::fs::exists(t.dir.path().join("snapshots")).unwrap());
+    login(&t.router, "bob", "bob-password-12").await;
+    let (_, fresh, _) = call(&t.router, "GET", "/api/v1/first-run", None, None).await;
+    assert_eq!(fresh, json!({"fresh": false}));
+}
+
+#[tokio::test]
+async fn first_admin_needs_the_setup_code() {
+    let t = backup_hub(false).await;
+    let code = t.state.setup_code.generate();
+    let new_admin = |code: Option<&str>| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/first-run/admin")
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(code) = code {
+            req = req.header("x-casona-setup-code", code);
+        }
+        let req = req
+            .body(Body::from(
+                json!({"name": "alice", "password": "a long password"}).to_string(),
+            ))
+            .unwrap();
+        let router = t.router.clone();
+        async move { router.oneshot(req).await.unwrap().status() }
+    };
+    assert_eq!(new_admin(None).await, StatusCode::FORBIDDEN);
+    assert_eq!(new_admin(Some("0000-0000-0000-0000")).await, StatusCode::FORBIDDEN);
+    assert_eq!(new_admin(Some(&code)).await, StatusCode::CREATED);
+    assert_eq!(new_admin(Some(&code)).await, StatusCode::CONFLICT);
+    login(&t.router, "alice", "a long password").await;
+}

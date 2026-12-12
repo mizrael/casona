@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
@@ -11,6 +11,11 @@ const name = ref('')
 const password = ref('')
 const busy = ref(false)
 const error = ref('')
+
+onMounted(async () => {
+  const { data } = await api.GET('/first-run')
+  if (data?.fresh) router.replace({ name: 'first-run' })
+})
 
 async function submit() {
   busy.value = true

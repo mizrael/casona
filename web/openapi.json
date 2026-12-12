@@ -202,6 +202,155 @@
         }
       }
     },
+    "/backup": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      }
+    },
+    "/backup/export": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "export",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The encrypted settings file",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "429": {}
+        }
+      }
+    },
+    "/backup/inspect": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "inspect",
+        "parameters": [
+          {
+            "name": "x-casona-setup-code",
+            "in": "header",
+            "description": "First run only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inspected"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "409": {},
+          "422": {},
+          "429": {}
+        }
+      }
+    },
+    "/backup/restore": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "x-casona-setup-code",
+            "in": "header",
+            "description": "First run only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Replaced; every session ends"
+          },
+          "400": {},
+          "403": {},
+          "409": {},
+          "422": {},
+          "429": {},
+          "503": {}
+        }
+      }
+    },
     "/dashboards": {
       "get": {
         "tags": [
@@ -704,6 +853,74 @@
           },
           "400": {}
         }
+      }
+    },
+    "/first-run": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "first_run",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstRunStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/first-run/admin": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "first_admin",
+        "parameters": [
+          {
+            "name": "x-casona-setup-code",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAdmin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "409": {},
+          "429": {}
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/found": {
@@ -1365,6 +1582,58 @@
         },
         "additionalProperties": false
       },
+      "BackupStatus": {
+        "type": "object",
+        "properties": {
+          "last_export": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastExport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Counts": {
+        "type": "object",
+        "required": [
+          "users",
+          "tokens",
+          "rooms",
+          "dashboards",
+          "automations",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "automations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "dashboards": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rooms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "users": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "CreatedToken": {
         "allOf": [
           {
@@ -1660,6 +1929,18 @@
           }
         }
       },
+      "ExportRequest": {
+        "type": "object",
+        "required": [
+          "passphrase"
+        ],
+        "properties": {
+          "passphrase": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Fire": {
         "type": "object",
         "required": [
@@ -1671,6 +1952,17 @@
           },
           "type": {
             "type": "string"
+          }
+        }
+      },
+      "FirstRunStatus": {
+        "type": "object",
+        "required": [
+          "fresh"
+        ],
+        "properties": {
+          "fresh": {
+            "type": "boolean"
           }
         }
       },
@@ -1785,6 +2077,26 @@
         },
         "additionalProperties": false
       },
+      "Inspected": {
+        "type": "object",
+        "required": [
+          "created",
+          "version",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/Counts"
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "Kind": {
         "type": "string",
         "enum": [
@@ -1795,6 +2107,22 @@
           "camera",
           "button"
         ]
+      },
+      "LastExport": {
+        "type": "object",
+        "required": [
+          "at",
+          "version"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
       },
       "LogDetail": {
         "allOf": [
@@ -1937,6 +2265,22 @@
             "type": "string"
           }
         }
+      },
+      "NewAdmin": {
+        "type": "object",
+        "required": [
+          "name",
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "NewDashboard": {
         "type": "object",
@@ -2099,6 +2443,23 @@
           "timeout",
           "other"
         ]
+      },
+      "RestoreRequest": {
+        "type": "object",
+        "required": [
+          "file",
+          "passphrase"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "byte"
+          },
+          "passphrase": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Role": {
         "type": "string",

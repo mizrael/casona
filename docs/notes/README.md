@@ -1,9 +1,9 @@
 # Notes
 
 - [state](state.md): state owner task, revisions, subscribers, WebSocket resync
-- [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket)
+- [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket), first-run setup code
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
-- [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, container image, backup, first admin
+- [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, container image, backup, first admin and setup code
 - [plugins](plugins.md): MQTT contract wire format, core plugin actor, entries encryption, approval, esphome mapping, mysa, resideo, tapo plugs and hubs
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
@@ -12,3 +12,4 @@
 - [logs](logs.md): log table bounds, message checks, details sanitizing, related entries, plugin lifecycle, rate limit, what core logs
 - [dependencies](dependencies.md): latest-versions rule and holds, dependency bar and PR evidence, Dependabot, locks and hashes, image digests, action SHAs, CI audits
 - [cameras](cameras.md): tapo plugin, stream URL checks, go2rtc registration, stream WebSocket relay, MSE player, sim camera
+- [backup](backup.md): settings file format, key derivation, sections, validation, restore order, settings gate, snapshots and rollback

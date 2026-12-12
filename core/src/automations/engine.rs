@@ -108,16 +108,17 @@ impl Dispatcher {
         tokio::pin!(timer);
         loop {
             tokio::select! {
-                envelope = events.recv() => match envelope {
-                    Some(envelope) => self.envelope(&envelope),
-                    None => break,
-                },
+                biased;
                 changed = index.changed() => match changed {
                     Ok(()) => {
                         let next = index.borrow_and_update().clone();
                         self.reload(next);
                     }
                     Err(_) => break,
+                },
+                envelope = events.recv() => match envelope {
+                    Some(envelope) => self.envelope(&envelope),
+                    None => break,
                 },
                 () = &mut timer, if !self.index.by_minute.is_empty() => {
                     self.tick();

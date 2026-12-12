@@ -2,6 +2,7 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod automations;
+pub mod backup;
 pub mod bucket;
 pub mod cameras;
 pub mod contract;

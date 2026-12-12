@@ -7,9 +7,11 @@ Self-hosted home automation hub: Rust core, Vue UI, MQTT plugins. Connecting dev
 ```sh
 cd deploy
 ./init.sh
-echo "<admin password>" | docker compose run --rm -T core user add admin --admin
 docker compose up -d
+docker compose logs core | grep "setup code"
 ```
+
+Open https://localhost:8443 and create the admin, or restore a settings backup, with that one-time setup code (or `echo "<admin password>" | docker compose run --rm -T core user add admin --admin`).
 
 The built-in plugins and the `discovery` container start with the stack. Found devices show on the Plugins screen; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`. Mysa thermostats are added from the Plugins screen with the Mysa app's email and password. After upgrading, run `./init.sh` again to create users for new built-in plugins, then `docker compose kill -s HUP mosquitto`.
 

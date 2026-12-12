@@ -15,10 +15,10 @@ use crate::model::Kind;
 use crate::state::Snapshot;
 
 pub const HOME: i64 = 1;
-const MAX_DASHBOARDS: i64 = 5;
-const MAX_WIDGETS: i64 = 24;
-const MAX_NAME: usize = 40;
-const MAX_TITLE: usize = 40;
+pub const MAX_DASHBOARDS: i64 = 5;
+pub const MAX_WIDGETS: i64 = 24;
+pub const MAX_NAME: usize = 40;
+pub const MAX_TITLE: usize = 40;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -98,19 +98,17 @@ fn allowed(kind: WidgetType) -> (&'static [Kind], usize) {
     }
 }
 
-pub fn check_sources(kind: WidgetType, sources: &Sources, hub: &Snapshot) -> Result<(), String> {
+pub fn check_shape(kind: WidgetType, sources: &Sources) -> Result<(), String> {
     if kind == WidgetType::Group {
         return match (&sources.device, sources.room, sources.entities.is_empty()) {
-            (Some(device), None, true) if hub.devices.contains_key(device) => Ok(()),
-            (Some(_), None, true) => Err("device: unknown".into()),
-            (None, Some(_), true) => Ok(()),
+            (Some(_), None, true) | (None, Some(_), true) => Ok(()),
             _ => Err("group: one device or one room".into()),
         };
     }
     if sources.device.is_some() || sources.room.is_some() {
         return Err("only a group takes a device or a room".into());
     }
-    let (kinds, max) = allowed(kind);
+    let (_, max) = allowed(kind);
     let count = sources.entities.len();
     if count == 0 || count > max {
         return Err(format!("entities: 1 to {max}"));
@@ -119,6 +117,19 @@ pub fn check_sources(kind: WidgetType, sources: &Sources, hub: &Snapshot) -> Res
         if sources.entities[..i].contains(id) {
             return Err("entities: listed twice".into());
         }
+    }
+    Ok(())
+}
+
+pub fn check_sources(kind: WidgetType, sources: &Sources, hub: &Snapshot) -> Result<(), String> {
+    check_shape(kind, sources)?;
+    if let Some(device) = &sources.device
+        && !hub.devices.contains_key(device)
+    {
+        return Err("device: unknown".into());
+    }
+    let (kinds, _) = allowed(kind);
+    for id in &sources.entities {
         match hub.entities.get(id) {
             Some(e) if kinds.contains(&e.kind) => {}
             Some(_) => return Err("entities: wrong kind for this widget".into()),

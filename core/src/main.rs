@@ -40,6 +40,9 @@ enum Command {
     Backup {
         file: PathBuf,
     },
+    Rollback {
+        snapshot: PathBuf,
+    },
     User {
         #[command(subcommand)]
         command: UserCommand,
@@ -87,6 +90,11 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let cli = Cli::parse();
+    if let Some(Command::Rollback { snapshot }) = &cli.command {
+        db::rollback(&cli.data.join("casona.db"), snapshot).await?;
+        println!("restored {}; start core again", snapshot.display());
+        return Ok(());
+    }
     let pool = db::open(&cli.data.join("casona.db")).await?;
     let command = match cli.command {
         Some(command) => command,
@@ -101,6 +109,7 @@ async fn main() -> anyhow::Result<()> {
             web,
             mqtt,
         } => serve(cli.data, pool, listen, history_days, web, mqtt).await,
+        Command::Rollback { .. } => Ok(()),
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
             println!("backup written to {}", file.display());
@@ -196,6 +205,11 @@ async fn serve(
                 .with_cameras(cameras)
         }
     };
+    let state = state.with_data(data.clone());
+    if !auth::has_users(&pool).await.map_err(|e| anyhow::anyhow!("{e}"))? {
+        let code = state.setup_code.generate();
+        tracing::warn!("no users yet; first-run setup code: {code}");
+    }
     api::devices::load_labels(&pool, &state.hub).await?;
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());
     engine::spawn(

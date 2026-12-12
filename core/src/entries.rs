@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use utoipa::ToSchema;
 
 use crate::model::now_ms;
@@ -97,15 +97,41 @@ impl Entries {
             title: title.to_owned(),
             created_at: now_ms(),
         };
+        self.insert(&mut *self.pool.acquire().await?, &entry, data).await?;
+        Ok(entry)
+    }
+
+    pub async fn insert(&self, conn: &mut SqliteConnection, entry: &Entry, data: &Value) -> anyhow::Result<()> {
         sqlx::query("INSERT INTO entries (id, plugin, title, data, created_at) VALUES (?, ?, ?, ?, ?)")
             .bind(&entry.id)
             .bind(&entry.plugin)
             .bind(&entry.title)
             .bind(self.key.seal(&aad(&entry.plugin, &entry.id), data)?)
             .bind(entry.created_at)
-            .execute(&self.pool)
+            .execute(conn)
             .await?;
-        Ok(entry)
+        Ok(())
+    }
+
+    pub async fn read_all(&self, conn: &mut SqliteConnection) -> anyhow::Result<Vec<(Entry, Value)>> {
+        let rows: Vec<(String, String, String, i64, Vec<u8>)> =
+            sqlx::query_as("SELECT id, plugin, title, created_at, data FROM entries ORDER BY created_at")
+                .fetch_all(conn)
+                .await?;
+        rows.into_iter()
+            .map(|(id, plugin, title, created_at, sealed)| {
+                let data = self.key.open(&aad(&plugin, &id), &sealed)?;
+                Ok((
+                    Entry {
+                        id,
+                        plugin,
+                        title,
+                        created_at,
+                    },
+                    data,
+                ))
+            })
+            .collect()
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<Entry>> {

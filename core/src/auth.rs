@@ -89,13 +89,83 @@ pub fn valid_password(password: &str) -> bool {
     password.chars().count() >= 12 && password.len() <= 1024
 }
 
-pub async fn create_user(pool: &SqlitePool, name: &str, password: String, role: Role) -> ApiResult<User> {
+fn check_new_user(name: &str, password: &str) -> ApiResult<()> {
     if name.is_empty() || name.len() > 64 {
         return Err(ApiError::BadRequest("name must be 1-64 characters".into()));
     }
-    if !valid_password(&password) {
+    if !valid_password(password) {
         return Err(ApiError::BadRequest("password must be at least 12 characters".into()));
     }
+    Ok(())
+}
+
+pub async fn has_users(pool: &SqlitePool) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users)")
+        .fetch_one(pool)
+        .await?)
+}
+
+pub async fn create_first_admin(pool: &SqlitePool, name: &str, password: String) -> ApiResult<Option<User>> {
+    check_new_user(name, &password)?;
+    let hash = hash_password(password).await?;
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO users (name, password_hash, role, created_at) \
+         SELECT ?, ?, 'admin', ? WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id",
+    )
+    .bind(name)
+    .bind(hash)
+    .bind(now_ms())
+    .fetch_optional(pool)
+    .await?;
+    Ok(id.map(|id| User {
+        id,
+        name: name.to_owned(),
+        role: Role::Admin,
+    }))
+}
+
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+#[derive(Default)]
+pub struct SetupCode(Mutex<Option<String>>);
+
+fn normalize_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| !matches!(c, '-' | ' '))
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+impl SetupCode {
+    pub fn generate(&self) -> String {
+        let raw: String = rand::random::<[u8; 16]>()
+            .iter()
+            .map(|b| CODE_ALPHABET[(b & 31) as usize] as char)
+            .collect();
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(digest(&raw));
+        raw.as_bytes()
+            .chunks(4)
+            .map(|c| String::from_utf8_lossy(c).into_owned())
+            .collect::<Vec<_>>()
+            .join("-")
+    }
+
+    pub fn matches(&self, input: &str) -> bool {
+        let given = digest(&normalize_code(input));
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            .is_some_and(|stored| stored == given)
+    }
+
+    pub fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+pub async fn create_user(pool: &SqlitePool, name: &str, password: String, role: Role) -> ApiResult<User> {
+    check_new_user(name, &password)?;
     let hash = hash_password(password).await?;
     let id = sqlx::query("INSERT INTO users (name, password_hash, role, created_at) VALUES (?, ?, ?, ?)")
         .bind(name)
@@ -324,6 +394,13 @@ pub struct AuthUser {
     pub credential: Credential,
 }
 
+pub async fn current_user(pool: &SqlitePool, credential: &Credential) -> ApiResult<Option<User>> {
+    match credential {
+        Credential::Session(s) => user_by_session(pool, s).await,
+        Credential::Token(t) => user_by_token(pool, t).await,
+    }
+}
+
 pub async fn still_valid(pool: &SqlitePool, credential: &Credential) -> bool {
     let found = match credential {
         Credential::Session(s) => user_by_session(pool, s).await,
@@ -377,6 +454,31 @@ impl FromRequestParts<AppState> for AuthUser {
             user,
             credential: Credential::Session(session),
         })
+    }
+}
+
+pub const SETUP_CODE_HEADER: &str = "x-casona-setup-code";
+
+pub struct FirstRun;
+
+impl FromRequestParts<AppState> for FirstRun {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if has_users(&state.pool).await? {
+            return Err(ApiError::Conflict("already set up".into()));
+        }
+        let ip = client_ip(parts);
+        if !state.backup_limit.attempt(ip) {
+            return Err(ApiError::TooManyRequests);
+        }
+        let code = parts.headers.get(SETUP_CODE_HEADER).and_then(|v| v.to_str().ok());
+        if !code.is_some_and(|c| state.setup_code.matches(c)) {
+            tracing::info!(%ip, "wrong setup code");
+            return Err(ApiError::Forbidden);
+        }
+        state.backup_limit.succeed(ip);
+        Ok(FirstRun)
     }
 }
 

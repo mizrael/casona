@@ -6,8 +6,9 @@
 - Phones and other machines: install `$(mkcert -CAROOT)/rootCA.pem` (iOS: AirDrop it, install the profile, then enable it in Settings > General > About > Certificate Trust Settings; Android: Settings > Security > Install a certificate > CA). Pass the name or IP they use, e.g. `local-cert.sh --force casona.local 192.168.1.10`. For a stack on another host, run the script there and trust that host's `rootCA.pem` on each client.
 - rustls uses aws-lc-rs: ring is deprecated in rustls 0.23.
 - Image: static musl build on `distroless/static:nonroot`, uid 65532; `/data` is pre-owned so the named volume is writable.
-- First admin: `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.
-- Backup: `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
+- First admin: open the web app and use the setup code from `docker compose logs core`, or `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.
+- Backup: settings export from the web app (see backup.md), or a full DB copy with `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
+- Undo a restore: `docker compose stop core && docker compose run --rm core rollback /data/snapshots/pre-restore-<ms>.db && docker compose start core`.
 - MQTT: `deploy/init.sh` once; core reads `CASONA_MQTT_HOST` and the secrets `mqtt_core_password` and `master_key`. Without `CASONA_MQTT_HOST` plugins are disabled.
 - `TZ` (IANA name, default UTC) sets the zone for automation times.
 - Image builds from the repo root (`docker build -f core/Dockerfile .`): a node stage builds `web/` into `/web`.

@@ -282,9 +282,10 @@ pub async fn upgrade(
         .try_acquire_owned()
         .map_err(|_| ApiError::Unavailable("too many camera streams".into()))?;
     let pool = state.pool.clone();
-    Ok(ws
-        .max_message_size(4 * 1024)
-        .on_upgrade(move |socket| relay(socket, cameras, entity, pool, user.credential, permit)))
+    let epoch = state.epoch.subscribe();
+    Ok(ws.max_message_size(4 * 1024).on_upgrade(move |socket| {
+        crate::app::until_restore(epoch, relay(socket, cameras, entity, pool, user.credential, permit))
+    }))
 }
 
 type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;

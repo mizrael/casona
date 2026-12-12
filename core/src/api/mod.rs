@@ -1,27 +1,30 @@
 mod auth;
 mod automations;
+mod backup;
 pub mod dashboards;
 pub mod devices;
 mod events;
 mod found;
 mod logs;
 mod plugins;
-mod rooms;
+pub(crate) mod rooms;
 mod users;
 
 use std::path::Path;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::Request;
+use axum::body::Body;
+use axum::extract::{Request, State};
 use axum::http::HeaderValue;
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
     X_FRAME_OPTIONS,
 };
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use http_body_util::{BodyExt, Limited};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
@@ -31,6 +34,9 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::app::AppState;
 use crate::auth::SESSION_COOKIE;
 use crate::error::ApiError;
+
+const MAX_BODY: usize = 2 * 1024 * 1024;
+const BODY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(OpenApi)]
 #[openapi(
@@ -65,6 +71,7 @@ fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(auth::router())
         .merge(automations::router())
+        .merge(backup::router())
         .merge(dashboards::router())
         .merge(devices::router())
         .merge(events::router())
@@ -82,6 +89,7 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
         .route("/cameras/{entity}/stream", get(crate::cameras::upgrade))
         .route("/openapi.json", get(move || async move { Json(doc) }))
         .fallback(|| async { ApiError::NotFound })
+        .layer(middleware::from_fn_with_state(state.clone(), settings_gate))
         .layer(middleware::from_fn(crate::auth::require_same_origin));
     let router = Router::new().nest("/api/v1", api);
     let router = match web {
@@ -105,6 +113,21 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
     } else {
         router
     }
+}
+
+async fn settings_gate(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    if path.ends_with("/backup/restore") || path.ends_with("/backup/inspect") {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let body = match tokio::time::timeout(BODY_DEADLINE, Limited::new(body, MAX_BODY).collect()).await {
+        Ok(Ok(collected)) => collected.to_bytes(),
+        Ok(Err(_)) => return ApiError::BadRequest("request too large".into()).into_response(),
+        Err(_) => return ApiError::BadRequest("request too slow".into()).into_response(),
+    };
+    let _guard = state.gate.clone().read_owned().await;
+    next.run(Request::from_parts(parts, Body::from(body))).await
 }
 
 async fn cache_control(req: Request, next: Next) -> Response {

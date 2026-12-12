@@ -93,9 +93,10 @@ pub async fn upgrade(
     if user.via_cookie() && !auth::same_origin(&headers, &uri) {
         return Err(ApiError::Forbidden);
     }
+    let epoch = state.epoch.subscribe();
     Ok(ws
         .max_message_size(64 * 1024)
-        .on_upgrade(move |socket| session(socket, state, user)))
+        .on_upgrade(move |socket| crate::app::until_restore(epoch, session(socket, state, user))))
 }
 
 async fn send(socket: &mut WebSocket, message: &ServerMessage<'_>) -> bool {

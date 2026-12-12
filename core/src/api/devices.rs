@@ -123,14 +123,12 @@ pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
     let rows: Vec<(String, Option<String>, Option<i64>)> = sqlx::query_as("SELECT id, name, room FROM device_labels")
         .fetch_all(pool)
         .await?;
-    for (device, name, room) in rows {
-        hub.send(Update::Label {
-            device,
-            label: Label { name, room },
-        })
-        .await?;
-    }
-    Ok(())
+    hub.send(Update::ReplaceLabels(
+        rows.into_iter()
+            .map(|(device, name, room)| (device, Label { name, room }))
+            .collect(),
+    ))
+    .await
 }
 
 #[utoipa::path(get, path = "/entities", tag = "entities", responses((status = 200, body = Vec<Entity>)))]

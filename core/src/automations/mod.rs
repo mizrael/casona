@@ -104,6 +104,20 @@ impl Automations {
         Ok(removed || done.rows_affected() > 0)
     }
 
+    pub fn suspend(&self) {
+        self.index.send_replace(Arc::new(Index::build(std::iter::empty())));
+    }
+
+    pub async fn resume(&self) {
+        self.publish(&*self.entries.lock().await);
+    }
+
+    pub async fn replace(&self, all: Vec<(String, AutomationBody, Arc<Automation>)>) {
+        let mut entries = self.entries.lock().await;
+        *entries = all.into_iter().map(|(id, b, a)| (id, (b, a))).collect();
+        self.publish(&entries);
+    }
+
     fn publish(&self, entries: &Entries) {
         self.index.send_replace(Arc::new(Index::build(
             entries.values().filter(|(b, _)| b.enabled).map(|(_, a)| a),

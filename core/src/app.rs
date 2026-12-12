@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 
-use crate::auth::RateLimiter;
+use crate::auth::{RateLimiter, SetupCode};
 use crate::automations::Automations;
 use crate::cameras::Cameras;
 use crate::entries::Entries;
@@ -26,6 +27,12 @@ pub struct AppState {
     pub cameras: Option<Cameras>,
     pub flows: Arc<Mutex<HashMap<String, Flow>>>,
     pub layout: Arc<Layout>,
+    pub gate: Arc<tokio::sync::RwLock<()>>,
+    pub epoch: Arc<tokio::sync::watch::Sender<u64>>,
+    pub setup_code: Arc<SetupCode>,
+    pub backup_limit: Arc<RateLimiter>,
+    pub backup_slot: Arc<tokio::sync::Semaphore>,
+    pub data: Option<PathBuf>,
 }
 
 pub struct Layout {
@@ -53,6 +60,19 @@ impl Layout {
 
     pub fn revision(&self) -> tokio::sync::watch::Receiver<u64> {
         self.revision.subscribe()
+    }
+}
+
+pub async fn until_restore(mut epoch: tokio::sync::watch::Receiver<u64>, task: impl Future<Output = ()>) {
+    let restored = async move {
+        if epoch.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = restored => {}
+        () = task => {}
     }
 }
 
@@ -87,7 +107,18 @@ impl AppState {
             cameras: None,
             flows: Arc::default(),
             layout: Arc::default(),
+            gate: Arc::default(),
+            epoch: Arc::new(tokio::sync::watch::Sender::new(0)),
+            setup_code: Arc::default(),
+            backup_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
+            backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+            data: None,
         }
+    }
+
+    pub fn with_data(mut self, data: PathBuf) -> Self {
+        self.data = Some(data);
+        self
     }
 
     pub fn with_plugins(mut self, plugins: Plugins, entries: Entries) -> Self {

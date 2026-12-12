@@ -25,7 +25,7 @@ pub struct Login {
     pub password: String,
 }
 
-fn cookie(value: &str, max_age: u64) -> HeaderValue {
+pub(super) fn cookie(value: &str, max_age: u64) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "{SESSION_COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={max_age}"
     ))
