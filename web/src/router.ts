@@ -43,6 +43,8 @@ export const router = createRouter({
     { path: '/settings/system/backup/export', name: 'backup-export', component: () => import('./views/Export.vue'), meta: { title: 'Export', admin: true } },
     { path: '/settings/system/backup/restore', name: 'backup-restore', component: () => import('./views/Restore.vue'), meta: { title: 'Restore', admin: true } },
     { path: '/settings/logs/:id(\\d+)', name: 'log', component: () => import('./views/LogEntry.vue'), meta: { title: 'Log entry', admin: true } },
+    { path: '/settings/address', name: 'address', component: () => import('./views/AddressStatus.vue'), meta: { title: 'Secure address', admin: true } },
+    { path: '/settings/address/setup', name: 'address-setup', component: () => import('./views/AddressWizard.vue'), meta: { title: 'Secure address', admin: true } },
     { path: '/settings/tokens/new', name: 'token-new', component: () => import('./views/TokenNew.vue'), meta: { title: 'New API token', admin: true } },
     { path: '/:rest(.*)*', redirect: '/' },
   ],

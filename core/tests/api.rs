@@ -2221,3 +2221,167 @@ async fn first_admin_needs_the_setup_code() {
     assert_eq!(new_admin(Some(&code)).await, StatusCode::CONFLICT);
     login(&t.router, "alice", "a long password").await;
 }
+
+struct FakeDns;
+
+impl casona::address::Records for FakeDns {
+    fn update<'a>(
+        &'a self,
+        name: &'a str,
+        _: &'a casona::address::Token,
+        _: casona::address::Change<'a>,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), casona::address::RecordError>> {
+        Box::pin(async move {
+            match name {
+                "refused" => Err(casona::address::RecordError::Refused),
+                _ => Ok(()),
+            }
+        })
+    }
+}
+
+struct FakeAcme;
+
+impl casona::address::Issuer for FakeAcme {
+    fn issue<'a>(
+        &'a self,
+        host: &'a str,
+        _: casona::address::Challenge<'a>,
+    ) -> futures_util::future::BoxFuture<'a, anyhow::Result<casona::address::Issued>> {
+        Box::pin(async move {
+            let key = rcgen::KeyPair::generate()?;
+            let mut params = rcgen::CertificateParams::new(vec![host.to_owned()])?;
+            params.not_before = rcgen::date_time_ymd(2000, 1, 1);
+            params.not_after = rcgen::date_time_ymd(2100, 1, 1);
+            Ok(casona::address::Issued {
+                chain: params.self_signed(&key)?.pem(),
+                key: key.serialize_pem(),
+            })
+        })
+    }
+}
+
+async fn headers_for(router: &Router, host: &str, uri: &str) -> (StatusCode, header::HeaderMap, Value) {
+    let req = Request::builder()
+        .uri(uri)
+        .header(header::HOST, host)
+        .body(Body::empty())
+        .unwrap();
+    let res = router.clone().oneshot(req).await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
+    const TOKEN: &str = "6c3a1f2e-9b4d-4e1a-8f7c-2d5e6a7b8c9d";
+    let mut t = setup().await;
+    let (_, headers, _) = headers_for(&t.router, HOST, "/api/v1/address/ping").await;
+    assert!(
+        !headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("connect-src")
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let tls = casona::tls::load(dir.path()).unwrap();
+    let address = casona::address::Address::spawn(casona::address::Parts {
+        pool: t.state.pool.clone(),
+        key: casona::entries::MasterKey::from_bytes(&[7; 32]).unwrap(),
+        certs: tls.certs,
+        logs: t.state.logs.clone(),
+        records: Box::new(FakeDns),
+        issuer: Box::new(FakeAcme),
+        dir: dir.path().into(),
+    })
+    .await
+    .unwrap();
+    t.state = t.state.clone().with_address(Some(address));
+    t.router = api::router(t.state.clone(), false, None);
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+
+    let (status, _, _) = call(&t.router, "GET", "/api/v1/address", Some(&bob), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let check = |name: &str, token: &str| json!({"name": name, "token": token});
+    for (body, want) in [
+        (check("demo", "nope"), StatusCode::BAD_REQUEST),
+        (check("bad name", TOKEN), StatusCode::BAD_REQUEST),
+        (check("refused", TOKEN), StatusCode::UNPROCESSABLE_ENTITY),
+        (check("demo", TOKEN), StatusCode::NO_CONTENT),
+    ] {
+        let (status, _, _) = call(&t.router, "POST", "/api/v1/address/check", Some(&admin), Some(body)).await;
+        assert_eq!(status, want);
+    }
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/address/check",
+        Some(&bob),
+        Some(check("demo", TOKEN)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let setup = |ip: &str| json!({"name": "demo", "token": TOKEN, "ip": ip});
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/address/setup",
+        Some(&admin),
+        Some(setup("8.8.8.8")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/address/setup",
+        Some(&bob),
+        Some(setup("192.168.1.20")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/address/setup",
+        Some(&admin),
+        Some(setup("192.168.1.20")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let mut body = Value::Null;
+    for _ in 0..500 {
+        body = call(&t.router, "GET", "/api/v1/address", Some(&admin), None).await.1;
+        if body["setup"]["stage"] == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(body["setup"]["stage"], "done", "{body}");
+    assert_eq!(
+        (body["name"].as_str(), body["ip"].as_str(), body["ok"].as_bool()),
+        (Some("demo"), Some("192.168.1.20"), Some(true))
+    );
+    assert!(!body.to_string().contains("6c3a1f2e"));
+
+    let (status, headers, ping) = headers_for(&t.router, "demo.duckdns.org:8443", "/api/v1/address/ping").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ping["nonce"], body["nonce"]);
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert_eq!(headers[header::STRICT_TRANSPORT_SECURITY], "max-age=31536000");
+    assert!(headers.get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none());
+    let (_, headers, _) = headers_for(&t.router, "192.168.1.20:8443", "/").await;
+    assert!(headers.get(header::STRICT_TRANSPORT_SECURITY).is_none());
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .ends_with("; connect-src 'self' https://demo.duckdns.org:*")
+    );
+    let (_, headers, _) = headers_for(&t.router, "hub.test", "/").await;
+    assert!(headers.get(header::STRICT_TRANSPORT_SECURITY).is_none());
+}

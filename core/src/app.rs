@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 
+use crate::address::Address;
 use crate::auth::{RateLimiter, SetupCode};
 use crate::automations::Automations;
 use crate::cameras::Cameras;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub plugins: Option<(Plugins, Entries)>,
     pub found: Option<Found>,
     pub cameras: Option<Cameras>,
+    pub address: Option<Address>,
     pub flows: Arc<Mutex<HashMap<String, Flow>>>,
     pub layout: Arc<Layout>,
     pub gate: Arc<tokio::sync::RwLock<()>>,
@@ -105,6 +107,7 @@ impl AppState {
             plugins: None,
             found: None,
             cameras: None,
+            address: None,
             flows: Arc::default(),
             layout: Arc::default(),
             gate: Arc::default(),
@@ -128,6 +131,11 @@ impl AppState {
 
     pub fn with_found(mut self, found: Found) -> Self {
         self.found = Some(found);
+        self
+    }
+
+    pub fn with_address(mut self, address: Option<Address>) -> Self {
+        self.address = address;
         self
     }
 

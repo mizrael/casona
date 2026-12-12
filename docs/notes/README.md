@@ -3,6 +3,7 @@
 - [state](state.md): state owner task, revisions, subscribers, WebSocket resync
 - [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket), first-run setup code
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
+- [tls](tls.md): Secure address (DuckDNS + Let's Encrypt), SNI fallback and hot swap, renewal, reachability ping, Pebble test
 - [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, container image, backup, first admin and setup code
 - [plugins](plugins.md): MQTT contract wire format, core plugin actor, entries encryption, approval, esphome mapping, mysa, resideo, tapo plugs and hubs
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions

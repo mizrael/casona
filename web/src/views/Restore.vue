@@ -11,6 +11,7 @@ import { setUser } from '../session'
 const route = useRoute()
 const firstRun = computed(() => route.name === 'first-restore')
 const close = computed(() => (firstRun.value ? { name: 'first-run' } : { name: 'backup' }))
+const next = computed(() => (firstRun.value ? { name: 'login', query: { next: '/settings/address/setup?from=restore' } } : { name: 'login' }))
 const file = ref<File | null>(null)
 const code = ref('')
 const passphrase = ref('')
@@ -140,7 +141,7 @@ const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', 
     </template>
     <template v-else>
       <div class="done-mark"><Icon name="check" size="xl" /></div>
-      <div class="actions"><RouterLink class="btn block" :to="{ name: 'login' }"><Icon name="next" />Next</RouterLink></div>
+      <div class="actions"><RouterLink class="btn block" :to="next"><Icon name="next" />Next</RouterLink></div>
     </template>
   </main>
 </template>

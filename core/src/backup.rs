@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -86,6 +86,8 @@ pub struct Payload {
     pub dashboards: Vec<Dashboard>,
     pub automations: Vec<StoredAutomation>,
     pub entries: Vec<StoredEntry>,
+    #[serde(default)]
+    pub address: Option<crate::address::Saved>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -180,14 +182,14 @@ fn derive(passphrase: &str, salt: &[u8]) -> anyhow::Result<Aes256Gcm> {
 }
 
 pub fn seal(payload: &Payload, passphrase: &str, created: i64) -> anyhow::Result<Vec<u8>> {
-    seal_raw(&serde_json::to_vec(payload)?, passphrase, created)
+    seal_raw(&serde_json::to_vec(payload)?, passphrase, created, FORMAT)
 }
 
-fn seal_raw(plain: &[u8], passphrase: &str, created: i64) -> anyhow::Result<Vec<u8>> {
+fn seal_raw(plain: &[u8], passphrase: &str, created: i64, format: u32) -> anyhow::Result<Vec<u8>> {
     let salt: [u8; 16] = rand::random();
     let nonce: [u8; 12] = rand::random();
     let header = serde_json::to_vec(&Header {
-        format: FORMAT,
+        format,
         casona: CORE_VERSION.into(),
         created,
         kdf: Kdf {
@@ -239,7 +241,7 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
         return Err(made_by.map_or(OpenError::Damaged, |v| OpenError::Newer(v.into())));
     }
     let header: Header = serde_json::from_value(raw).map_err(|_| OpenError::Damaged)?;
-    if header.format != FORMAT
+    if !(1..=FORMAT).contains(&header.format)
         || !safe_version(&header.casona)
         || header.kdf.alg != "argon2id"
         || (header.kdf.m, header.kdf.t, header.kdf.p) != (KDF_M, KDF_T, KDF_P)
@@ -347,7 +349,8 @@ impl Payload {
                 && e.data.is_object()
                 && serde_json::to_vec(&e.data).is_ok_and(|d| d.len() <= MAX_ENTRY_DATA)
         }) && unique(self.entries.iter().map(|e| &e.id));
-        if !(users_ok && rooms_ok && labels_ok && dashboards_ok && entries_ok)
+        let address_ok = self.address.as_ref().is_none_or(crate::address::Saved::valid);
+        if !(users_ok && rooms_ok && labels_ok && dashboards_ok && entries_ok && address_ok)
             || self.automations.len() > MAX_AUTOMATIONS
             || !unique(self.automations.iter().map(|a| &a.id))
         {
@@ -473,6 +476,7 @@ impl Payload {
             dashboards,
             automations,
             entries,
+            address: None,
         })
     }
 
@@ -485,6 +489,7 @@ impl Payload {
             "DELETE FROM automations",
             "DELETE FROM entries",
             "DELETE FROM entry_requests",
+            "DELETE FROM address",
         ] {
             sqlx::query(table).execute(&mut *conn).await?;
         }
@@ -683,6 +688,11 @@ mod tests {
                 created_at: 4,
                 data: json!({"refresh_token": "s3cret"}),
             }],
+            address: Some(crate::address::Saved {
+                name: "demo".into(),
+                ip: "192.168.1.20".into(),
+                token: "6c3a1f2e-9b4d-4e1a-8f7c-2d5e6a7b8c9d".into(),
+            }),
         }
     }
 
@@ -711,6 +721,8 @@ mod tests {
         let payload = sample();
         let file = seal(&payload, PASS, 42).unwrap();
         assert!(!String::from_utf8_lossy(&file).contains("s3cret"));
+        assert!(!String::from_utf8_lossy(&file).contains("6c3a1f2e"));
+        assert!(!format!("{:?}", payload.address).contains("6c3a1f2e"));
         let opened = open(&file, PASS).unwrap();
         assert_eq!(opened.payload, payload);
         assert_eq!(opened.created, 42);
@@ -758,6 +770,20 @@ mod tests {
     }
 
     #[test]
+    fn format_1_files_open_without_an_address_and_bad_addresses_are_damaged() {
+        let mut raw = serde_json::to_value(sample()).unwrap();
+        raw.as_object_mut().unwrap().remove("address");
+        let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
+        assert_eq!(open(&old, PASS).unwrap().payload.address, None);
+        for (field, value) in [("ip", "8.8.8.8"), ("name", "Bad Name"), ("token", "nope")] {
+            let mut raw = serde_json::to_value(sample()).unwrap();
+            raw["address"][field] = json!(value);
+            let file = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
+            assert_eq!(open(&file, PASS).err(), Some(OpenError::Damaged), "{field}");
+        }
+    }
+
+    #[test]
     fn oversized_files_are_refused() {
         let mut file = seal(&sample(), PASS, 0).unwrap();
         file.resize(MAX_FILE + 1, 0);
@@ -798,7 +824,7 @@ mod tests {
         }
         let mut raw = serde_json::to_value(sample()).unwrap();
         raw["extra"] = json!([]);
-        let file = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0).unwrap();
+        let file = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
         assert_eq!(open(&file, PASS).err(), Some(OpenError::Damaged));
     }
 

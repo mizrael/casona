@@ -14,6 +14,115 @@
     }
   ],
   "paths": {
+    "/address": {
+      "get": {
+        "tags": [
+          "address"
+        ],
+        "operationId": "address_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressStatus"
+                }
+              }
+            }
+          },
+          "403": {},
+          "503": {
+            "description": "No master key"
+          }
+        }
+      }
+    },
+    "/address/check": {
+      "post": {
+        "tags": [
+          "address"
+        ],
+        "operationId": "check_address",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "DuckDNS accepted the token for this name"
+          },
+          "400": {},
+          "403": {},
+          "409": {
+            "description": "A setup or renewal is running"
+          },
+          "422": {
+            "description": "DuckDNS refused the token"
+          },
+          "503": {
+            "description": "DuckDNS unavailable"
+          }
+        }
+      }
+    },
+    "/address/ping": {
+      "get": {
+        "tags": [
+          "address"
+        ],
+        "operationId": "address_ping",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressPing"
+                }
+              }
+            }
+          },
+          "503": {}
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/address/setup": {
+      "post": {
+        "tags": [
+          "address"
+        ],
+        "operationId": "setup_address",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Started; follow GET /address"
+          },
+          "400": {},
+          "403": {},
+          "409": {
+            "description": "A setup or renewal is running"
+          },
+          "503": {}
+        }
+      }
+    },
     "/auth/login": {
       "post": {
         "tags": [
@@ -1549,6 +1658,147 @@
   },
   "components": {
     "schemas": {
+      "AddressCheck": {
+        "type": "object",
+        "required": [
+          "name",
+          "token"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddressFailure": {
+        "type": "string",
+        "enum": [
+          "token_refused",
+          "duckdns_unavailable",
+          "certificate_failed",
+          "internal"
+        ]
+      },
+      "AddressJob": {
+        "type": "object",
+        "required": [
+          "name",
+          "stage"
+        ],
+        "properties": {
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddressFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/AddressStage"
+          }
+        }
+      },
+      "AddressPing": {
+        "type": "object",
+        "required": [
+          "nonce"
+        ],
+        "properties": {
+          "nonce": {
+            "type": "string"
+          }
+        }
+      },
+      "AddressSetup": {
+        "type": "object",
+        "required": [
+          "name",
+          "token",
+          "ip"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddressStage": {
+        "type": "string",
+        "enum": [
+          "token",
+          "record",
+          "certificate",
+          "done"
+        ]
+      },
+      "AddressStatus": {
+        "type": "object",
+        "required": [
+          "ok",
+          "nonce"
+        ],
+        "properties": {
+          "expires": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issued": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "setup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddressJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AutomationBody": {
         "type": "object",
         "required": [

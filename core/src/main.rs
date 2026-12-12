@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use casona::address::{Acme, Address, DuckDns, LETS_ENCRYPT, Parts};
 use casona::app::AppState;
 use casona::auth::{self, Role};
 use casona::automations::{Automations, engine};
@@ -34,8 +35,10 @@ enum Command {
         history_days: u32,
         #[arg(long, env = "CASONA_WEB")]
         web: Option<PathBuf>,
+        #[arg(long, env = "CASONA_ACME_DIRECTORY", default_value = LETS_ENCRYPT)]
+        acme_directory: String,
         #[command(flatten)]
-        mqtt: MqttArgs,
+        mqtt: Box<MqttArgs>,
     },
     Backup {
         file: PathBuf,
@@ -107,8 +110,9 @@ async fn main() -> anyhow::Result<()> {
             listen,
             history_days,
             web,
+            acme_directory,
             mqtt,
-        } => serve(cli.data, pool, listen, history_days, web, mqtt).await,
+        } => serve(cli.data, pool, listen, history_days, web, acme_directory, *mqtt).await,
         Command::Rollback { .. } => Ok(()),
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
@@ -138,11 +142,12 @@ async fn serve(
     listen: SocketAddr,
     history_days: u32,
     web: Option<PathBuf>,
+    acme_directory: String,
     mqtt: MqttArgs,
 ) -> anyhow::Result<()> {
     let (writer, history_task) = history::spawn_writer(pool.clone());
     history::spawn_retention(pool.clone(), history_days);
-    let tls = tls::load(&data.join("tls")).await?;
+    let tls = tls::load(&data.join("tls"))?;
     let automations = Automations::load(pool.clone()).await?;
     let logs = Logs::spawn(pool.clone());
     logs.write(Log::new(
@@ -151,6 +156,12 @@ async fn serve(
         format!("Core started · v{CORE_VERSION}"),
     ));
     let (dispatcher, dispatcher_rx) = engine::channel();
+    let address = secure_address(&data, &pool, &tls, &logs, &mqtt.master_key_file, acme_directory)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "secure address disabled");
+            None
+        });
     let state = match mqtt.mqtt_host {
         None => {
             tracing::warn!("CASONA_MQTT_HOST not set; plugins disabled");
@@ -205,7 +216,7 @@ async fn serve(
                 .with_cameras(cameras)
         }
     };
-    let state = state.with_data(data.clone());
+    let state = state.with_data(data.clone()).with_address(address);
     if !auth::has_users(&pool).await.map_err(|e| anyhow::anyhow!("{e}"))? {
         let code = state.setup_code.generate();
         tracing::warn!("no users yet; first-run setup code: {code}");
@@ -237,6 +248,36 @@ async fn serve(
         tracing::warn!("history writer did not drain in time");
     }
     Ok(())
+}
+
+async fn secure_address(
+    data: &std::path::Path,
+    pool: &sqlx::SqlitePool,
+    tls: &tls::Tls,
+    logs: &Logs,
+    key_file: &std::path::Path,
+    directory: String,
+) -> anyhow::Result<Option<Address>> {
+    if !key_file.exists() {
+        tracing::warn!("no master key; secure address disabled");
+        return Ok(None);
+    }
+    let address = Address::spawn(Parts {
+        pool: pool.clone(),
+        key: MasterKey::load(key_file)?,
+        certs: tls.certs.clone(),
+        logs: logs.clone(),
+        records: Box::new(DuckDns::new()?),
+        issuer: Box::new(Acme {
+            directory,
+            dir: data.join("tls"),
+            root: None,
+            propagation: Duration::from_secs(60),
+        }),
+        dir: data.join("tls"),
+    })
+    .await?;
+    Ok(Some(address))
 }
 
 async fn shutdown(handle: axum_server::Handle<SocketAddr>) {

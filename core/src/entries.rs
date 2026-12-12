@@ -31,7 +31,7 @@ impl MasterKey {
         Self::from_bytes(&bytes)
     }
 
-    fn seal(&self, aad: &str, value: &Value) -> anyhow::Result<Vec<u8>> {
+    pub(crate) fn seal(&self, aad: &str, value: &Value) -> anyhow::Result<Vec<u8>> {
         let nonce: [u8; 12] = rand::random();
         let plain = serde_json::to_vec(value)?;
         let mut out = nonce.to_vec();
@@ -49,7 +49,7 @@ impl MasterKey {
         Ok(out)
     }
 
-    fn open(&self, aad: &str, sealed: &[u8]) -> anyhow::Result<Value> {
+    pub(crate) fn open(&self, aad: &str, sealed: &[u8]) -> anyhow::Result<Value> {
         anyhow::ensure!(sealed.len() > 12, "entry data too short");
         let (nonce, cipher) = sealed.split_at(12);
         let nonce: [u8; 12] = nonce.try_into()?;

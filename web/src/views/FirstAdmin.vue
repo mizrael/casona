@@ -22,7 +22,7 @@ async function create() {
   })
   busy.value = false
   if (response.ok || response.status === 409) {
-    router.replace({ name: 'login' })
+    router.replace({ name: 'login', query: { next: '/settings/address/setup' } })
     return
   }
   badCode.value = response.status === 403

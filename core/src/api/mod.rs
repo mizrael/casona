@@ -1,3 +1,4 @@
+mod address;
 mod auth;
 mod automations;
 mod backup;
@@ -31,6 +32,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
+use crate::address::Address;
 use crate::app::AppState;
 use crate::auth::SESSION_COOKIE;
 use crate::error::ApiError;
@@ -69,6 +71,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 
 fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .merge(address::router())
         .merge(auth::router())
         .merge(automations::router())
         .merge(backup::router())
@@ -98,21 +101,40 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
             .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")))),
         None => router.fallback(|| async { ApiError::NotFound }),
     };
-    let router = router
+    let address = state.address.clone();
+    router
         .with_state(state)
         .layer(middleware::from_fn(cache_control))
-        .layer(header(
-            CONTENT_SECURITY_POLICY,
-            "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; media-src blob:",
-        ))
+        .layer(middleware::from_fn_with_state(address.clone(), csp))
         .layer(header(X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(header(X_FRAME_OPTIONS, "DENY"))
-        .layer(header(REFERRER_POLICY, "no-referrer"));
-    if hsts {
-        router.layer(middleware::from_fn(hsts_unless_local))
-    } else {
-        router
-    }
+        .layer(header(REFERRER_POLICY, "no-referrer"))
+        .layer(middleware::from_fn_with_state(
+            Pin {
+                user_supplied: hsts,
+                address,
+            },
+            hsts_for_trusted_names,
+        ))
+}
+
+const CSP: &str = "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; media-src blob:";
+
+async fn csp(State(address): State<Option<Address>>, req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let value = address
+        .as_ref()
+        .and_then(Address::host)
+        .and_then(|host| HeaderValue::from_str(&format!("{CSP}; connect-src 'self' https://{host}:*")).ok())
+        .unwrap_or(HeaderValue::from_static(CSP));
+    res.headers_mut().insert(CONTENT_SECURITY_POLICY, value);
+    res
+}
+
+#[derive(Clone)]
+struct Pin {
+    user_supplied: bool,
+    address: Option<Address>,
 }
 
 async fn settings_gate(State(state): State<AppState>, req: Request, next: Next) -> Response {
@@ -151,23 +173,32 @@ async fn cache_control(req: Request, next: Next) -> Response {
     res
 }
 
-async fn hsts_unless_local(req: Request, next: Next) -> Response {
-    let local = crate::auth::request_host(req.headers(), req.uri()).is_some_and(is_local_host);
+async fn hsts_for_trusted_names(State(pin): State<Pin>, req: Request, next: Next) -> Response {
+    let host = crate::auth::request_host(req.headers(), req.uri()).and_then(hostname);
+    let pinned = host.is_some_and(|host| {
+        (pin.user_supplied && !is_local(&host)) || pin.address.as_ref().is_some_and(|a| a.serves(&host))
+    });
     let mut res = next.run(req).await;
-    if !local {
+    if pinned {
         res.headers_mut()
             .insert(STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000"));
     }
     res
 }
 
-fn is_local_host(authority: &str) -> bool {
-    let Ok(authority) = authority.parse::<axum::http::uri::Authority>() else {
-        return false;
-    };
+fn hostname(authority: &str) -> Option<String> {
+    let authority = authority.parse::<axum::http::uri::Authority>().ok()?;
     let host = authority.host().trim_start_matches('[').trim_end_matches(']');
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    Some(host.trim_end_matches('.').to_ascii_lowercase())
+}
+
+fn is_local(host: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost") || host.parse::<std::net::IpAddr>().is_ok()
+}
+
+#[cfg(test)]
+fn is_local_host(authority: &str) -> bool {
+    hostname(authority).is_some_and(|h| is_local(&h))
 }
 
 fn header(name: axum::http::HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
@@ -195,6 +226,19 @@ mod tests {
             "bad host",
         ] {
             assert!(!super::is_local_host(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn operation_ids_are_unique() {
+        let doc = serde_json::to_value(super::openapi()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for item in doc["paths"].as_object().unwrap().values() {
+            for op in item.as_object().unwrap().values() {
+                if let Some(id) = op["operationId"].as_str() {
+                    assert!(seen.insert(id.to_owned()), "duplicate operationId {id}");
+                }
+            }
         }
     }
 

@@ -24,6 +24,9 @@ export type RoomIcon = Schemas['RoomIcon']
 export type Dashboard = Schemas['Dashboard']
 export type Widget = Schemas['Widget']
 export type WidgetType = Schemas['WidgetType']
+export type AddressStatus = Schemas['AddressStatus']
+export type AddressJob = Schemas['AddressJob']
+export type AddressFailure = Schemas['AddressFailure']
 
 export const api = createClient<paths>({ baseUrl: '/api/v1', credentials: 'same-origin' })
 

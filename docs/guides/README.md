@@ -6,6 +6,7 @@ How to connect your devices to Casona. You need an admin account.
 - [Tapo](tapo.md): TP-Link Tapo cameras (live view, motion, privacy), plugs and hubs with sensors
 - [Mysa](mysa.md): Mysa baseboard and in-floor thermostats
 - [Resideo](resideo.md): Honeywell Home / Resideo thermostats
+- [Secure address](secure-address.md): a trusted `https://<name>.duckdns.org` address for Casona, with no certificate to install
 
 ## Where things are
 

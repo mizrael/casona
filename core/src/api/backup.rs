@@ -89,7 +89,10 @@ async fn export(_: Admin, State(state): State<AppState>, Json(body): Json<Export
     let permit = slot(&state)?;
     let entries = state.plugins.as_ref().map(|(_, e)| e);
     let mut tx = state.pool.begin().await?;
-    let payload = Payload::read(&mut tx, entries).await?;
+    let mut payload = Payload::read(&mut tx, entries).await?;
+    if let Some(address) = &state.address {
+        payload.address = address.export(&mut tx).await?;
+    }
     tx.commit().await?;
     let created = now_ms();
     let file = tokio::task::spawn_blocking(move || {
@@ -228,6 +231,9 @@ async fn restore(
     if !opened.payload.entries.is_empty() && state.plugins.is_none() {
         return Err(ApiError::Unavailable("plugins are disabled".into()));
     }
+    if opened.payload.address.is_some() && state.address.is_none() {
+        return Err(ApiError::Unavailable("secure address needs the master key".into()));
+    }
     let caller = match restorer {
         Restorer::Admin(user) => Some(user.credential),
         Restorer::FirstRun => None,
@@ -284,6 +290,9 @@ async fn replace(
             }
         }
         opened.payload.write(&mut tx, entries).await?;
+        if let Some(address) = &state.address {
+            address.import(&mut tx, opened.payload.address.as_ref()).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -307,6 +316,9 @@ async fn replace(
         for entry in opened.payload.entry_list() {
             plugins.entry_added(entry).await;
         }
+    }
+    if let Some(address) = &state.address {
+        address.reload().await;
     }
     state.flows.lock().unwrap_or_else(|e| e.into_inner()).clear();
     state.setup_code.clear();
