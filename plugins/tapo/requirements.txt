@@ -1483,7 +1483,7 @@ yarl==1.25.1 \
     # via
     #   aiohttp
     #   onvif-zeep-async
-zeep[async]==4.3.3 \
+zeep==4.3.3 \
     --hash=sha256:5adfae35582848819f8bb97b6ea9f1a34a2d4851a539f830e14dbab09961dd18 \
     --hash=sha256:99d5059f92f721020998695fd9c85289ccb03ec5a2398ad49c6dbe43f19cfb94
     # via onvif-zeep-async

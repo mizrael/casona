@@ -23,30 +23,38 @@ updates:
     versioning-strategy: increase-if-necessary
     ignore:
       - dependency-name: casona-plugin
-      - dependency-name: "*"
-        update-types: [version-update:semver-major]
     groups:
       pip-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
 
   - package-ecosystem: npm
-    directories:
-      - /web
-      - /plugins
+    directory: /web
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: typescript
+        versions: [">=6"]
+    groups:
+      npm-web-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /plugins
     schedule:
       interval: weekly
     ignore:
       - dependency-name: casona-plugin
       - dependency-name: casona-mysa
       - dependency-name: amazon-cognito-identity-js
-        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
+        versions: [">6.3.20"]
       - dependency-name: typescript
-        update-types: [version-update:semver-major]
+        versions: [">=7"]
       - dependency-name: "@types/node"
-        update-types: [version-update:semver-major]
+        versions: [">=27 <28"]
     groups:
-      npm-minor-patch:
+      npm-plugins-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
 
@@ -61,10 +69,8 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      - dependency-name: python
-        update-types: [version-update:semver-major, version-update:semver-minor]
       - dependency-name: node
-        update-types: [version-update:semver-major]
+        versions: [">= 27, < 28"]
     groups:
       docker-minor-patch:
         applies-to: version-updates
@@ -74,9 +80,6 @@ updates:
     directory: /deploy
     schedule:
       interval: weekly
-    ignore:
-      - dependency-name: python
-        update-types: [version-update:semver-major, version-update:semver-minor]
     groups:
       compose-minor-patch:
         applies-to: version-updates

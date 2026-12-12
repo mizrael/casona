@@ -284,7 +284,7 @@ class EsphomePlugin(Plugin):
                 "port": int(data.get("port", DEFAULT_PORT)),
                 "encryption_key": str(data["encryption_key"]),
             }
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             raise PluginError("Host and encryption key are required") from None
         client = _client(data)
         try:

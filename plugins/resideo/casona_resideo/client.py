@@ -72,7 +72,7 @@ class Client:
                 refresh=str(body.get("refresh_token") or form.get("refresh_token") or ""),
                 expires_at=time.time() + float(body.get("expires_in", 0)),
             )
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             raise ResideoError("unexpected token reply") from None
 
     async def _send(self, method: str, path: str, access: str, **kwargs: Any) -> Any:

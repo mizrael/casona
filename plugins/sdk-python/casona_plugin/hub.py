@@ -113,7 +113,7 @@ class Publish(Protocol):
 
 class Plugin:
     manifest: ClassVar[dict[str, Any]] = {}
-    hub: "Hub"
+    hub: Hub
 
     async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Redirect | Done:
         raise PluginError("Setup is not supported")
@@ -226,7 +226,7 @@ class Hub:
             request = json.loads(payload)
             request_id = str(request["id"])
             expires = int(request["expires"])
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             log.warning("dropping malformed %s request", suffix)
             return
         if expires <= now_ms():

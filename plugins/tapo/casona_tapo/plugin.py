@@ -181,7 +181,7 @@ def clean_host(data: Any) -> str:
         host = str(data["host"])
         if str(ipaddress.ip_address(host)) != host:
             raise ValueError
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         raise PluginError("Enter the device's IP address, such as 192.168.1.20") from None
     return host
 
@@ -202,7 +202,7 @@ def clean(data: Any) -> dict[str, str]:
         result = {k: str(data[k]) for k in ("host", "account", "password")}
         if str(ipaddress.ip_address(result["host"])) != result["host"]:
             raise ValueError
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         raise PluginError("Camera IP, account and password are required") from None
     if data.get("cloud_password"):
         result["cloud_password"] = str(data["cloud_password"])

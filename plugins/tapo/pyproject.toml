@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "casona-tapo"
 version = "0.1.0"
 description = "Casona plugin for TP-Link Tapo cameras, plugs and hubs"
-requires-python = ">=3.12"
+requires-python = ">=3.15"
 dependencies = ["casona-plugin", "pytapo>=3.4.45,<4", "python-kasa>=0.13.0,<1", "onvif-zeep-async>=4.3.0,<5"]
 
 [project.optional-dependencies]

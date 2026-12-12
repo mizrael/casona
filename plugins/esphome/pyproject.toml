@@ -6,8 +6,8 @@ build-backend = "hatchling.build"
 name = "casona-esphome"
 version = "0.1.0"
 description = "Casona plugin for ESPHome nodes over the native API"
-requires-python = ">=3.12"
-dependencies = ["casona-plugin", "aioesphomeapi>=46.28.0,<47"]
+requires-python = ">=3.15"
+dependencies = ["casona-plugin", "aioesphomeapi>=46.34.0,<47"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]
