@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { describe, it, type TestContext } from 'node:test'
 import { Hub, type JsonObject } from 'casona-plugin'
 import { CognitoUserSession } from 'amazon-cognito-identity-js'
@@ -384,5 +386,11 @@ describe('auth', () => {
     internals(session.client)._realtimeDeviceIds.set('late', timer)
     assert.equal(internals(session.client)._realtimeDeviceIds.size, 0)
     assert.equal((timer as unknown as { _destroyed: boolean })._destroyed, true)
+  })
+
+  it('shares one cognito copy with the SDK', () => {
+    const ours = createRequire(import.meta.url).resolve('amazon-cognito-identity-js')
+    const sdks = createRequire(fileURLToPath(import.meta.resolve('mysa-js-sdk'))).resolve('amazon-cognito-identity-js')
+    assert.equal(ours, sdks)
   })
 })
