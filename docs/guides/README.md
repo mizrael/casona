@@ -1,0 +1,36 @@
+# Setup guides
+
+How to connect your devices to Casona. You need an admin account.
+
+- [ESPHome](esphome.md): your own ESPHome boards and sensors
+- [Tapo cameras](tapo.md): TP-Link Tapo cameras, live view, motion and privacy
+- [Mysa](mysa.md): Mysa baseboard and in-floor thermostats
+- [Resideo](resideo.md): Honeywell Home / Resideo thermostats
+
+## Where things are
+
+- **Integrations** (tab bar) lists every integration. Open one to see its accounts, its latest log lines and the **Add** button. **Add** shows only while the integration is online.
+- When Casona finds a device on your network, a card with a count appears at the top of **Integrations** and a badge on the tab. Open it and tap a device to add it: its address is already known, so the wizard skips that field. Tap the crossed-out eye, then **Ignore**, to hide one. Only three show at a time; add any others by hand.
+- The last wizard step lists the new devices, five per page. Pick a room for each, tap **Next** for more, then **Done**.
+- **Settings > Logs** shows what happened. It opens on **Warnings**; pick **All** to see info lines such as recoveries. Tap a line for details and related entries.
+
+## Messages common to every integration
+
+| Message | Meaning | What to do |
+|---|---|---|
+| `No answer` (wizard), `Setup failed: no answer` (log) | The integration didn't reply within 30 seconds. | Check the device or service is reachable, then tap **Next** again. |
+| `plugin <name> offline` | The integration isn't running. | Wait until **Add** shows again on its page, then retry. |
+| `not found` | The setup took longer than 10 minutes. | Start again from **Add**. |
+| `data does not match the setup form` | A field is empty or too long. | Check the fields and retry. |
+| `the device's address changed` | The found device moved to another IP while you were adding it. | Go back to the found list and tap it again. |
+| `already added` | The found device was added already, for example from another tab. | Check the integration's accounts. |
+| `No answer` (device control), `Command <name> failed on <device>: no answer` (log) | The device didn't confirm the command. | Check its current state before trying again. |
+| `Command <name> failed on <device>: <reason>` (log) | The integration refused the command. The reason is the message listed in each guide. | See that guide. |
+| `Account start failed: no answer` | The account didn't start within 30 seconds. | Casona retries every 30 seconds while the integration is online. |
+| `Plugin stopped unexpectedly` | The integration crashed or lost its connection. | The stack restarts it, and Casona starts its accounts again. If it repeats, look at the lines just before it. |
+| `<device> unavailable` / `<device> available again` | A device went offline or came back. | Check the device has power and network. |
+| `Message withheld` | The integration's message failed Casona's log checks, for example because it looked like it held a secret. | Open the log line for any remaining details; the original text isn't kept. |
+
+## Setting an account up again
+
+Some errors say "set ... up again". Go to **Integrations**, open the integration, open the account, tap **Remove** and confirm, then **Add** it again. Casona treats the new account's devices as new: pick their rooms again and update any dashboards and automations that used the old ones.

@@ -1,6 +1,6 @@
 # casona
 
-Self-hosted home automation hub: Rust core, Vue UI, MQTT plugins.
+Self-hosted home automation hub: Rust core, Vue UI, MQTT plugins. Connecting devices (ESPHome, Tapo, Mysa, Resideo): [setup guides](docs/guides/README.md).
 
 ## Run
 
