@@ -24,6 +24,22 @@ export function privateIp(text: string): boolean {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
 
+export type Field = 'name' | 'token' | 'ip'
+export type InputError = { field: Field; message: string }
+
+export function inputError(name: string, token: string): InputError | null {
+  if (!name.trim()) return { field: 'name', message: 'Enter the name' }
+  if (!validName(cleanName(name))) return { field: 'name', message: 'Invalid name' }
+  if (!token.trim()) return { field: 'token', message: 'Enter the token' }
+  if (!validToken(token)) return { field: 'token', message: 'Invalid token' }
+  return null
+}
+
+export function ipError(ip: string): InputError | null {
+  if (!ip.trim()) return { field: 'ip', message: 'Enter the LAN IP' }
+  return privateIp(ip) ? null : { field: 'ip', message: 'Not a LAN IP' }
+}
+
 export function lanIp(hostname: string): string {
   return privateIp(hostname) ? hostname : ''
 }

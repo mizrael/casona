@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type AddressFailure, type AddressJob } from '../api/client'
-import { addressUrl, cleanName, lanIp, privateIp, reachable, rebindLine, SUFFIX, validName, validToken } from '../address'
+import { addressUrl, cleanName, inputError, ipError, lanIp, reachable, rebindLine, SUFFIX, type Field, type InputError } from '../address'
 import Icon from '../components/Icon.vue'
 import type { IconName } from '../icons'
 
 type Mark = 'wait' | 'run' | 'ok' | 'bad'
 
 const FAILURE: Record<AddressFailure, string> = {
-  token_refused: 'DuckDNS refused the token',
+  token_refused: 'DuckDNS refused the name or token',
   duckdns_unavailable: 'DuckDNS unavailable',
   certificate_failed: 'Certificate failed',
   internal: 'Error',
@@ -26,18 +26,20 @@ const step = ref(1)
 const name = ref('')
 const token = ref('')
 const ip = ref(lanIp(location.hostname))
-const invalid = ref<'' | 'name' | 'token' | 'ip'>('')
+const invalid = ref<'' | Field>('')
 const error = ref('')
 const busy = ref(false)
 const job = ref<AddressJob | null>(null)
 const nonce = ref('')
 const reach = ref<Mark>('wait')
 const copied = ref(false)
+const lost = ref(false)
+let misses = 0
 let timer: ReturnType<typeof setInterval> | undefined
 
 const host = computed(() => `${name.value}${SUFFIX}`)
 const url = computed(() => addressUrl(name.value, location.port))
-const failed = computed(() => !!job.value?.error || reach.value === 'bad')
+const failed = computed(() => !!job.value?.error || reach.value === 'bad' || lost.value)
 
 function mark(i: number): Mark {
   const current = STAGES.indexOf(job.value?.stage ?? 'token')
@@ -77,47 +79,81 @@ function stop() {
   timer = undefined
 }
 
+async function fail(bad: InputError) {
+  invalid.value = bad.field
+  error.value = bad.message
+  await nextTick()
+  document.getElementById(bad.field)?.focus()
+}
+
+async function send<T>(request: () => Promise<T>): Promise<T | null> {
+  busy.value = true
+  try {
+    return await request()
+  } catch {
+    error.value = 'No answer'
+    return null
+  } finally {
+    busy.value = false
+  }
+}
+
 async function check() {
   error.value = ''
+  invalid.value = ''
+  const bad = inputError(name.value, token.value)
+  if (bad) return fail(bad)
   name.value = cleanName(name.value)
-  invalid.value = !validName(name.value) ? 'name' : !validToken(token.value) ? 'token' : ''
-  if (invalid.value) return
-  busy.value = true
-  const { error: e, response } = await api.POST('/address/check', { body: { name: name.value, token: token.value.trim() } })
-  busy.value = false
-  if (response.ok) {
+  const result = await send(() => api.POST('/address/check', { body: { name: name.value, token: token.value.trim() } }))
+  if (!result) return
+  if (result.response.ok) {
     step.value = 2
-  } else if (response.status === 422) {
-    invalid.value = 'token'
-    error.value = FAILURE.token_refused
+  } else if (result.response.status === 422) {
+    await fail({ field: 'token', message: FAILURE.token_refused })
   } else {
-    error.value = response.status === 503 ? FAILURE.duckdns_unavailable : errorText(e)
+    error.value = errorText(result.error)
   }
 }
 
 async function start() {
   error.value = ''
-  invalid.value = privateIp(ip.value) ? '' : 'ip'
-  if (invalid.value) return
-  busy.value = true
-  const { error: e, response } = await api.POST('/address/setup', {
-    body: { name: name.value, token: token.value.trim(), ip: ip.value.trim() },
-  })
-  busy.value = false
-  if (!response.ok) {
-    error.value = errorText(e)
+  invalid.value = ''
+  const bad = ipError(ip.value)
+  if (bad) return fail(bad)
+  const result = await send(() =>
+    api.POST('/address/setup', { body: { name: name.value, token: token.value.trim(), ip: ip.value.trim() } }),
+  )
+  if (!result) return
+  if (!result.response.ok) {
+    error.value = errorText(result.error)
     return
   }
   step.value = 3
   job.value = { name: name.value, stage: 'token', error: null }
   reach.value = 'wait'
+  follow()
+}
+
+function follow() {
   stop()
+  lost.value = false
+  misses = 0
+  error.value = ''
   timer = setInterval(poll, 1000)
 }
 
 async function poll() {
-  const { data } = await api.GET('/address')
-  if (!data?.setup || !timer) return
+  const data = await api.GET('/address').then((r) => r.data, () => undefined)
+  if (!timer) return
+  if (!data?.setup) {
+    if (++misses >= 10) {
+      stop()
+      lost.value = true
+      error.value = 'No answer'
+    }
+    return
+  }
+  misses = 0
   job.value = data.setup
   nonce.value = data.nonce
   if (data.setup.error) {
@@ -146,8 +182,15 @@ async function probe() {
 }
 
 function retry() {
-  if (reach.value === 'bad') probe()
+  if (lost.value) follow()
+  else if (reach.value === 'bad') probe()
   else start()
+}
+
+function back() {
+  error.value = ''
+  invalid.value = ''
+  step.value = 1
 }
 
 async function copy() {
@@ -179,7 +222,7 @@ function open() {
       <RouterLink v-if="step === 3" class="icon-btn" :to="{ name: 'logs', query: { plugin: 'core' } }" aria-label="Open log"><Icon name="log" /></RouterLink>
     </div>
 
-    <form v-if="step === 1" @submit.prevent="check">
+    <form v-if="step === 1" novalidate @submit.prevent="check">
       <div class="field">
         <label for="name"><Icon name="globe" />Name</label>
         <div class="suffix">
@@ -193,18 +236,24 @@ function open() {
       </div>
       <div class="actions">
         <RouterLink class="btn secondary" :to="leave">Skip for now</RouterLink>
-        <button class="btn block" :disabled="busy">Next<Icon name="next" /></button>
+        <button class="btn block" :disabled="busy" :aria-busy="busy">
+          <template v-if="busy"><Icon name="auto" class="spin" />Working</template>
+          <template v-else>Next<Icon name="next" /></template>
+        </button>
       </div>
     </form>
 
-    <form v-else-if="step === 2" @submit.prevent="start">
+    <form v-else-if="step === 2" novalidate @submit.prevent="start">
       <div class="field">
         <label for="ip"><Icon name="wifi" />LAN IP</label>
         <input id="ip" v-model="ip" inputmode="decimal" autocomplete="off" required :aria-invalid="invalid === 'ip'" />
       </div>
       <div class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="step = 1"><Icon name="back" /></button>
-        <button class="btn block" :disabled="busy">Next<Icon name="next" /></button>
+        <button class="btn secondary" type="button" aria-label="Back" @click="back"><Icon name="back" /></button>
+        <button class="btn block" :disabled="busy" :aria-busy="busy">
+          <template v-if="busy"><Icon name="auto" class="spin" />Working</template>
+          <template v-else>Next<Icon name="next" /></template>
+        </button>
       </div>
     </form>
 
@@ -229,7 +278,7 @@ function open() {
           <RouterLink class="btn secondary" :to="leave">Skip for now</RouterLink>
           <button class="btn block" type="button" :disabled="busy" @click="retry"><Icon name="auto" />Retry</button>
         </template>
-        <button v-else class="btn block" type="button" disabled><Icon name="auto" />Working</button>
+        <button v-else class="btn block" type="button" disabled aria-busy="true"><Icon name="auto" class="spin" />Working</button>
       </div>
     </template>
 

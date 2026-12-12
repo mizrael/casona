@@ -34,7 +34,9 @@ A phone or laptop with its own DNS (Private DNS, a VPN) may also need the name a
 
 | Message | Meaning | What to do |
 |---|---|---|
-| `DuckDNS refused the token` | The token is wrong or the name isn't on that DuckDNS account. | Copy the token again and check the name. |
+| `DuckDNS refused the name or token` | The token is wrong or the name isn't on that DuckDNS account. | Copy the token again and check the name. |
+| `Invalid name`, `Invalid token`, `Not a LAN IP` | The field doesn't look right: the name uses only `a-z`, `0-9` and `-`, the token is the long code from duckdns.org, the IP is on your home network (`192.168.x.x`, `10.x.x.x` or `172.16-31.x.x`). | Fix the highlighted field. |
+| `No answer` | Casona didn't answer. | Check it's running, then tap **Retry**. |
 | `DuckDNS unavailable` | Casona couldn't reach DuckDNS. | Check Casona's internet connection and retry. |
 | `Certificate failed` | Let's Encrypt didn't issue the certificate. | Retry in a few minutes. **Settings > Logs** shows the details. Casona also retries on its own. |
 | `<name> not reachable from this browser` | Your network or device doesn't resolve the name to Casona. | See above, then **Retry**. |

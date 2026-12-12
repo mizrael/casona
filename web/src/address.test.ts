@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addressUrl, certLabel, cleanName, lanIp, privateIp, reachable, rebindLine, validName, validToken } from './address'
+import { addressUrl, certLabel, cleanName, inputError, ipError, lanIp, privateIp, reachable, rebindLine, validName, validToken } from './address'
 
 describe('address input', () => {
   it('accepts DuckDNS names with or without the suffix', () => {
@@ -19,6 +19,24 @@ describe('address input', () => {
     expect(lanIp('172.20.0.1')).toBe('172.20.0.1')
     expect(['localhost', 'demo.duckdns.org', '8.8.8.8', '172.32.0.1', '10.0.0.256', '127.0.0.1'].map(lanIp)).toEqual(['', '', '', '', '', ''])
     expect(privateIp('10.1.2.3')).toBe(true)
+  })
+})
+
+describe('input errors', () => {
+  const token = '6c3a1f2e-9b4d-4e1a-8f7c-2d5e6a7b8c9d'
+
+  it('names the first bad field', () => {
+    expect(inputError('', '')).toEqual({ field: 'name', message: 'Enter the name' })
+    expect(inputError('my home!', token)).toEqual({ field: 'name', message: 'Invalid name' })
+    expect(inputError('demo', ' ')).toEqual({ field: 'token', message: 'Enter the token' })
+    expect(inputError('demo', 'abc123')).toEqual({ field: 'token', message: 'Invalid token' })
+    expect(inputError('Demo.duckdns.org', token)).toBeNull()
+  })
+
+  it('wants a LAN IP', () => {
+    expect(ipError('')).toEqual({ field: 'ip', message: 'Enter the LAN IP' })
+    expect(ipError('8.8.8.8')).toEqual({ field: 'ip', message: 'Not a LAN IP' })
+    expect(ipError('192.168.1.20')).toBeNull()
   })
 })
 
