@@ -11,12 +11,14 @@ import { layout } from '../layout'
 import { live } from '../live'
 import { useLogs } from '../logs'
 import { byName, roomIcon, roomOf } from '../rooms'
+import { usePageTitle } from '../title'
 
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => String(route.params.entry))
 const { entries, loaded, devicesOf, health } = useInventory()
 const entry = computed(() => entries.value.find((e) => e.id === id.value))
+usePageTitle(() => entry.value?.title)
 const state = computed(() => (entry.value ? health(entry.value) : 'idle'))
 const rows = computed(() =>
   byName(devicesOf(id.value)).map((d) => {

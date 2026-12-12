@@ -8,9 +8,11 @@ import { groupIcon, pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 import { live } from '../live'
 import { useLogs } from '../logs'
+import { usePageTitle } from '../title'
 
 const route = useRoute()
 const id = computed(() => String(route.params.id))
+usePageTitle(() => pluginTitle(id.value))
 const { plugins, entries, devicesOf, health, pluginHealth } = useInventory()
 const plugin = computed(() => plugins.value.find((p) => p.id === id.value))
 const accounts = computed(() => entries.value.filter((e) => e.plugin === id.value))

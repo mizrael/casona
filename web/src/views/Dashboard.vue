@@ -11,11 +11,13 @@ import { HOME, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { isAdmin, logout } from '../session'
 import { MAX_WIDGETS, defaultHome } from '../widgets'
+import { usePageTitle } from '../title'
 
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => (route.params.id ? Number(route.params.id) : HOME))
 const dashboard = computed(() => layout.dashboards.find((d) => d.id === id.value))
+usePageTitle(() => dashboard.value?.name)
 const editing = ref(false)
 const error = ref('')
 const widgets = computed<Widget[]>(() => {

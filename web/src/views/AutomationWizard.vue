@@ -12,10 +12,12 @@ import Stepper from '../components/Stepper.vue'
 import { MODE_ICONS, MODE_LABELS, shortUnit, supportedModes, type Mode, type Thermostat } from '../kinds'
 import { live } from '../live'
 import type { IconName } from '../icons'
+import { usePageTitle } from '../title'
 
 const route = useRoute()
 const router = useRouter()
 const editId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null))
+usePageTitle(() => (editId.value ? nameFromId(editId.value) : undefined))
 const step = ref(1)
 const error = ref('')
 const busy = ref(false)

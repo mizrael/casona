@@ -11,6 +11,7 @@ import { layout } from '../layout'
 import { live } from '../live'
 import { roomIcon, roomOf } from '../rooms'
 import { isAdmin } from '../session'
+import { usePageTitle } from '../title'
 
 const CONTROLS = ['thermostat', 'switch', 'camera', 'button']
 
@@ -18,6 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const id = computed(() => String(route.params.id))
 const device = computed(() => live.devices.get(id.value))
+usePageTitle(() => device.value?.name)
 const room = computed(() => roomOf(layout.rooms, device.value))
 const entities = computed(() => deviceEntities(id.value, live.entities.values()))
 const picked = ref('')

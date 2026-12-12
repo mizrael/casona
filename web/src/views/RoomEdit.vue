@@ -4,11 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import RoomForm from '../components/RoomForm.vue'
 import { layout } from '../layout'
+import { usePageTitle } from '../title'
 
 const route = useRoute()
 const router = useRouter()
 const isNew = computed(() => route.name === 'room-new')
 const room = computed(() => layout.rooms.find((r) => String(r.id) === route.params.id))
+usePageTitle(() => room.value?.name)
 const done = () => router.push({ name: 'rooms' })
 </script>
 
