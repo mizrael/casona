@@ -324,6 +324,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/logs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins": {
         parameters: {
             query?: never;
@@ -630,16 +646,27 @@ export interface components {
         };
         /** @enum {string} */
         Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button";
+        LogDetail: components["schemas"]["LogEntry"] & {
+            related: components["schemas"]["LogEntry"][];
+        };
         LogEntry: {
+            code?: string | null;
+            correlation?: string | null;
+            details?: Record<string, unknown> | null;
+            device?: string | null;
+            device_name?: string | null;
             entry?: string | null;
+            entry_name?: string | null;
             /** Format: int64 */
             id: number;
             level: components["schemas"]["LogLevel"];
             message: string;
             plugin: string;
+            reason?: components["schemas"]["Reason"] | null;
             source: components["schemas"]["LogSource"];
             /** Format: int64 */
             time: number;
+            version?: string | null;
         };
         /** @enum {string} */
         LogLevel: "info" | "warning" | "error";
@@ -683,6 +710,8 @@ export interface components {
             setup: Record<string, unknown>;
             version?: string | null;
         };
+        /** @enum {string} */
+        Reason: "normal_stop" | "crash" | "connection_lost" | "wrong_credentials" | "rate_limited" | "unsupported" | "timeout" | "other";
         /** @enum {string} */
         Role: "admin" | "user";
         Room: {
@@ -1541,7 +1570,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Newest first; `level` is the minimum level */
+            /** @description Newest first; `level` is the minimum level; `details` is always null */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1549,6 +1578,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LogEntry"][];
                 };
+            };
+        };
+    };
+    get_log: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry with its details and up to 5 related entries, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

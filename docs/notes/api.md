@@ -12,6 +12,6 @@
 - `GET /events?entity=a,b,c`: up to 3 comma-separated entities in one request (a chart widget is one request); each entity is its own indexed `LIMIT` read joined with `UNION ALL`, so a busy series can't crowd out a quiet one.
 - Reorders run in `BEGIN IMMEDIATE`: a deferred transaction that reads first can't upgrade its WAL snapshot after the history writer commits.
 - Automations (admin only): `GET /automations`, `GET/PUT/DELETE /automations/{id}`; `PUT` returns 201 created or 200 replaced, 400 invalid, 409 over the limit. `enabled` (default true) turns an automation off without deleting it.
-- Logs (admin): `GET /logs?plugin&entry&level&since&limit` newest first, `level` is a minimum, `limit` at most 200. WS sends admins `{"type":"logs","revision":R}` after each batch is written.
+- Logs (admin): `GET /logs?plugin&entry&level&since&limit` newest first, `level` is a minimum, `limit` at most 200, `details` always null. `GET /logs/{id}` adds `details` and `related` (at most 5, oldest first), 404 if pruned. WS sends admins `{"type":"logs","revision":R}` after each batch is written.
 - `GET /entries` includes `status`: `starting`, `ready` or `down` (start failed, or not started).
 - Found (admin): `GET /found`, `POST /found/{id}/ignore` (204, 404). `POST /plugins/{id}/setup` takes optional `found` and `address`; 404 if that item isn't shown for that plugin, 409 if its address changed or it was already added. WS sends admins `{"type":"found","count":N,"revision":R}` on connect and on change.

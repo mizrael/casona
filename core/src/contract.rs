@@ -86,10 +86,29 @@ pub struct EntryUpdateRequest {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Ok,
-    Error { message: String },
-    Form { schema: Value, context: Value },
-    Redirect { url: String, context: Value },
-    Done { title: String, data: Value },
+    Error {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 1, max = 31), regex(pattern = r"^[A-Za-z0-9_.-]+$"))]
+        code: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<serde_json::Map<String, Value>>")]
+        details: Option<Value>,
+    },
+    Form {
+        schema: Value,
+        context: Value,
+    },
+    Redirect {
+        url: String,
+        context: Value,
+    },
+    Done {
+        title: String,
+        data: Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -161,14 +180,37 @@ pub enum LogLevel {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    NormalStop,
+    Crash,
+    ConnectionLost,
+    WrongCredentials,
+    RateLimited,
+    Unsupported,
+    Timeout,
+    Other,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LogMessage {
     pub level: LogLevel,
     #[serde(default)]
     pub entry: Option<String>,
+    #[serde(default)]
+    pub device: Option<String>,
     #[schemars(length(min = 1, max = 256))]
     pub message: String,
+    #[serde(default)]
+    pub reason: Option<Reason>,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 31), regex(pattern = r"^[A-Za-z0-9_.-]+$"))]
+    pub code: Option<String>,
+    #[serde(default)]
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
+    pub details: Option<Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, utoipa::ToSchema)]
@@ -245,6 +287,17 @@ pub struct SetSetpoints {
 #[serde(deny_unknown_fields)]
 pub struct SetMode {
     pub mode: ThermostatMode,
+}
+
+impl Reply {
+    pub fn error(message: impl Into<String>) -> Reply {
+        Reply::Error {
+            message: message.into(),
+            reason: None,
+            code: None,
+            details: None,
+        }
+    }
 }
 
 fn fits<T: DeserializeOwned>(value: &Value) -> bool {
@@ -396,7 +449,18 @@ mod tests {
     #[test]
     fn replies_round_trip() {
         let r: Reply = serde_json::from_value(json!({"type": "error", "message": "nope"})).unwrap();
-        assert_eq!(r, Reply::Error { message: "nope".into() });
+        assert_eq!(r, Reply::error("nope"));
+        let r: Reply = serde_json::from_value(
+            json!({"type": "error", "message": "nope", "reason": "unsupported", "code": "mode", "details": {"a": 1}}),
+        )
+        .unwrap();
+        assert!(matches!(
+            r,
+            Reply::Error {
+                reason: Some(Reason::Unsupported),
+                ..
+            }
+        ));
         assert_eq!(serde_json::to_value(Reply::Ok).unwrap(), json!({"type": "ok"}));
     }
 }

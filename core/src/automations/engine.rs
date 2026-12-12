@@ -256,7 +256,7 @@ impl Run {
                         .await;
                     match reply {
                         Ok(Reply::Ok) => {}
-                        Ok(Reply::Error { message }) => {
+                        Ok(Reply::Error { message, .. }) => {
                             tracing::warn!(automation = %a.id, entity, name, message, "command rejected, run stopped");
                             return;
                         }

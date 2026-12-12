@@ -9,7 +9,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | Topic | Dir | Payload |
 |---|---|---|
 | `manifest` (retained) | p→c | `{version, setup, events, oauth?: {portal}}`; `setup` and each `events.<name>` are JSON Schema 2020-12 |
-| `status` (retained, LWT) | p→c | `online` or `offline` (plain text) |
+| `status` (retained, LWT) | p→c | `online`, `offline` (clean shutdown), `crashed` (fatal error) or `lost` (LWT) (plain text) |
 | `setup` | c→p req | `{id, expires, data, context, callback}` → `form {schema, context}` \| `redirect {url, context}` \| `done {title, data}` \| `error {message}` |
 | `start` | c→p req | `{id, expires, entry, data}` → `ok` \| `error` |
 | `stop` | c→p req | `{id, expires, entry}` → `ok` \| `error` |
@@ -18,8 +18,8 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | `devices` | p→c | `{entry, request?, devices: [{key, name, model?, manufacturer?, secrets?, entities: [{key, kind, name, unit?, modes?}]}]}` |
 | `state` | p→c | `{entry, device, entity, state, available, request?}` (`device`, `entity` are keys) |
 | `event` | p→c | `{entry, device?, entity?, name, data}` (keys); fired as `<plugin>.<name>`, core adds `device`/`entity` ids to `data` |
-| `log` | p→c | `{level: info\|warning\|error, entry?, message}`; at most 1 KiB, `entry` must be the plugin's (see logs.md) |
-| `reply/<request id>` | both | `{type: "ok"}`, `{type: "error", message}`, or the setup replies above |
+| `log` | p→c | `{level: info\|warning\|error, entry?, device?, message, reason?, code?, details?}`; at most 6 KiB, `entry` must be the plugin's, `device` is a key (see logs.md) |
+| `reply/<request id>` | both | `{type: "ok"}`, `{type: "error", message, reason?, code?, details?}`, or the setup replies above |
 
 - Requests set MQTT 5 response topic `hub/plugins/<id>/reply/<request id>`, correlation data = request id, and message expiry. `expires` is unix ms. Both sides subscribe to `reply/#` with no-local.
 - Receivers drop expired requests and answer a repeated id with the cached reply.
@@ -72,6 +72,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - mysa: `close()` tears down the SDK's MQTT connection and keep-alive timers through its private fields, blocks reconnects and clears any keep-alive a late `startRealtimeUpdates` registers; the SDK has no public close.
 - mysa: the SDK logger is silenced (its messages can carry device ids and raw errors); logs carry error class plus HTTP status or a known Cognito code only (others show as `other`); unexpected model strings show as `unknown`. Fixed texts: `Sign-in refused: set the account up again` when the refresh token is refused (redo setup from the Integration page), `Cannot reach Mysa`, rate limiting, `Live updates from Mysa are unavailable; retrying`.
 - On a first start with the node unreachable the plugin replies `error` (core retries); after a successful connect, a lost node shows as unavailable entities.
+- SDK: `PluginError(message, reason, code, details)` and `hub.log(..., device=, reason=, code=, details=)` send the failure fields; both SDKs drop secret-looking keys from `details` and unknown reasons before sending. LWT is `lost`; a fatal error publishes `crashed` (Python: the receive loop raised; Node: `uncaughtException`). Plugins put only hosts, HTTP statuses, error class names and allowed values in details; mysa adds the setup email so core can show it masked.
 - SDK: `hub.log(level, message, entry)` strips control characters and truncates to 256; `Problem(hub, entry)` logs `report()` only when the message changes and `clear()` (`Connected again`) only after a reported problem, and swallows publish errors. Plugins log on transitions, never per poll. The Node SDK mirrors this (see sdk-node.md).
 - Error and log texts are fixed, capitalized and secret-free: `Sign-in refused: …`, `Cannot reach …`, `… is rate-limiting requests; …` (HTTP 429 or AWS throttling), `Skipped N thermostats Casona does not support (models)`. mysa logs a refresh problem once 3 failures mark entities unavailable.
 - SDK: requests run concurrently; the reply cache never evicts unexpired ids (replies `busy` when full); SIGTERM publishes retained `offline` before disconnecting.

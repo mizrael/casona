@@ -326,3 +326,23 @@ nav.tabs.solo { display: none; }
 @media (min-width: 900px) { nav.tabs.solo { display: flex; } }
 .app.solo { padding-bottom: 40px; }
 .roomrow .icon-btn:disabled { opacity: .35; cursor: default; }
+.log li > a { display: flex; align-items: flex-start; gap: 12px; flex: 1; min-height: 60px; color: inherit; text-decoration: none; }
+.log li > a > .i:last-child { align-self: center; color: var(--muted); flex: none; }
+.log li.current { background: var(--bg); border-radius: 12px; }
+.log-mark { color: var(--muted); display: grid; place-items: center; }
+.log-cols { display: grid; gap: 16px; grid-template-columns: 1fr; align-items: start; }
+.log-main { display: grid; gap: 16px; }
+@media (min-width: 900px) { .log-cols { grid-template-columns: 1fr 1fr; } }
+.log-title { display: flex; gap: 16px; align-items: flex-start; }
+.log-title small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 700; font-size: 14px; flex-wrap: wrap; }
+.log-title h1 { font-size: 22px; margin: 4px 0 0; line-height: 1.25; overflow-wrap: anywhere; }
+.lvl.lg { width: 52px; height: 52px; border-radius: 16px; }
+.log-fields { margin: 0; }
+.log-fields div { display: flex; align-items: center; gap: 12px; min-height: 48px; border-bottom: 1px solid var(--line); }
+.log-fields div:last-child { border-bottom: 0; }
+.log-fields dt { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 700; }
+.log-fields dd { margin: 0 0 0 auto; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.log-fields dd a { color: inherit; }
+.log-fields code { background: var(--bg); padding: 4px 8px; border-radius: 8px; font-size: 14px; }
+.log-raw h2 .pill { margin-left: auto; }
+.log-raw pre { margin: 8px 0 0; padding: 16px; border-radius: 16px; background: #221f1b; color: #f4efe6; font-size: 13px; line-height: 1.5; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

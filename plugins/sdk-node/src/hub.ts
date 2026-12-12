@@ -27,7 +27,30 @@ export type SetupResult =
 
 export type LogLevel = 'info' | 'warning' | 'error'
 
-export class PluginError extends Error {}
+export type Reason =
+  | 'normal_stop'
+  | 'crash'
+  | 'connection_lost'
+  | 'wrong_credentials'
+  | 'rate_limited'
+  | 'unsupported'
+  | 'timeout'
+  | 'other'
+
+export interface Failure {
+  reason?: Reason
+  code?: string
+  details?: JsonObject
+}
+
+export class PluginError extends Error {
+  readonly failure: Failure
+
+  constructor(message: string, failure: Failure = {}) {
+    super(message)
+    this.failure = failure
+  }
+}
 
 export class PublishError extends Error {}
 
@@ -55,6 +78,20 @@ type RequestKind = (typeof REQUESTS)[number]
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
 const LOG_LEVELS: readonly string[] = ['info', 'warning', 'error']
 const LOG_LENGTH = 256
+const SECRET_KEYS = [
+  'password',
+  'passwd',
+  'pwd',
+  'token',
+  'secret',
+  'key',
+  'authorization',
+  'cookie',
+  'refresh',
+  'credential',
+  'rtsp',
+  'session',
+]
 const MAX_LIFETIME_MS = 3_600_000
 export const CACHE_SIZE = 1024
 
@@ -183,9 +220,12 @@ export class Hub {
     await this.publish('event', withoutUndefined({ entry, device, entity, name, data }))
   }
 
-  async log(level: LogLevel, message: string, entry?: string): Promise<void> {
+  async log(level: LogLevel, message: string, entry?: string, failure: Failure & { device?: string } = {}): Promise<void> {
     if (!LOG_LEVELS.includes(level)) throw new Error(`unknown log level ${String(level)}`)
-    await this.publish('log', withoutUndefined({ level, entry, message: cleanLog(message) }))
+    await this.publish(
+      'log',
+      withoutUndefined({ level, entry, device: failure.device, message: cleanLog(message), ...safeFailure(failure) }),
+    )
   }
 
   async updateEntry(entry: string, data: JsonObject): Promise<void> {
@@ -286,7 +326,7 @@ export class Hub {
       }
       return { type: 'ok' }
     } catch (error) {
-      if (error instanceof PluginError) return { type: 'error', message: error.message }
+      if (error instanceof PluginError) return { type: 'error', message: error.message, ...safeFailure(error.failure) }
       if (error instanceof PublishError) {
         this.warn(`${kind} request ${id} failed to publish: ${error.message}`)
         return { type: 'error', message: 'Publish failed' }
@@ -295,6 +335,27 @@ export class Hub {
       return { type: 'error', message: 'Internal error' }
     }
   }
+}
+
+export function safeDetails(value: Json): Json {
+  if (Array.isArray(value)) return value.map(safeDetails)
+  if (isObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([k]) => !SECRET_KEYS.some((s) => k.toLowerCase().includes(s)))
+        .map(([k, v]) => [k, safeDetails(v)]),
+    )
+  }
+  return value
+}
+
+function safeFailure(failure: Failure): Failure {
+  const details = failure.details === undefined ? undefined : (safeDetails(failure.details) as JsonObject)
+  return withoutUndefined({
+    reason: failure.reason,
+    code: failure.code,
+    details: details !== undefined && Object.keys(details).length > 0 ? details : undefined,
+  }) as Failure
 }
 
 function str(value: Json | undefined): string {
@@ -316,17 +377,17 @@ export class Problem {
     this.entry = entry
   }
 
-  async report(level: LogLevel, message: string): Promise<void> {
-    if (message !== this.message && (await this.send(level, message))) this.message = message
+  async report(level: LogLevel, message: string, failure: Failure = {}): Promise<void> {
+    if (message !== this.message && (await this.send(level, message, failure))) this.message = message
   }
 
   async clear(message = 'Connected again'): Promise<void> {
     if (this.message !== undefined && (await this.send('info', message))) this.message = undefined
   }
 
-  private async send(level: LogLevel, message: string): Promise<boolean> {
+  private async send(level: LogLevel, message: string, failure: Failure = {}): Promise<boolean> {
     try {
-      await this.hub.log(level, message, this.entry)
+      await this.hub.log(level, message, this.entry, failure)
       return true
     } catch {
       return false

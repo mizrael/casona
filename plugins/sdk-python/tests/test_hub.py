@@ -31,6 +31,13 @@ class DemoPlugin(Plugin):
         self.calls.append("setup")
         if data.get("fail") == "plugin":
             raise PluginError("bad host")
+        if data.get("fail") == "detailed":
+            raise PluginError(
+                "Sign-in refused: wrong email or password",
+                reason="wrong_credentials",
+                code="NotAuthorized",
+                details={"username": "a@b.c", "password": "pw", "nested": [{"api_key": "k", "n": 1}]},
+            )
         if data.get("fail") == "crash":
             raise RuntimeError(data["secret"])
         if data.get("oauth"):
@@ -86,6 +93,39 @@ async def test_plugin_error_becomes_error_reply(setup):
     hub, _, recorder = setup
     await hub.dispatch(PREFIX + "setup", request(data={"fail": "plugin"}), PREFIX + "reply/r1", b"r1")
     assert recorder.on("reply/r1")[0][0] == {"type": "error", "message": "bad host"}
+
+
+async def test_plugin_error_carries_safe_failure_fields(setup):
+    hub, _, recorder = setup
+    await hub.dispatch(PREFIX + "setup", request(data={"fail": "detailed"}), PREFIX + "reply/r1", b"r1")
+    assert recorder.on("reply/r1")[0][0] == {
+        "type": "error",
+        "message": "Sign-in refused: wrong email or password",
+        "reason": "wrong_credentials",
+        "code": "NotAuthorized",
+        "details": {"username": "a@b.c", "nested": [{"n": 1}]},
+    }
+
+
+async def test_log_sends_device_reason_code_and_safe_details(setup):
+    hub, _, recorder = setup
+    await hub.log(
+        "warning",
+        "Cannot reach the node",
+        "e1",
+        device="d1",
+        reason="bogus",
+        code="ECONNREFUSED",
+        details={"Refresh_Token": "x", "port": 6053},
+    )
+    assert recorder.on("log")[0][0] == {
+        "level": "warning",
+        "entry": "e1",
+        "device": "d1",
+        "message": "Cannot reach the node",
+        "code": "ECONNREFUSED",
+        "details": {"port": 6053},
+    }
 
 
 async def test_unexpected_exception_becomes_generic_error_reply(setup, caplog):

@@ -186,9 +186,12 @@ async def test_wrong_key_is_named_at_setup_and_start_without_the_key(plugin):
     with pytest.raises(PluginError) as setup_error:
         await plugin.setup(WRONG_KEY, None, "")
     assert str(setup_error.value) == "Sign-in refused: wrong encryption key"
+    assert (setup_error.value.reason, setup_error.value.code) == ("wrong_credentials", "InvalidEncryptionKeyAPIError")
+    assert KEY not in json.dumps(setup_error.value.details)
     with pytest.raises(PluginError) as start_error:
         await plugin.start("e1", WRONG_KEY, "s1")
     assert str(start_error.value) == "Sign-in refused: set the node up again"
+    assert start_error.value.reason == "wrong_credentials"
     with pytest.raises(PluginError) as unreachable:
         await plugin.setup(UNREACHABLE, None, "")
     assert str(unreachable.value) == "Cannot reach the node"
@@ -203,7 +206,14 @@ async def test_lost_node_is_logged_once_then_recovery(plugin):
     await node.logic.on_connect()
     await settle()
     assert plugin.recorder.logs() == [
-        {"level": "warning", "entry": "e1", "message": "Cannot reach the node"},
+        {
+            "level": "warning",
+            "entry": "e1",
+            "message": "Cannot reach the node",
+            "reason": "connection_lost",
+            "code": "SocketAPIError",
+            "details": {"host": "node"},
+        },
         {"level": "info", "entry": "e1", "message": "Connected again"},
     ]
     assert KEY not in json.dumps(plugin.recorder.messages)

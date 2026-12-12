@@ -21,8 +21,12 @@ const route = useRoute()
 const router = useRouter()
 const plugin = computed(() => (typeof route.query.plugin === 'string' ? route.query.plugin : undefined))
 const level = computed<Level>({
-  get: () => (route.query.level === 'warning' || route.query.level === 'error' ? route.query.level : 'all'),
-  set: (value) => router.replace({ query: { ...route.query, level: value === 'all' ? undefined : value } }),
+  get: () => {
+    const q = route.query.level
+    if (q === 'warning' || q === 'error' || q === 'all') return q
+    return plugin.value ? 'all' : 'warning'
+  },
+  set: (value) => router.replace({ query: { ...route.query, level: value } }),
 })
 const { logs, loaded } = useLogs(() => ({
   plugin: plugin.value,
@@ -40,7 +44,7 @@ const { logs, loaded } = useLogs(() => ({
       </span>
       <Seg v-model="level" :options="LEVELS" label="Level" small />
     </div>
-    <section v-if="logs.length" class="card"><LogList :logs="logs" :filter="!plugin" /></section>
+    <section v-if="logs.length" class="card"><LogList :logs="logs" /></section>
     <div v-else-if="loaded" class="empty small" role="img" aria-label="Empty"><Icon name="log" /></div>
   </main>
 </template>

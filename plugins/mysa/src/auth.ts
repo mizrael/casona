@@ -8,6 +8,7 @@ import {
   CognitoUserSession,
   type ICognitoStorage,
 } from 'amazon-cognito-identity-js'
+import type { Failure } from 'casona-plugin'
 import { MysaApiClient, MysaApiError, UnauthenticatedError, type Logger } from 'mysa-js-sdk'
 
 export const POOL = { UserPoolId: 'us-east-1_GUFWfhI7g', ClientId: '19efs8tgqe942atbqmot5m36t3' }
@@ -78,6 +79,33 @@ export function reason(error: unknown): string {
   const name = error instanceof Error ? error.constructor.name : typeof error
   const detail = code(inner)
   return `${name} ${detail !== undefined && KNOWN_CODES.has(detail) ? detail : 'other'}`
+}
+
+export function failure(error: unknown): Failure {
+  const name = error instanceof Error ? error.constructor.name : typeof error
+  if (error instanceof MysaApiError) {
+    return {
+      reason: error.status === 429 ? 'rate_limited' : 'other',
+      code: `http.${error.status}`,
+      details: { error: name, upstream_status: error.status },
+    }
+  }
+  const inner = error instanceof UnauthenticatedError ? error.cause : error
+  const detail = code(inner)
+  const known = detail !== undefined && KNOWN_CODES.has(detail) ? detail : undefined
+  const trouble = classify(error)
+  return {
+    reason:
+      trouble === 'signin'
+        ? 'wrong_credentials'
+        : trouble === 'ratelimit'
+          ? 'rate_limited'
+          : known === 'TimeoutError'
+            ? 'timeout'
+            : 'connection_lost',
+    code: known,
+    details: { error: name },
+  }
 }
 
 export function signIn(email: string, password: string): Promise<CognitoUserSession> {

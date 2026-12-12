@@ -14,10 +14,10 @@ use utoipa_axum::routes;
 use crate::app::{AppState, Flow, Redirect};
 use crate::auth::{Admin, random_secret, request_host};
 use crate::contract::LogLevel;
-use crate::contract::Reply;
+use crate::contract::{Reason, Reply};
 use crate::entries::{Entries, Entry};
 use crate::error::{ApiError, ApiResult};
-use crate::logs::{WITHHELD, clean};
+use crate::logs::{Log, WITHHELD, clean};
 use crate::plugins::{EntryStatus, PluginInfo, Plugins, RequestError, SetupInput as PluginSetup, compile, https_url};
 
 const FLOW_TTL: Duration = Duration::from_secs(600);
@@ -124,6 +124,14 @@ struct Step {
     found: Option<i64>,
     host: Option<Value>,
     callback: String,
+    flow: Option<String>,
+}
+
+fn correlated(log: Log, flow: Option<&str>) -> Log {
+    match flow {
+        Some(flow) => log.correlation(flow),
+        None => log,
+    }
 }
 
 async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupStep>> {
@@ -136,6 +144,7 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
         found,
         host,
         callback,
+        flow: flow_id,
     } = s;
     let request = PluginSetup {
         plugin: plugin.clone(),
@@ -158,7 +167,8 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
     let reply = match plugins.setup(request).await {
         Ok(reply) => reply,
         Err(RequestError::Timeout) => {
-            state.logs.write(&plugin, None, LogLevel::Error, "Setup: no answer");
+            let log = Log::new(&plugin, LogLevel::Error, "Setup failed: no answer").reason(Some(Reason::Timeout));
+            state.logs.write(correlated(log, flow_id.as_deref()));
             return Err(ApiError::Timeout);
         }
         Err(e) => return Err(e.into()),
@@ -204,9 +214,19 @@ async fn step(state: &AppState, admin: &Admin, s: Step) -> ApiResult<Json<SetupS
             plugins.entry_added(entry.clone()).await;
             Ok(Json(SetupStep::Done { entry }))
         }
-        Reply::Error { message } => {
+        Reply::Error {
+            message,
+            reason,
+            code,
+            details,
+        } => {
             let message = clean(&message).unwrap_or_else(|| WITHHELD.to_owned());
-            state.logs.write(&plugin, None, LogLevel::Error, &message);
+            let log = Log::new(&plugin, LogLevel::Error, message.clone())
+                .by_plugin()
+                .reason(reason)
+                .code(code.as_deref())
+                .details(details);
+            state.logs.write(correlated(log, flow_id.as_deref()));
             Err(ApiError::Unprocessable(message))
         }
         Reply::Ok => Err(ApiError::Unprocessable("unexpected reply".into())),
@@ -250,6 +270,7 @@ async fn start_setup(
         found: input.found,
         host,
         callback,
+        flow: None,
     };
     step(&state, &admin, s).await
 }
@@ -307,6 +328,7 @@ async fn continue_setup(
         found,
         host,
         callback,
+        flow: Some(flow.clone()),
     };
     let result = step(&state, &admin, s).await?;
     state.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);

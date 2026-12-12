@@ -135,6 +135,7 @@ async def test_setup_refuses_bad_ip_account_or_stream(plugin, fakes):
     with pytest.raises(PluginError) as error:
         await plugin.setup({**DATA, "password": "bad"}, None, "")
     assert str(error.value) == "Sign-in refused: wrong camera account or password"
+    assert error.value.reason == "wrong_credentials"
     fakes.down = True
     with pytest.raises(PluginError) as error:
         await plugin.setup(DATA, None, "")
@@ -193,7 +194,14 @@ async def test_lost_camera_is_logged_once_then_recovery_without_secrets(plugin, 
     await plugin.stop("e1")
     logs = [m for t, m in plugin.recorder.messages if t == "log"]
     assert logs == [
-        {"level": "warning", "entry": "e1", "message": "Cannot reach the camera"},
+        {
+            "level": "warning",
+            "entry": "e1",
+            "message": "Cannot reach the camera",
+            "reason": "connection_lost",
+            "code": "OSError",
+            "details": {"host": "192.168.1.40"},
+        },
         {"level": "info", "entry": "e1", "message": "Connected again"},
     ]
     assert "secret" not in json.dumps(logs)

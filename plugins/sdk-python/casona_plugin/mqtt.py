@@ -74,6 +74,10 @@ async def _session(client: aiomqtt.Client, hub: Hub, connection: _Connection, st
     await asyncio.wait({receiver, stopper}, return_when=asyncio.FIRST_COMPLETED)
     stopper.cancel()
     if receiver.done():
+        error = receiver.exception()
+        if error is not None and not isinstance(error, (aiomqtt.MqttError, PublishError)):
+            with suppress(Exception):
+                await client.publish(hub.status_topic, b"crashed", qos=1, retain=True)
         receiver.result()
         return
     receiver.cancel()
@@ -103,7 +107,7 @@ async def run(plugin: Plugin, default_id: str) -> None:
                 password=password,
                 identifier=f"casona-plugin-{plugin_id}",
                 protocol=aiomqtt.ProtocolVersion.V5,
-                will=aiomqtt.Will(hub.status_topic, b"offline", qos=1, retain=True),
+                will=aiomqtt.Will(hub.status_topic, b"lost", qos=1, retain=True),
             ) as client:
                 backoff = 1.0
                 await _session(client, hub, connection, stopping)

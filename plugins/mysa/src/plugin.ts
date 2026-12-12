@@ -5,6 +5,7 @@ import {
   errorName,
   type Device,
   type Entity,
+  type Failure,
   type Hub,
   type Json,
   type JsonObject,
@@ -24,7 +25,7 @@ import type {
   StateChange,
   Status,
 } from 'mysa-js-sdk'
-import { ChallengeError, classify, reason, Session, signIn, type Trouble } from './auth.js'
+import { ChallengeError, classify, failure, reason, Session, signIn } from './auth.js'
 
 const VERSION = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string })
   .version
@@ -94,10 +95,11 @@ export const mysaCloud: Cloud = {
   open: (username, start) => new Session(username, start),
 }
 
-function problem(trouble: Trouble, retry: string): [LogLevel, string] {
-  if (trouble === 'ratelimit') return ['warning', RATE_LIMITED + retry]
-  if (trouble === 'signin') return ['error', SIGN_IN_REFUSED]
-  return ['warning', CANNOT_REACH]
+function problem(error: unknown, retry: string): [LogLevel, string, Failure] {
+  const trouble = classify(error)
+  if (trouble === 'ratelimit') return ['warning', RATE_LIMITED + retry, failure(error)]
+  if (trouble === 'signin') return ['error', SIGN_IN_REFUSED, failure(error)]
+  return ['warning', CANNOT_REACH, failure(error)]
 }
 
 function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -294,12 +296,12 @@ export class Account {
         failed = true
         console.warn(`entry ${this.entry}: live updates failed (${reason(error)})`)
         if (classify(error) !== 'unreachable') {
-          await this.problem.report(...problem(classify(error), 'retrying later'))
+          await this.problem.report(...problem(error, 'retrying later'))
           return
         }
       }
     }
-    if (failed) await this.problem.report('warning', LIVE_UNAVAILABLE)
+    if (failed) await this.problem.report('warning', LIVE_UNAVAILABLE, { reason: 'connection_lost', code: 'live_updates' })
   }
 
   async refresh(): Promise<void> {
@@ -316,7 +318,7 @@ export class Account {
       if (classify(error) === 'signin') this.failures = Math.max(this.failures, FAILURES_BEFORE_UNAVAILABLE)
       console.warn(`entry ${this.entry}: refresh failed (${reason(error)})`)
       if (this.failures >= FAILURES_BEFORE_UNAVAILABLE) {
-        await this.problem.report(...problem(classify(error), 'retrying later'))
+        await this.problem.report(...problem(error, 'retrying later'))
       }
     }
     await this.publish().catch((error) => console.warn(`entry ${this.entry}: state not published (${errorName(error)})`))
@@ -419,24 +421,36 @@ export class Account {
 
   async command(device: string, entity: string, name: string, data: JsonObject, request: string): Promise<void> {
     const t = this.devices.get(device)
-    if (t === undefined || entity !== THERMOSTAT) throw new PluginError('Unknown entity')
+    if (t === undefined || entity !== THERMOSTAT) throw new PluginError('Unknown entity', { reason: 'unsupported', code: 'unknown_entity' })
     let setPoint: number | undefined
     let mode: Mode | undefined
     if (name === 'set_setpoints') {
-      if (data.cool !== undefined && data.cool !== null) throw new PluginError('This thermostat only heats')
+      if (data.cool !== undefined && data.cool !== null) {
+        throw new PluginError('This thermostat only heats', { reason: 'unsupported', code: 'cool_not_supported' })
+      }
       const heat = data.heat
-      if (typeof heat !== 'number' || !Number.isFinite(heat)) throw new PluginError('Heat setpoint required')
+      if (typeof heat !== 'number' || !Number.isFinite(heat)) {
+        throw new PluginError('Heat setpoint required', { reason: 'unsupported', code: 'heat_required' })
+      }
       if ((t.min !== undefined && heat < t.min) || (t.max !== undefined && heat > t.max)) {
-        throw new PluginError(`Heat setpoint must be between ${t.min} and ${t.max}`)
+        throw new PluginError(`Heat setpoint must be between ${t.min} and ${t.max}`, {
+          reason: 'unsupported',
+          code: 'setpoint_out_of_range',
+          details: { min: t.min ?? null, max: t.max ?? null },
+        })
       }
       setPoint = heat
     } else if (name === 'set_mode') {
       if (!(MODES as readonly Json[]).includes(data.mode ?? null)) {
-        throw new PluginError('This thermostat supports only off and heat')
+        throw new PluginError('This thermostat supports only off and heat', {
+          reason: 'unsupported',
+          code: 'mode_not_supported',
+          details: { supported: [...MODES] },
+        })
       }
       mode = data.mode as Mode
     } else {
-      throw new PluginError('Unknown command')
+      throw new PluginError('Unknown command', { reason: 'unsupported', code: 'unknown_command' })
     }
     const received = Date.now()
     const operation = this.commands.then(() => this.send(t, setPoint, mode, received))
@@ -449,15 +463,15 @@ export class Account {
     } catch (error) {
       if (error instanceof PluginError) throw error
       console.warn(`entry ${this.entry}: command failed (${reason(error)})`)
-      if (classify(error) === 'ratelimit') throw new PluginError(RATE_LIMITED + 'try again later')
-      if (classify(error) === 'signin') throw new PluginError(SIGN_IN_REFUSED)
-      throw new PluginError('Mysa did not accept the command')
+      if (classify(error) === 'ratelimit') throw new PluginError(RATE_LIMITED + 'try again later', failure(error))
+      if (classify(error) === 'signin') throw new PluginError(SIGN_IN_REFUSED, failure(error))
+      throw new PluginError('Mysa did not accept the command', failure(error))
     }
     await this.publish(request, t.id)
   }
 
   private async send(t: Thermostat, setPoint: number | undefined, mode: Mode | undefined, received: number): Promise<void> {
-    if (this.closed || Date.now() - received >= COMMAND_TIMEOUT_MS) throw new PluginError('Mysa is busy; try again')
+    if (this.closed || Date.now() - received >= COMMAND_TIMEOUT_MS) throw new PluginError('Mysa is busy; try again', { reason: 'timeout', code: 'busy' })
     const matches = (seen: Observation) => (mode !== undefined ? seen.mode === mode : seen.setPoint === setPoint)
     let resolve!: () => void
     const confirmed = new Promise<boolean>((r) => (resolve = () => r(true)))
@@ -469,11 +483,11 @@ export class Account {
       const ok = await Promise.race([confirmed, new Promise<boolean>((r) => (timer = setTimeout(r, CONFIRM_MS, false)))])
       if (ok) return
       const state = (await this.client.getDeviceStates()).DeviceStatesObj?.[t.id]
-      if (state === undefined) throw new PluginError('The thermostat did not apply the change')
+      if (state === undefined) throw new PluginError('The thermostat did not apply the change', { reason: 'timeout', code: 'not_applied' })
       this.rest(t, state)
       const raw = num(state.TstatMode?.v) ?? num(state.Mode?.v)
       const seen = { setPoint: num(state.SetPoint?.v), mode: raw === undefined ? undefined : RAW_MODES[raw] }
-      if (!matches(seen)) throw new PluginError('The thermostat did not apply the change')
+      if (!matches(seen)) throw new PluginError('The thermostat did not apply the change', { reason: 'timeout', code: 'not_applied' })
     } finally {
       clearTimeout(timer)
       this.waiters.delete(waiter)
@@ -542,12 +556,20 @@ export class MysaPlugin implements Plugin {
       homes = await deadline(connection.client.getHomes(), SETUP_TIMEOUT_MS)
       token = connection.refreshToken
     } catch (error) {
-      if (error instanceof ChallengeError) throw new PluginError('Mysa asked for a sign-in step Casona does not support')
+      if (error instanceof ChallengeError) {
+        throw new PluginError('Mysa asked for a sign-in step Casona does not support', {
+          reason: 'unsupported',
+          code: 'challenge',
+          details: { username: email },
+        })
+      }
       const trouble = classify(error)
       console.info(`setup: sign-in failed (${reason(error)})`)
-      if (trouble === 'signin') throw new PluginError('Sign-in refused: wrong email or password')
-      if (trouble === 'ratelimit') throw new PluginError(RATE_LIMITED + 'try again later')
-      throw new PluginError(CANNOT_REACH)
+      const why = failure(error)
+      const details = { ...why.details, username: email }
+      if (trouble === 'signin') throw new PluginError('Sign-in refused: wrong email or password', { ...why, details })
+      if (trouble === 'ratelimit') throw new PluginError(RATE_LIMITED + 'try again later', { ...why, details })
+      throw new PluginError(CANNOT_REACH, { ...why, details })
     } finally {
       await connection?.close()
     }
@@ -618,7 +640,8 @@ export class MysaPlugin implements Plugin {
           void fresh.persistToken()
           await fresh.close()
           console.warn(`entry ${entry}: start failed (${reason(error)})`)
-          throw new PluginError(problem(classify(error), 'retrying later')[1])
+          const [, message, why] = problem(error, 'retrying later')
+          throw new PluginError(message, why)
         }
         this.accounts.set(entry, fresh)
         account = fresh

@@ -17,6 +17,30 @@ CACHE_SIZE = 1024
 UPDATE_DEADLINE = 600.0
 LOG_LEVELS = ("info", "warning", "error")
 LOG_LENGTH = 256
+REASONS = (
+    "normal_stop",
+    "crash",
+    "connection_lost",
+    "wrong_credentials",
+    "rate_limited",
+    "unsupported",
+    "timeout",
+    "other",
+)
+SECRET_KEYS = (
+    "password",
+    "passwd",
+    "pwd",
+    "token",
+    "secret",
+    "key",
+    "authorization",
+    "cookie",
+    "refresh",
+    "credential",
+    "rtsp",
+    "session",
+)
 
 
 @dataclass
@@ -57,7 +81,17 @@ class Done:
 
 
 class PluginError(Exception):
-    pass
+    def __init__(
+        self,
+        message: str,
+        reason: str | None = None,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
+    ):
+        super().__init__(message)
+        self.reason = reason
+        self.code = code
+        self.details = details
 
 
 class PublishError(Exception):
@@ -110,6 +144,28 @@ def _finite(value: Any) -> Any:
 
 def _without_none(value: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in value.items() if v is not None}
+
+
+def safe_details(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: safe_details(v)
+            for k, v in value.items()
+            if isinstance(k, str) and not any(s in k.lower() for s in SECRET_KEYS)
+        }
+    if isinstance(value, list):
+        return [safe_details(v) for v in value]
+    return _finite(value)
+
+
+def _failure(reason: str | None, code: str | None, details: dict[str, Any] | None) -> dict[str, Any]:
+    return _without_none(
+        {
+            "reason": reason if reason in REASONS else None,
+            "code": code,
+            "details": safe_details(details) if isinstance(details, dict) and details else None,
+        }
+    )
 
 
 def _device(device: Device) -> dict[str, Any]:
@@ -204,11 +260,22 @@ class Hub:
         message = {"entry": entry, "device": device, "entity": entity, "name": name, "data": data}
         await self._publish(self._prefix + "event", encode(_without_none(message)))
 
-    async def log(self, level: str, message: str, entry: str | None = None) -> None:
+    async def log(
+        self,
+        level: str,
+        message: str,
+        entry: str | None = None,
+        *,
+        device: str | None = None,
+        reason: str | None = None,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         if level not in LOG_LEVELS:
             raise ValueError(f"unknown log level {level!r}")
         text = "".join(" " if unicodedata.category(c) == "Cc" else c for c in message)[:LOG_LENGTH]
-        payload = {"level": level, "entry": entry, "message": text}
+        payload = {"level": level, "entry": entry, "device": device, "message": text}
+        payload.update(_failure(reason, code, details))
         await self._publish(self._prefix + "log", encode(_without_none(payload)))
 
     async def update_entry(self, entry: str, data: dict[str, Any]) -> None:
@@ -298,7 +365,7 @@ class Hub:
                     )
             return {"type": "ok"}
         except PluginError as error:
-            return {"type": "error", "message": str(error)}
+            return {"type": "error", "message": str(error), **_failure(error.reason, error.code, error.details)}
         except PublishError as error:
             log.warning("%s request %s failed to publish: %s", kind, request_id, error)
             return {"type": "error", "message": "Publish failed"}
@@ -318,17 +385,25 @@ class Problem:
         self.entry = entry
         self.message: str | None = None
 
-    async def report(self, level: str, message: str) -> None:
-        if message != self.message and await self._log(level, message):
+    async def report(
+        self,
+        level: str,
+        message: str,
+        *,
+        reason: str | None = None,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        if message != self.message and await self._log(level, message, reason=reason, code=code, details=details):
             self.message = message
 
     async def clear(self, message: str = "Connected again") -> None:
         if self.message is not None and await self._log("info", message):
             self.message = None
 
-    async def _log(self, level: str, message: str) -> bool:
+    async def _log(self, level: str, message: str, **failure: Any) -> bool:
         try:
-            await self.hub.log(level, message, self.entry)
+            await self.hub.log(level, message, self.entry, **failure)
         except PublishError as error:
             log.warning("entry %s: log not sent (%s)", self.entry, error)
             return False

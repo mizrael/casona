@@ -38,17 +38,29 @@ MANIFEST = {
 T = TypeVar("T")
 
 
-def _problem(error: ResideoError, refused: str, later: str) -> tuple[str, str]:
+def _failure(error: ResideoError, reason: str) -> dict[str, Any]:
+    if isinstance(error, Unreachable):
+        return {"reason": reason, "code": str(error)[:31]}
+    code = f"http.{error.status}" if error.status else type(error).__name__
+    details = {"upstream_status": error.status} if error.status else None
+    return {"reason": reason, "code": code, "details": details}
+
+
+def _problem(error: ResideoError, refused: str, later: str) -> tuple[str, str, dict[str, Any]]:
     if isinstance(error, AuthError) or error.status in (401, 403):
-        return "error", refused
+        return "error", refused, _failure(error, "wrong_credentials")
     if error.status == 429:
-        return "warning", f"Resideo is rate-limiting requests; {later}"
+        return "warning", f"Resideo is rate-limiting requests; {later}", _failure(error, "rate_limited")
     if isinstance(error, Unreachable) or (error.status or 0) >= 500:
-        return "warning", "Cannot reach Resideo"
-    return "warning", "Resideo rejected the request"
+        return "warning", "Cannot reach Resideo", _failure(error, "connection_lost")
+    return "warning", "Resideo rejected the request", _failure(error, "other")
 
 
-def _runtime(error: ResideoError) -> tuple[str, str]:
+def _error(problem: tuple[str, str, dict[str, Any]]) -> PluginError:
+    return PluginError(problem[1], **problem[2])
+
+
+def _runtime(error: ResideoError) -> tuple[str, str, dict[str, Any]]:
     return _problem(error, "Sign-in refused: set the account up again", "retrying later")
 
 
@@ -120,7 +132,8 @@ class Account:
                 for key, (_, device) in self.devices.items():
                     with suppress(Exception):
                         await self.publish(key, device, up=False)
-                await self.problem.report(*_runtime(error))
+                level, message, failure = _runtime(error)
+                await self.problem.report(level, message, **failure)
             except Exception as error:  # noqa: BLE001
                 log.warning("entry %s: poll failed (%s)", self.entry, type(error).__name__)
             else:
@@ -132,21 +145,19 @@ class Account:
 
     async def _command(self, device: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
         if entity != "thermostat" or device not in self.devices:
-            raise PluginError("Unknown entity")
+            raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
         location, current = self.devices[device]
         if name == "set_setpoints":
             values = setpoints_change(current, data)
         elif name == "set_mode":
             values = mode_change(current, data.get("mode"))
         else:
-            raise PluginError("Unknown command")
+            raise PluginError("Unknown command", reason="unsupported", code="unknown_command")
         try:
             await self.call(lambda access: self.client.change(access, location, device, values))
         except ResideoError as error:
             log.warning("entry %s: command %s failed (%s)", self.entry, name, error)
-            raise PluginError(
-                _problem(error, "Sign-in refused: set the account up again", "try again later")[1]
-            ) from None
+            raise _error(_problem(error, "Sign-in refused: set the account up again", "try again later")) from None
         current = {**current, "changeableValues": values}
         self.devices[device] = (location, current)
         await self.publish(device, current, request)
@@ -182,7 +193,7 @@ class ResideoPlugin(Plugin):
         except ResideoError as error:
             log.info("setup: sign-in failed (%s)", error)
             refused = "Sign-in refused: check the consumer key and secret"
-            raise PluginError(_problem(error, refused, "try again later")[1]) from None
+            raise _error(_problem(error, refused, "try again later")) from None
         names = [str(loc.get("name")) for loc in locations if loc.get("name")]
         title = (names[0] if names else "Resideo")[:64]
         return Done(
@@ -198,7 +209,7 @@ class ResideoPlugin(Plugin):
             await account.refresh(request)
         except ResideoError as error:
             log.warning("entry %s: start failed (%s)", entry, error)
-            raise PluginError(_runtime(error)[1]) from None
+            raise _error(_runtime(error)) from None
         if self.accounts.get(entry) is not account:
             raise PluginError("Entry stopped")
         if account.task is None:

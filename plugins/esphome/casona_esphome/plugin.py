@@ -70,10 +70,24 @@ def _client(data: dict[str, Any]) -> APIClient:
 Publication = Callable[[], Awaitable[None]]
 
 
-def _problem(error: Exception) -> tuple[str, str]:
+Failure = dict[str, Any]
+
+
+def _failure(error: Exception, data: dict[str, Any]) -> Failure:
+    reason = "wrong_credentials" if isinstance(error, InvalidEncryptionKeyAPIError) else "connection_lost"
+    if isinstance(error, TimeoutError):
+        reason = "timeout"
+    return {
+        "reason": reason,
+        "code": type(error).__name__[:31],
+        "details": {k: data[k] for k in ("host", "port") if data.get(k) is not None},
+    }
+
+
+def _problem(error: Exception, data: dict[str, Any]) -> tuple[str, str, Failure]:
     if isinstance(error, InvalidEncryptionKeyAPIError):
-        return "error", SIGN_IN_REFUSED
-    return "warning", CANNOT_REACH
+        return "error", SIGN_IN_REFUSED, _failure(error, data)
+    return "warning", CANNOT_REACH, _failure(error, data)
 
 
 class Node:
@@ -105,7 +119,7 @@ class Node:
         self.queue: asyncio.Queue[tuple[Publication, asyncio.Future[None] | None]] = asyncio.Queue()
         self.writer: asyncio.Task[None] | None = None
         self.problem = Problem(hub, entry)
-        self.error: tuple[str, str] = ("warning", CANNOT_REACH)
+        self.error: tuple[str, str, Failure] = ("warning", CANNOT_REACH, {"reason": "timeout"})
 
     async def start(self) -> None:
         self.writer = asyncio.create_task(self._write())
@@ -129,9 +143,9 @@ class Node:
     def command(self, device: str, entity: str, name: str, request: str) -> None:
         info = self.infos.get(entity)
         if self.device is None or device != self.device.key or info is None:
-            raise PluginError("Unknown entity")
+            raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
         if not self.connected:
-            raise PluginError("The node is unavailable")
+            raise PluginError("The node is unavailable", reason="connection_lost", code="disconnected")
         match info, name:
             case SwitchInfo(), "turn_on" | "turn_off":
                 self.client.switch_command(info.key, name == "turn_on", device_id=info.device_id)
@@ -140,7 +154,7 @@ class Node:
             case ButtonInfo(), "press":
                 self.client.button_command(info.key, device_id=info.device_id)
             case _:
-                raise PluginError("Unknown command")
+                raise PluginError("Unknown command", reason="unsupported", code="unknown_command")
         self.commands[entity] = (request, time.monotonic() + COMMAND_WINDOW)
 
     def _enqueue(self, publication: Publication, future: asyncio.Future[None] | None = None) -> None:
@@ -218,9 +232,10 @@ class Node:
 
     async def _on_connect_error(self, error: Exception) -> None:
         log.info("entry %s: cannot connect (%s)", self.entry, type(error).__name__)
-        self.error = _problem(error)
+        self.error = _problem(error, self.data)
         if self.announced:
-            self._enqueue(partial(self.problem.report, *self.error))
+            level, message, failure = self.error
+            self._enqueue(partial(self.problem.report, level, message, **failure))
 
     async def _on_disconnect(self, expected_disconnect: bool) -> None:
         self.generation += 1
@@ -276,11 +291,11 @@ class EsphomePlugin(Plugin):
             async with asyncio.timeout(SETUP_TIMEOUT):
                 await client.connect(login=True, log_errors=False)
                 info = await client.device_info()
-        except InvalidEncryptionKeyAPIError:
-            raise PluginError("Sign-in refused: wrong encryption key") from None
+        except InvalidEncryptionKeyAPIError as error:
+            raise PluginError("Sign-in refused: wrong encryption key", **_failure(error, data)) from None
         except Exception as error:  # noqa: BLE001
             log.info("setup: cannot reach node (%s)", type(error).__name__)
-            raise PluginError(CANNOT_REACH) from None
+            raise PluginError(CANNOT_REACH, **_failure(error, data)) from None
         finally:
             await client.disconnect()
         return Done(title=info.friendly_name or info.name, data=data)
@@ -303,7 +318,7 @@ class EsphomePlugin(Plugin):
             if node.device is None:
                 if created:
                     await self._stop(entry)
-                raise PluginError(node.error[1])
+                raise PluginError(node.error[1], **node.error[2])
             node.announced = True
             await node.snapshot(request)
 

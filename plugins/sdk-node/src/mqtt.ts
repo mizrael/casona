@@ -7,6 +7,7 @@ const PUBLISH_TIMEOUT_MS = 10_000
 export interface Runner {
   hub: Hub
   stop(): Promise<void>
+  crashed(): Promise<void>
 }
 
 export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promise<void>): Runner {
@@ -48,7 +49,7 @@ export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promis
     resubscribe: false,
     reconnectPeriod: 3000,
     connectTimeout: 10_000,
-    will: { topic: hub.statusTopic, payload: Buffer.from('offline'), qos: 1, retain: true },
+    will: { topic: hub.statusTopic, payload: Buffer.from('lost'), qos: 1, retain: true },
   })
 
   client.on('connect', () => {
@@ -85,7 +86,21 @@ export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promis
       console.info('stopped')
     })())
 
-  return { hub, stop }
+  const crashed = async (): Promise<void> => {
+    const sent = await publish(hub.statusTopic, Buffer.from('crashed'), { retain: true }).then(
+      () => true,
+      () => false,
+    )
+    if (!sent) return
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      client.endAsync().catch(() => undefined),
+      new Promise((resolve) => (timer = setTimeout(resolve, PUBLISH_TIMEOUT_MS))),
+    ])
+    clearTimeout(timer)
+  }
+
+  return { hub, stop, crashed }
 }
 
 export function run(plugin: Plugin, defaultId: string, onStop?: () => Promise<void>): Runner {
@@ -95,5 +110,9 @@ export function run(plugin: Plugin, defaultId: string, onStop?: () => Promise<vo
       void runner.stop().finally(() => process.exit(0))
     })
   }
+  process.once('uncaughtException', (error) => {
+    console.error(`crashed: ${error instanceof Error ? error.constructor.name : typeof error}`)
+    void runner.crashed().finally(() => process.exit(1))
+  })
   return runner
 }

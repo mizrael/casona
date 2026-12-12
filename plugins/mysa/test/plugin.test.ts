@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { describe, it, type TestContext } from 'node:test'
-import { Hub, type JsonObject } from 'casona-plugin'
+import { Hub, type JsonObject, type PluginError } from 'casona-plugin'
 import { CognitoUserSession } from 'amazon-cognito-identity-js'
 import { MysaApiError, UnauthenticatedError, type DeviceStates, type Devices, type Homes, type MysaDeviceMode } from 'mysa-js-sdk'
 import { classify, internals, reason, Session } from '../src/auth.js'
@@ -162,7 +162,16 @@ describe('setup', () => {
   it('maps sign-in failures to fixed messages', async () => {
     const { plugin, cloud } = make()
     cloud.signInError = cognitoError('NotAuthorizedException')
-    await assert.rejects(plugin.setup({ email: 'a@b.c', password: 'pw' }, null), /wrong email or password/)
+    await assert.rejects(plugin.setup({ email: 'a@b.c', password: 'pw' }, null), (error: PluginError) => {
+      assert.match(error.message, /wrong email or password/)
+      assert.deepEqual(error.failure, {
+        reason: 'wrong_credentials',
+        code: 'NotAuthorizedException',
+        details: { error: 'Error', username: 'a@b.c' },
+      })
+      assert.ok(!JSON.stringify(error.failure).includes('pw'))
+      return true
+    })
     cloud.signInError = cognitoError('TooManyRequestsException')
     await assert.rejects(plugin.setup({ email: 'a@b.c', password: 'pw' }, null), /rate-limiting/)
     cloud.signInError = Object.assign(new Error('fetch failed'), { code: 'NetworkError' })
@@ -229,7 +238,13 @@ describe('entry', () => {
     const { plugin, recorder, cloud } = make()
     cloud.api.failWith = new UnauthenticatedError('x', cognitoError('NotAuthorizedException'))
     await plugin.hub.dispatch(PREFIX + 'start', request('s1', { entry: 'e1', data: DATA }))
-    assert.deepEqual(recorder.on('reply/s1')[0], { type: 'error', message: SIGN_IN_REFUSED })
+    assert.deepEqual(recorder.on('reply/s1')[0], {
+      type: 'error',
+      message: SIGN_IN_REFUSED,
+      reason: 'wrong_credentials',
+      code: 'NotAuthorizedException',
+      details: { error: 'UnauthenticatedError' },
+    })
     assert.equal(cloud.closed, 1)
     assert.equal(plugin.accounts.size, 0)
   })
@@ -320,7 +335,11 @@ describe('commands', () => {
     const { plugin, cloud } = await started()
     await assert.rejects(plugin.command('e1', 'inf', THERMOSTAT, 'set_setpoints', { heat: 40 }, 'x'), /between 5 and 30/)
     await assert.rejects(plugin.command('e1', 'inf', THERMOSTAT, 'set_setpoints', { cool: 24 }, 'x'), /only heats/)
-    await assert.rejects(plugin.command('e1', 'inf', THERMOSTAT, 'set_mode', { mode: 'cool' }, 'x'), /only off and heat/)
+    await assert.rejects(plugin.command('e1', 'inf', THERMOSTAT, 'set_mode', { mode: 'cool' }, 'x'), (error: PluginError) => {
+      assert.match(error.message, /only off and heat/)
+      assert.deepEqual(error.failure, { reason: 'unsupported', code: 'mode_not_supported', details: { supported: ['off', 'heat'] } })
+      return true
+    })
     await assert.rejects(plugin.command('e1', 'inf', HUMIDITY, 'set_mode', { mode: 'off' }, 'x'), /Unknown entity/)
     await assert.rejects(plugin.command('e1', 'ac', THERMOSTAT, 'set_mode', { mode: 'off' }, 'x'), /Unknown entity/)
     await assert.rejects(plugin.command('e2', 'inf', THERMOSTAT, 'set_mode', { mode: 'off' }, 'x'), /not started/)

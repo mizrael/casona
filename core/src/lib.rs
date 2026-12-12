@@ -6,6 +6,7 @@ pub mod bucket;
 pub mod cameras;
 pub mod contract;
 pub mod db;
+pub mod details;
 pub mod entries;
 pub mod error;
 pub mod found;

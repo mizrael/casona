@@ -167,7 +167,7 @@ async fn send_command(
     };
     match plugins.command(id, name, data, user.source(), None, 0).await? {
         Reply::Ok => Ok(()),
-        Reply::Error { message } => Err(ApiError::Unprocessable(message)),
+        Reply::Error { message, .. } => Err(ApiError::Unprocessable(message)),
         _ => Err(ApiError::Unprocessable("unexpected reply".into())),
     }
 }

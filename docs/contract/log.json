@@ -12,10 +12,46 @@
       ],
       "default": null
     },
+    "device": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "message": {
       "type": "string",
       "minLength": 1,
       "maxLength": 256
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Reason"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 31,
+      "pattern": "^[A-Za-z0-9_.-]+$",
+      "default": null
+    },
+    "details": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "default": null
     }
   },
   "required": [
@@ -31,6 +67,19 @@
         "info",
         "warning",
         "error"
+      ]
+    },
+    "Reason": {
+      "type": "string",
+      "enum": [
+        "normal_stop",
+        "crash",
+        "connection_lost",
+        "wrong_credentials",
+        "rate_limited",
+        "unsupported",
+        "timeout",
+        "other"
       ]
     }
   }

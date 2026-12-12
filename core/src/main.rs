@@ -7,9 +7,10 @@ use casona::app::AppState;
 use casona::auth::{self, Role};
 use casona::automations::{Automations, engine};
 use casona::cameras::Cameras;
+use casona::contract::LogLevel;
 use casona::entries::{self, Entries, MasterKey};
 use casona::found::Found;
-use casona::logs::Logs;
+use casona::logs::{CORE, CORE_VERSION, Log, Logs};
 use casona::plugins::Plugins;
 use casona::state::Hub;
 use casona::{api, db, history, mqtt, tls};
@@ -135,6 +136,11 @@ async fn serve(
     let tls = tls::load(&data.join("tls")).await?;
     let automations = Automations::load(pool.clone()).await?;
     let logs = Logs::spawn(pool.clone());
+    logs.write(Log::new(
+        CORE,
+        LogLevel::Info,
+        format!("Core started · v{CORE_VERSION}"),
+    ));
     let (dispatcher, dispatcher_rx) = engine::channel();
     let state = match mqtt.mqtt_host {
         None => {

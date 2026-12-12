@@ -84,23 +84,33 @@ def setpoints_change(device: dict[str, Any], data: dict[str, Any]) -> dict[str, 
     can = {"heat": bool(allowed & {"Heat", "EmergencyHeat", "Auto"}), "cool": bool(allowed & {"Cool", "Auto"})}
     given = {k: data[k] for k in ("heat", "cool") if data.get(k) is not None}
     if not given:
-        raise PluginError("No setpoint given")
+        raise PluginError("No setpoint given", reason="unsupported", code="no_setpoint")
     for which, value in given.items():
         value = _number(value)
         if value is None:
-            raise PluginError(f"Invalid {which} setpoint")
+            raise PluginError(f"Invalid {which} setpoint", reason="unsupported", code="invalid_setpoint")
         if not can[which]:
-            raise PluginError(f"This thermostat cannot {which}")
+            raise PluginError(f"This thermostat cannot {which}", reason="unsupported", code=f"{which}_not_supported")
         low = _number(device.get(f"min{which.capitalize()}Setpoint"))
         high = _number(device.get(f"max{which.capitalize()}Setpoint"))
         if (low is not None and value < low) or (high is not None and value > high):
-            raise PluginError(f"{which.capitalize()} setpoint out of range")
+            raise PluginError(
+                f"{which.capitalize()} setpoint out of range",
+                reason="unsupported",
+                code="setpoint_out_of_range",
+                details={"min": low, "max": high},
+            )
         if value % _step(device):
-            raise PluginError(f"{which.capitalize()} setpoint must be a multiple of {_step(device):g}")
+            raise PluginError(
+                f"{which.capitalize()} setpoint must be a multiple of {_step(device):g}",
+                reason="unsupported",
+                code="setpoint_step",
+                details={"step": _step(device)},
+            )
         values[f"{which}Setpoint"] = value
     heat, cool = _number(values.get("heatSetpoint")), _number(values.get("coolSetpoint"))
     if values.get("mode") == "Auto" and heat is not None and cool is not None and heat > cool:
-        raise PluginError("Heat setpoint above cool setpoint")
+        raise PluginError("Heat setpoint above cool setpoint", reason="unsupported", code="setpoints_crossed")
     if values.get("thermostatSetpointStatus") == "NoHold":
         values["thermostatSetpointStatus"] = "TemporaryHold"
     return values
@@ -108,10 +118,15 @@ def setpoints_change(device: dict[str, Any], data: dict[str, Any]) -> dict[str, 
 
 def mode_change(device: dict[str, Any], mode: Any) -> dict[str, Any]:
     if not isinstance(mode, str) or mode not in MODES:
-        raise PluginError("Unknown mode")
+        raise PluginError("Unknown mode", reason="unsupported", code="unknown_mode")
     vendor = _vendor(device, mode)
     if vendor is None:
-        raise PluginError(f"This thermostat cannot use mode {mode}")
+        raise PluginError(
+            f"This thermostat cannot use mode {mode}",
+            reason="unsupported",
+            code="mode_not_supported",
+            details={"supported": [str(m) for m in device.get("allowedModes") or []]},
+        )
     values = dict(device.get("changeableValues") or {})
     values["mode"] = vendor
     return values

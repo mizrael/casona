@@ -9,11 +9,11 @@ use utoipa::ToSchema;
 
 use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
-    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, Manifest, Reply,
+    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, Manifest, Reason, Reply,
     SetupRequest, StartRequest, StateMessage, StopRequest, check_command, check_supported, valid_modes, valid_state,
 };
 use crate::entries::{Entries, Entry};
-use crate::logs::{Logs, clean};
+use crate::logs::{Log, Logs, PluginStatus, WITHHELD, clean};
 use crate::model::{Device, Entity, Kind, device_id, entity_id, new_event, now_ms, valid_key};
 use crate::state::{Hub, Update};
 
@@ -30,7 +30,7 @@ const MAX_BUFFERED: usize = 4096;
 const MAX_DEVICES: usize = 1024;
 const MAX_ENTITIES: usize = 256;
 const MAX_TEXT: usize = 256;
-const MAX_LOG_PAYLOAD: usize = 1024;
+const MAX_LOG_PAYLOAD: usize = 6 * 1024;
 const RESERVED_PLUGINS: [&str; 7] = ["core", "state", "device", "command", "plugin", "user", "discovery"];
 
 pub fn valid_plugin_id(id: &str) -> bool {
@@ -148,6 +148,7 @@ impl Plugins {
                 )
             })
             .collect();
+        let statuses = logs.plugin_statuses().await?;
         let actor = Actor {
             hub,
             store: entries,
@@ -162,6 +163,7 @@ impl Plugins {
             kinds: HashMap::new(),
             cameras,
             stopping: HashSet::new(),
+            statuses,
             logs,
         };
         tokio::spawn(actor.run(rx));
@@ -277,6 +279,8 @@ enum Waiter {
         reply: ReplyTx,
         entry: String,
         name: String,
+        device: (String, String),
+        details: Value,
     },
 }
 
@@ -299,6 +303,7 @@ struct Actor {
     kinds: HashMap<String, HashMap<String, Kind>>,
     cameras: Option<Cameras>,
     stopping: HashSet<(String, String)>,
+    statuses: HashMap<String, PluginStatus>,
     logs: Logs,
 }
 
@@ -568,18 +573,32 @@ impl Actor {
             Waiter::Reply(tx) => {
                 let _ = tx.send(Err(RequestError::Timeout));
             }
-            Waiter::Command { reply, entry, name } => {
+            Waiter::Command {
+                reply,
+                entry,
+                name,
+                device,
+                details,
+            } => {
                 self.logs.write(
-                    &pending.plugin,
-                    Some(&entry),
-                    LogLevel::Warning,
-                    &format!("Command {name}: no answer"),
+                    Log::new(
+                        &pending.plugin,
+                        LogLevel::Warning,
+                        format!("Command {name} failed on {}: no answer", device.1),
+                    )
+                    .entry(Some(&entry))
+                    .device(&device.0, &device.1)
+                    .reason(Some(Reason::Timeout))
+                    .correlation(&id)
+                    .details(Some(details)),
                 );
                 let _ = reply.send(Err(RequestError::Timeout));
             }
             Waiter::Start(entry) => {
                 tracing::warn!(plugin = %pending.plugin, entry, "start timed out");
-                self.start_error(&pending.plugin, &entry, &id, "Start: no answer");
+                let log = Log::new(&pending.plugin, LogLevel::Error, "Account start failed: no answer")
+                    .reason(Some(Reason::Timeout));
+                self.start_error(&entry, &id, log);
                 self.start_failed(&entry, &id).await;
             }
             Waiter::Stop(entry) => {
@@ -589,14 +608,14 @@ impl Actor {
         }
     }
 
-    fn start_error(&mut self, plugin: &str, entry: &str, request: &str, message: &str) {
+    fn start_error(&mut self, entry: &str, request: &str, log: Log) {
         let Some(state) = self.entries.get_mut(entry) else {
             return;
         };
         let current = matches!(&state.phase, Phase::Starting { request: r, .. } if r == request);
-        if current && state.error.as_deref() != Some(message) {
-            state.error = Some(message.to_owned());
-            self.logs.write(plugin, Some(entry), LogLevel::Error, message);
+        if current && state.error.as_deref() != Some(log.message()) {
+            state.error = Some(log.message().to_owned());
+            self.logs.write(log.entry(Some(entry)).correlation(request));
         }
     }
 
@@ -650,6 +669,7 @@ impl Actor {
             entry.manifest = None;
             entry.setup = None;
             entry.events.clear();
+            self.logs.set_version(plugin, None);
             return;
         }
         let parsed = serde_json::from_slice::<Manifest>(payload)
@@ -671,6 +691,7 @@ impl Actor {
         match parsed {
             Ok((m, setup, events)) => {
                 tracing::info!(plugin, version = %m.version, "plugin manifest");
+                self.logs.set_version(plugin, Some(&m.version));
                 entry.manifest = Some(m);
                 entry.setup = Some(setup);
                 entry.events = events;
@@ -680,17 +701,16 @@ impl Actor {
     }
 
     async fn status(&mut self, plugin: &str, payload: &[u8]) {
-        let online = payload == b"online";
-        let was = std::mem::replace(&mut self.plugins.entry(plugin.to_owned()).or_default().online, online);
-        tracing::info!(plugin, online, "plugin status");
-        if was != online {
-            let (level, text) = if online {
-                (LogLevel::Info, "Online")
-            } else {
-                (LogLevel::Warning, "Offline")
-            };
-            self.logs.write(plugin, None, level, text);
-        }
+        let status = match payload {
+            b"online" => "online",
+            b"lost" => "lost",
+            b"crashed" => "crashed",
+            _ => "offline",
+        };
+        let online = status == "online";
+        self.plugins.entry(plugin.to_owned()).or_default().online = online;
+        tracing::info!(plugin, status, "plugin status");
+        self.lifecycle(plugin, status).await;
         let ids: Vec<String> = self
             .entries
             .iter()
@@ -704,6 +724,60 @@ impl Actor {
                 self.entry_down(&id).await;
             }
         }
+    }
+
+    async fn lifecycle(&mut self, plugin: &str, status: &str) {
+        let previous = self.statuses.get(plugin);
+        if previous.is_some_and(|p| p.status == status) {
+            return;
+        }
+        let was_online = previous.is_some_and(|p| p.status == "online");
+        let now = now_ms();
+        let next = PluginStatus {
+            status: status.to_owned(),
+            run: match previous {
+                Some(p) if status != "online" => p.run.clone(),
+                _ => request_id(),
+            },
+            since: now,
+        };
+        let has_entries = self.entries.values().any(|e| e.plugin == plugin);
+        let log = match (was_online, status) {
+            (false, "online") if has_entries => {
+                let version = self
+                    .plugins
+                    .get(plugin)
+                    .and_then(|p| p.manifest.as_ref())
+                    .map(|m| &m.version);
+                Some(Log::new(
+                    plugin,
+                    LogLevel::Info,
+                    version.map_or_else(|| "Plugin started".to_owned(), |v| format!("Plugin started · v{v}")),
+                ))
+            }
+            (true, "offline") if has_entries => {
+                Some(Log::new(plugin, LogLevel::Info, "Plugin stopped").reason(Some(Reason::NormalStop)))
+            }
+            (true, "lost" | "crashed") => Some(
+                Log::new(plugin, LogLevel::Warning, "Plugin stopped unexpectedly").reason(Some(if status == "lost" {
+                    Reason::ConnectionLost
+                } else {
+                    Reason::Crash
+                })),
+            ),
+            _ => None,
+        };
+        if let Some(log) = log {
+            let uptime = previous.filter(|_| was_online).map(|p| (now - p.since) / 1000);
+            self.logs.write(
+                log.correlation(&next.run)
+                    .details(uptime.map(|s| json!({ "uptime_s": s }))),
+            );
+        }
+        if let Err(e) = self.logs.save_plugin_status(plugin, &next).await {
+            tracing::warn!(plugin, error = %e, "saving plugin status failed");
+        }
+        self.statuses.insert(plugin.to_owned(), next);
     }
 
     fn owner_check(&mut self, plugin: &str, entry: &str) -> bool {
@@ -960,38 +1034,33 @@ impl Actor {
         }
         let owned = self.entries.get(&req.entry).is_some_and(|e| e.plugin == plugin);
         let reply = if payload.len() > MAX_ENTRY_DATA {
-            Reply::Error {
-                message: "entry data too large".into(),
-            }
+            Reply::error("entry data too large")
         } else if owned
             && let Ok(old) = self.store.data(&req.entry).await
             && old.get("host") != req.data.get("host")
         {
-            Reply::Error {
-                message: "host cannot change".into(),
-            }
+            Reply::error("host cannot change")
         } else {
             match self.store.update(plugin, &req.id, &req.entry, &req.data).await {
                 Ok(true) => Reply::Ok,
-                Ok(false) => Reply::Error {
-                    message: "unknown entry".into(),
-                },
+                Ok(false) => Reply::error("unknown entry"),
                 Err(e) => {
                     tracing::error!(plugin, error = %e, "entry update failed");
-                    Reply::Error {
-                        message: "storage failed".into(),
-                    }
+                    Reply::error("storage failed")
                 }
             }
         };
-        if let Reply::Error { message } = &reply
+        if let Reply::Error { message, .. } = &reply
             && owned
         {
             self.logs.write(
-                plugin,
-                Some(&req.entry),
-                LogLevel::Error,
-                &format!("Saving entry data failed: {message}"),
+                Log::new(
+                    plugin,
+                    LogLevel::Error,
+                    format!("Saving account data failed: {message}"),
+                )
+                .entry(Some(&req.entry))
+                .correlation(&req.id),
             );
         }
         self.publish(format!("hub/plugins/{plugin}/reply/{}", req.id), &reply, Some(req.id));
@@ -1017,7 +1086,19 @@ impl Actor {
             tracing::warn!(plugin, "log message rejected");
             return;
         };
-        self.logs.write_plugin(plugin, msg.entry.as_deref(), msg.level, &text);
+        let mut log = Log::new(plugin, msg.level, text)
+            .by_plugin()
+            .entry(msg.entry.as_deref())
+            .reason(msg.reason)
+            .code(msg.code.as_deref())
+            .details(msg.details);
+        if let (Some(entry), Some(key)) = (&msg.entry, &msg.device) {
+            let id = device_id(entry, key);
+            if let Some(name) = self.hub.read(|s| s.devices.get(&id).map(|d| d.name.clone())) {
+                log = log.device(&id, &name);
+            }
+        }
+        self.logs.write(log);
     }
 
     async fn reply(&mut self, plugin: &str, id: &str, payload: &[u8]) {
@@ -1027,24 +1108,46 @@ impl Actor {
         let Some(pending) = self.pending.remove(id) else {
             return;
         };
-        let reply = serde_json::from_slice::<Reply>(payload).unwrap_or_else(|_| Reply::Error {
-            message: "invalid reply".into(),
-        });
+        let reply = serde_json::from_slice::<Reply>(payload).unwrap_or_else(|_| Reply::error("invalid reply"));
         match pending.waiter {
             Waiter::Reply(tx) => {
                 let _ = tx.send(Ok(reply));
             }
-            Waiter::Command { reply: tx, entry, name } => {
+            Waiter::Command {
+                reply: tx,
+                entry,
+                name,
+                device,
+                mut details,
+            } => {
                 let reply = match reply {
-                    Reply::Error { message } => {
-                        let message = clean(&message).unwrap_or_else(|| crate::logs::WITHHELD.to_owned());
+                    Reply::Error {
+                        message,
+                        reason,
+                        code,
+                        details: extra,
+                    } => {
+                        let message = clean(&message).unwrap_or_else(|| WITHHELD.to_owned());
+                        if let (Some(Value::Object(extra)), Some(details)) = (extra, details.as_object_mut()) {
+                            for (k, v) in extra {
+                                details.entry(k).or_insert(v);
+                            }
+                        }
                         self.logs.write(
-                            plugin,
-                            Some(&entry),
-                            LogLevel::Error,
-                            &format!("Command {name} failed: {message}"),
+                            Log::new(
+                                plugin,
+                                LogLevel::Error,
+                                format!("Command {name} failed on {}: {message}", device.1),
+                            )
+                            .by_plugin()
+                            .entry(Some(&entry))
+                            .device(&device.0, &device.1)
+                            .reason(reason)
+                            .code(code.as_deref())
+                            .correlation(id)
+                            .details(Some(details)),
                         );
-                        Reply::Error { message }
+                        Reply::error(message)
                     }
                     other => other,
                 };
@@ -1056,11 +1159,20 @@ impl Actor {
             Waiter::Start(entry) => {
                 if reply != Reply::Ok {
                     tracing::warn!(plugin, entry, "start failed");
-                    let text = match &reply {
-                        Reply::Error { message } => clean(message).unwrap_or_else(|| crate::logs::WITHHELD.to_owned()),
-                        _ => "Start failed".to_owned(),
+                    let log = match reply {
+                        Reply::Error {
+                            message,
+                            reason,
+                            code,
+                            details,
+                        } => Log::new(plugin, LogLevel::Error, message)
+                            .by_plugin()
+                            .reason(reason)
+                            .code(code.as_deref())
+                            .details(details),
+                        _ => Log::new(plugin, LogLevel::Error, "Account start failed"),
                     };
-                    self.start_error(plugin, &entry, id, &text);
+                    self.start_error(&entry, id, log);
                     self.start_failed(&entry, id).await;
                     return;
                 }
@@ -1075,7 +1187,11 @@ impl Actor {
                     }
                 };
                 state.error = None;
-                self.logs.write(plugin, Some(&entry), LogLevel::Info, "Started");
+                self.logs.write(
+                    Log::new(plugin, LogLevel::Info, "Account started")
+                        .entry(Some(&entry))
+                        .correlation(id),
+                );
                 tracing::info!(plugin, entry, "entry ready");
                 for msg in buffer {
                     self.apply(plugin, msg).await;
@@ -1126,6 +1242,7 @@ impl Actor {
             ))));
             return;
         }
+        let details = json!({ "command": name, "args": data, "source": source });
         let event = new_event(
             COMMAND_SENT,
             source,
@@ -1163,6 +1280,8 @@ impl Actor {
                 reply,
                 entry: device.entry.clone(),
                 name,
+                device: (device.id.clone(), device.name.clone()),
+                details,
             },
         );
     }
@@ -1365,7 +1484,10 @@ mod tests {
         f.settle().await;
         let rows = f.logged(20).await;
         let texts: Vec<&str> = rows.iter().map(|r| r.3.as_str()).collect();
-        assert_eq!(texts[..3], ["Online", "Started", "Cannot reach the node"]);
+        assert_eq!(
+            texts[..3],
+            ["Plugin started · v1", "Account started", "Cannot reach the node"]
+        );
         assert_eq!(texts.len(), 20, "{texts:?}");
         assert!(rows.iter().all(|r| !r.3.contains("rtsp") && r.3 != "not my entry"));
     }
@@ -1411,14 +1533,140 @@ mod tests {
         assert_eq!(
             texts,
             [
-                ("Online", LogLevel::Info),
-                ("Started", LogLevel::Info),
+                ("Plugin started · v1", LogLevel::Info),
+                ("Account started", LogLevel::Info),
                 ("Cannot reach the node", LogLevel::Error),
-                ("Started", LogLevel::Info),
-                ("Command turn_on failed: Relay stuck", LogLevel::Error),
+                ("Account started", LogLevel::Info),
+                ("Command turn_on failed on Node: Relay stuck", LogLevel::Error),
             ]
         );
         assert!(rows[1..].iter().all(|r| r.1.as_deref() == Some(entry.id.as_str())));
+    }
+
+    async fn newest(f: &Fixture) -> crate::logs::LogEntry {
+        let id = f.logs.list(&crate::logs::Filter::default()).await.unwrap()[0].id;
+        f.logs.get(id).await.unwrap().unwrap().entry
+    }
+
+    #[tokio::test]
+    async fn plugin_lifecycle_is_logged_only_on_real_changes() {
+        let mut f = fixture().await;
+        f.ready().await;
+        f.send("hub/plugins/esp/status", json!("offline")).await;
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        f.send("hub/plugins/esp/status", json!("lost")).await;
+        f.send("hub/plugins/esp/status", json!("offline")).await;
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        f.send("hub/plugins/tapo/status", json!("online")).await;
+        f.send("hub/plugins/tapo/status", json!("offline")).await;
+        f.send("hub/plugins/tapo/status", json!("online")).await;
+        f.send("hub/plugins/tapo/status", json!("crashed")).await;
+        f.settle().await;
+        let rows = f.logged(7).await;
+        let texts: Vec<(&str, &str, LogLevel)> = rows
+            .iter()
+            .filter(|r| !r.3.starts_with("Account"))
+            .map(|r| (r.0.as_str(), r.3.as_str(), r.2))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("esp", "Plugin started · v1", LogLevel::Info),
+                ("esp", "Plugin stopped", LogLevel::Info),
+                ("esp", "Plugin started · v1", LogLevel::Info),
+                ("esp", "Plugin stopped unexpectedly", LogLevel::Warning),
+                ("esp", "Plugin started · v1", LogLevel::Info),
+                ("tapo", "Plugin stopped unexpectedly", LogLevel::Warning),
+            ]
+        );
+        let crash = newest(&f).await;
+        assert_eq!(crash.reason, Some(Reason::Crash));
+        assert!(crash.details.as_ref().is_some_and(|d| d["uptime_s"].is_i64()));
+        let all = f.logs.list(&crate::logs::Filter::default()).await.unwrap();
+        let lost = all.iter().find(|l| l.reason == Some(Reason::ConnectionLost)).unwrap();
+        let started = all
+            .iter()
+            .filter(|l| l.message.starts_with("Plugin started"))
+            .nth(1)
+            .unwrap();
+        assert_eq!(lost.correlation, started.correlation);
+        assert_eq!(lost.version.as_deref(), Some("1"));
+
+        let (tx, _out) = mpsc::unbounded_channel();
+        let (itx, irx) = mpsc::channel(16);
+        let again = Plugins::spawn(f.hub.clone(), f.entries.clone(), tx, itx, irx, None, f.logs.clone())
+            .await
+            .unwrap();
+        again.sender().send(Input::Connected).await.unwrap();
+        for (topic, status) in [("esp", "online"), ("tapo", "crashed")] {
+            again
+                .sender()
+                .send(Input::Message {
+                    topic: format!("hub/plugins/{topic}/status"),
+                    payload: status.into(),
+                })
+                .await
+                .unwrap();
+        }
+        again.list().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            f.logs.list(&crate::logs::Filter::default()).await.unwrap().len(),
+            all.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn plugin_details_reach_the_log_sanitized() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        f.send(
+            "hub/plugins/esp/log",
+            json!({"level": "warning", "entry": entry.id, "device": "aa", "message": "Cannot reach the node",
+                   "reason": "connection_lost", "code": "ECONNREFUSED",
+                   "details": {"address": "192.168.1.40", "password": "pw", "owner": "me@example.com"}}),
+        )
+        .await;
+        f.settle().await;
+        f.logged(3).await;
+        let log = newest(&f).await;
+        assert_eq!(log.device.as_deref(), Some(device_id(&entry.id, "aa").as_str()));
+        assert_eq!(log.device_name.as_deref(), Some("Node"));
+        assert_eq!(log.entry_name.as_deref(), Some("Node"));
+        assert_eq!(log.reason, Some(Reason::ConnectionLost));
+        assert_eq!(log.code.as_deref(), Some("ECONNREFUSED"));
+        assert_eq!(
+            log.details,
+            Some(json!({"address": "192.168.1.40", "owner": "m•••@•••"}))
+        );
+
+        let plugins = f.plugins.clone();
+        let call = tokio::spawn(async move {
+            plugins
+                .command(relay, "turn_on".into(), json!({}), "user:1".into(), None, 0)
+                .await
+        });
+        let (_, req) = f.next().await;
+        let id = req["id"].as_str().unwrap().to_owned();
+        f.send(
+            &format!("hub/plugins/esp/reply/{id}"),
+            json!({"type": "error", "message": "Relay stuck", "reason": "unsupported", "code": "stuck",
+                   "details": {"command": "spoofed", "supported": ["off"], "token": "t"}}),
+        )
+        .await;
+        assert_eq!(call.await.unwrap().unwrap(), Reply::error("Relay stuck"));
+        f.logged(4).await;
+        let failed = newest(&f).await;
+        assert_eq!(failed.message, "Command turn_on failed on Node: Relay stuck");
+        assert_eq!(failed.correlation.as_deref(), Some(id.as_str()));
+        assert_eq!(
+            (failed.reason, failed.code.as_deref()),
+            (Some(Reason::Unsupported), Some("stuck"))
+        );
+        assert_eq!(
+            failed.details,
+            Some(json!({"command": "turn_on", "args": {}, "source": "user:1", "supported": ["off"]}))
+        );
     }
 
     #[tokio::test]

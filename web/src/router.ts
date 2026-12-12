@@ -35,6 +35,7 @@ export const router = createRouter({
     { path: '/settings/rooms/new', name: 'room-new', component: () => import('./views/RoomEdit.vue'), meta: { admin: true } },
     { path: '/settings/rooms/:id(\\d+)', name: 'room-edit', component: () => import('./views/RoomEdit.vue'), meta: { admin: true } },
     { path: '/settings/logs', name: 'logs', component: () => import('./views/Logs.vue'), meta: { admin: true } },
+    { path: '/settings/logs/:id(\\d+)', name: 'log', component: () => import('./views/LogEntry.vue'), meta: { admin: true } },
     { path: '/settings/tokens/new', name: 'token-new', component: () => import('./views/TokenNew.vue'), meta: { admin: true } },
     { path: '/:rest(.*)*', redirect: '/' },
   ],

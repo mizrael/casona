@@ -1289,6 +1289,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let (status, _, _) = call(&router, "GET", "/api/v1/logs", Some(&bob), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let mut messages = Vec::new();
+    let mut ids = Vec::new();
     for _ in 0..100 {
         let (status, body, _) = call(
             &router,
@@ -1305,12 +1306,43 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
             .iter()
             .map(|l| l["message"].as_str().unwrap().to_owned())
             .collect();
+        ids = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_i64().unwrap())
+            .collect();
         if messages.len() == 2 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert_eq!(messages, ["Message withheld", "Command turn_on failed: relay stuck"]);
+    assert_eq!(
+        messages,
+        ["Message withheld", "Command turn_on failed on Node: relay stuck"]
+    );
+
+    let uri = format!("/api/v1/logs/{}", ids[1]);
+    let (status, _, _) = call(&router, "GET", &uri, Some(&bob), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body, _) = call(&router, "GET", &uri, Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["device_name"], "Node");
+    assert_eq!(body["entry_name"], "Node");
+    assert_eq!(
+        body["details"],
+        json!({"command": "turn_on", "args": {}, "source": body["details"]["source"]})
+    );
+    let related: Vec<&str> = body["related"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["message"].as_str().unwrap())
+        .collect();
+    assert!(related.contains(&"Account started"), "{related:?}");
+    assert!(!body.to_string().contains("alice@example.com"));
+    let (status, _, _) = call(&router, "GET", "/api/v1/logs/999999", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

@@ -35,6 +35,13 @@ class Demo implements Plugin {
   async setup(data: JsonObject, _context: Json, callback: string): Promise<SetupResult> {
     this.calls.push('setup')
     if (data.fail === 'plugin') throw new PluginError('bad host')
+    if (data.fail === 'detailed') {
+      throw new PluginError('Sign-in refused: wrong email or password', {
+        reason: 'wrong_credentials',
+        code: 'NotAuthorizedException',
+        details: { username: 'a@b.c', Password: 'pw', nested: [{ refreshToken: 't', n: 1 }] },
+      })
+    }
     if (data.fail === 'crash') throw new Error(String(data.secret))
     if (data.oauth) return { type: 'redirect', url: callback, context: { step: 2 } }
     return { type: 'done', title: 'Demo', data }
@@ -212,6 +219,26 @@ describe('hub', () => {
     assert.equal(payload.message.length, 256)
     assert.ok(payload.message.startsWith('a b'))
     await assert.rejects(hub.log('debug' as 'info', 'x'))
+  })
+
+  it('sends reason, code and safe details on errors and logs', async () => {
+    const { hub, recorder } = make()
+    await hub.dispatch(PREFIX + 'setup', request('r1', { data: { fail: 'detailed' } }))
+    assert.deepEqual(recorder.on('reply/r1')[0]!.payload, {
+      type: 'error',
+      message: 'Sign-in refused: wrong email or password',
+      reason: 'wrong_credentials',
+      code: 'NotAuthorizedException',
+      details: { username: 'a@b.c', nested: [{ n: 1 }] },
+    })
+    await hub.log('warning', 'Cannot reach X', 'e', { device: 'd', reason: 'timeout', details: { secret: 's' } })
+    assert.deepEqual(recorder.on('log')[0]!.payload, {
+      level: 'warning',
+      entry: 'e',
+      device: 'd',
+      message: 'Cannot reach X',
+      reason: 'timeout',
+    })
   })
 
   it('logs problems once per change and only clears reported ones', async () => {

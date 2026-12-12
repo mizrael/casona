@@ -23,6 +23,32 @@
         },
         "message": {
           "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 31,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "details": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -87,5 +113,20 @@
     }
   ],
   "title": "Reply",
-  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Reason": {
+      "type": "string",
+      "enum": [
+        "normal_stop",
+        "crash",
+        "connection_lost",
+        "wrong_credentials",
+        "rate_limited",
+        "unsupported",
+        "timeout",
+        "other"
+      ]
+    }
+  }
 }

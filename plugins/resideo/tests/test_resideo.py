@@ -90,9 +90,11 @@ class FakeHub:
         self.devices = []
         self.states = {}
         self.logs = []
+        self.failures = []
 
-    async def log(self, level, message, entry=None):
+    async def log(self, level, message, entry=None, **failure):
         self.logs.append((level, message, entry))
+        self.failures.append(failure)
 
     async def update_entry(self, entry, data):
         self.updates.append(data)
@@ -244,20 +246,25 @@ async def test_setup_with_a_wrong_key_or_secret_says_so(world):
 
 
 @pytest.mark.parametrize(
-    ("status", "message"),
+    ("status", "message", "reason"),
     [
-        (403, "Sign-in refused: set the account up again"),
-        (429, "Resideo is rate-limiting requests; retrying later"),
-        (503, "Cannot reach Resideo"),
-        (404, "Resideo rejected the request"),
+        (403, "Sign-in refused: set the account up again", "wrong_credentials"),
+        (429, "Resideo is rate-limiting requests; retrying later", "rate_limited"),
+        (503, "Cannot reach Resideo", "connection_lost"),
+        (404, "Resideo rejected the request", "other"),
     ],
 )
-async def test_start_errors_are_fixed_messages(world, status, message):
+async def test_start_errors_are_fixed_messages(world, status, message, reason):
     plugin, cloud = world
     cloud.locations_status = status
     with pytest.raises(PluginError) as error:
         await started(plugin, cloud)
     assert str(error.value) == message
+    assert (error.value.reason, error.value.code, error.value.details) == (
+        reason,
+        f"http.{status}",
+        {"upstream_status": status},
+    )
 
 
 async def test_poll_failure_is_logged_once_then_recovery(world, monkeypatch):
@@ -271,8 +278,9 @@ async def test_poll_failure_is_logged_once_then_recovery(world, monkeypatch):
     await until(lambda: hub.logs[-1][0] == "info")
     await plugin.stop("e1")
     assert hub.logs == [("warning", "Cannot reach Resideo", "e1"), ("info", "Connected again", "e1")]
+    assert hub.failures[0] == {"reason": "connection_lost", "code": "http.503", "details": {"upstream_status": 503}}
     for secret in ("ck123", "cs456", cloud.refresh, cloud.access):
-        assert secret not in json.dumps(hub.logs)
+        assert secret not in json.dumps([hub.logs, hub.failures])
 
 
 async def until(condition):

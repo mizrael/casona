@@ -4,16 +4,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::{mpsc, watch};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::bucket::Bucket;
-use crate::contract::LogLevel;
+use crate::contract::{LogLevel, Reason};
+use crate::details::{hidden, mask, sanitize, token_like};
 use crate::model::{DEVICE_CHANGED, Device, now_ms};
 use crate::state::{Envelope, Subscriber};
 
 pub const CORE: &str = "core";
+pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_MESSAGE: usize = 256;
 pub const MAX_LIST: u32 = 200;
 pub const WITHHELD: &str = "Message withheld";
@@ -24,20 +27,13 @@ const BATCH: usize = 64;
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 const BURST: f64 = 20.0;
 const PER_SECOND: f64 = 0.2;
-const MAX_WORD: usize = 32;
-
-fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-}
+const MAX_RELATED: i64 = 5;
+const RELATED_MS: i64 = 2 * 60 * 1000;
+const MAX_NAME: usize = 128;
 
 fn sensitive(word: &str) -> bool {
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-    let token = word.len() >= MAX_WORD
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-' | '.'));
-    token
+    token_like(word)
         || word
             .split_once('@')
             .is_some_and(|(before, after)| !before.is_empty() && !after.is_empty())
@@ -56,6 +52,11 @@ pub fn clean(text: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
+fn name(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty() && !text.chars().any(hidden)).then(|| mask(text).chars().take(MAX_NAME).collect())
+}
+
 fn rank(level: LogLevel) -> i64 {
     match level {
         LogLevel::Info => 0,
@@ -70,6 +71,13 @@ fn level(rank: i64) -> LogLevel {
         1 => LogLevel::Warning,
         _ => LogLevel::Error,
     }
+}
+
+fn reason_str(reason: Reason) -> String {
+    serde_json::to_value(reason)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -93,10 +101,93 @@ pub struct LogEntry {
     pub id: i64,
     pub time: i64,
     pub plugin: String,
+    pub version: Option<String>,
     pub entry: Option<String>,
+    pub entry_name: Option<String>,
+    pub device: Option<String>,
+    pub device_name: Option<String>,
     pub source: LogSource,
     pub level: LogLevel,
     pub message: String,
+    pub reason: Option<Reason>,
+    pub code: Option<String>,
+    pub correlation: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    pub details: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct LogDetail {
+    #[serde(flatten)]
+    pub entry: LogEntry,
+    pub related: Vec<LogEntry>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: i64,
+    time: i64,
+    plugin: String,
+    version: Option<String>,
+    entry: Option<String>,
+    entry_name: Option<String>,
+    device: Option<String>,
+    device_name: Option<String>,
+    source: String,
+    level: i64,
+    message: String,
+    reason: Option<String>,
+    code: Option<String>,
+    correlation: Option<String>,
+    details: Option<String>,
+}
+
+macro_rules! select {
+    ($details:literal, $($rest:literal),+) => {
+        concat!(
+            "SELECT id, time, plugin, version, entry, entry_name, device, device_name, source, level, message, ",
+            "reason, code, correlation, ",
+            $details,
+            " AS details FROM logs WHERE ",
+            $($rest),+
+        )
+    };
+}
+
+macro_rules! near {
+    ($scope:literal) => {
+        select!(
+            "NULL",
+            $scope,
+            " AND time BETWEEN ? AND ? AND id != ? ORDER BY abs(time - ?) LIMIT ?"
+        )
+    };
+}
+
+impl From<Row> for LogEntry {
+    fn from(r: Row) -> LogEntry {
+        LogEntry {
+            id: r.id,
+            time: r.time,
+            plugin: r.plugin,
+            version: r.version,
+            entry: r.entry,
+            entry_name: r.entry_name,
+            device: r.device,
+            device_name: r.device_name,
+            source: if r.source == "plugin" {
+                LogSource::Plugin
+            } else {
+                LogSource::Core
+            },
+            level: level(r.level),
+            message: r.message,
+            reason: r.reason.and_then(|s| serde_json::from_value(Value::String(s)).ok()),
+            code: r.code,
+            correlation: r.correlation,
+            details: r.details.and_then(|d| serde_json::from_str(&d).ok()),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -110,15 +201,95 @@ pub struct Filter {
     pub limit: Option<u32>,
 }
 
-type Row = (i64, i64, String, Option<String>, String, i64, String);
+#[derive(Debug, Clone)]
+pub struct Log {
+    plugin: String,
+    level: LogLevel,
+    message: String,
+    source: LogSource,
+    entry: Option<String>,
+    device: Option<(String, String)>,
+    reason: Option<Reason>,
+    code: Option<String>,
+    correlation: Option<String>,
+    details: Option<Value>,
+}
+
+impl Log {
+    pub fn new(plugin: &str, level: LogLevel, message: impl Into<String>) -> Log {
+        Log {
+            plugin: plugin.to_owned(),
+            level,
+            message: message.into(),
+            source: LogSource::Core,
+            entry: None,
+            device: None,
+            reason: None,
+            code: None,
+            correlation: None,
+            details: None,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn by_plugin(mut self) -> Log {
+        self.source = LogSource::Plugin;
+        self
+    }
+
+    pub fn entry(mut self, entry: Option<&str>) -> Log {
+        self.entry = entry.map(str::to_owned);
+        self
+    }
+
+    pub fn device(mut self, id: &str, name: &str) -> Log {
+        self.device = Some((id.to_owned(), name.to_owned()));
+        self
+    }
+
+    pub fn reason(mut self, reason: Option<Reason>) -> Log {
+        self.reason = reason;
+        self
+    }
+
+    pub fn code(mut self, code: Option<&str>) -> Log {
+        self.code = code.and_then(crate::details::code);
+        self
+    }
+
+    pub fn correlation(mut self, correlation: &str) -> Log {
+        self.correlation = Some(correlation.to_owned());
+        self
+    }
+
+    pub fn details(mut self, details: Option<Value>) -> Log {
+        self.details = details;
+        self
+    }
+}
 
 struct Record {
     time: i64,
-    plugin: String,
-    entry: Option<String>,
-    source: LogSource,
-    level: LogLevel,
-    message: String,
+    version: Option<String>,
+    log: Log,
+}
+
+fn add(rows: Vec<Row>, found: &mut Vec<LogEntry>) {
+    for row in rows {
+        if found.len() < MAX_RELATED as usize && !found.iter().any(|f| f.id == row.id) {
+            found.push(row.into());
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginStatus {
+    pub status: String,
+    pub run: String,
+    pub since: i64,
 }
 
 #[derive(Clone)]
@@ -128,6 +299,7 @@ pub struct Logs {
     revision: watch::Receiver<u64>,
     dropped: Arc<AtomicU64>,
     limits: Arc<Mutex<HashMap<String, (Bucket, u64)>>>,
+    versions: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl Logs {
@@ -142,15 +314,24 @@ impl Logs {
             revision,
             dropped: Arc::default(),
             limits: Arc::default(),
+            versions: Arc::default(),
         }
     }
 
-    pub fn write(&self, plugin: &str, entry: Option<&str>, level: LogLevel, message: &str) {
-        self.push(plugin, entry, LogSource::Core, level, message);
+    pub fn set_version(&self, plugin: &str, version: Option<&str>) {
+        let mut versions = self.versions.lock().unwrap_or_else(|e| e.into_inner());
+        match version.and_then(name) {
+            Some(v) => versions.insert(plugin.to_owned(), v),
+            None => versions.remove(plugin),
+        };
     }
 
-    pub fn write_plugin(&self, plugin: &str, entry: Option<&str>, level: LogLevel, message: &str) {
-        self.push(plugin, entry, LogSource::Plugin, level, message);
+    fn version(&self, plugin: &str) -> Option<String> {
+        if plugin == CORE {
+            return Some(CORE_VERSION.to_owned());
+        }
+        let versions = self.versions.lock().unwrap_or_else(|e| e.into_inner());
+        versions.get(plugin).cloned()
     }
 
     fn allowed(&self, plugin: &str) -> Option<u64> {
@@ -169,27 +350,31 @@ impl Logs {
         }
     }
 
-    fn push(&self, plugin: &str, entry: Option<&str>, source: LogSource, level: LogLevel, message: &str) {
-        let Some(dropped) = self.allowed(plugin) else {
+    pub fn write(&self, mut log: Log) {
+        let Some(dropped) = self.allowed(&log.plugin) else {
             return;
         };
+        let version = self.version(&log.plugin);
         if dropped > 0 {
             self.enqueue(Record {
                 time: now_ms(),
-                plugin: plugin.to_owned(),
-                entry: None,
-                source: LogSource::Core,
-                level: LogLevel::Warning,
-                message: format!("{dropped} log entries dropped (rate limit)"),
+                version: version.clone(),
+                log: Log::new(
+                    &log.plugin,
+                    LogLevel::Warning,
+                    format!("{dropped} log entries dropped (rate limit)"),
+                ),
             });
         }
+        log.message = clean(&log.message).unwrap_or_else(|| WITHHELD.to_owned());
+        log.device = log
+            .device
+            .and_then(|(id, n)| name(&id).map(|id| (id, name(&n).unwrap_or_default())));
+        log.details = log.details.and_then(sanitize);
         self.enqueue(Record {
             time: now_ms(),
-            plugin: plugin.to_owned(),
-            entry: entry.map(str::to_owned),
-            source,
-            level,
-            message: clean(message).unwrap_or_else(|| WITHHELD.to_owned()),
+            version,
+            log,
         });
     }
 
@@ -207,8 +392,7 @@ impl Logs {
     }
 
     pub async fn list(&self, filter: &Filter) -> sqlx::Result<Vec<LogEntry>> {
-        let mut q: QueryBuilder<Sqlite> =
-            QueryBuilder::new("SELECT id, time, plugin, entry, source, level, message FROM logs WHERE level >= ");
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(select!("NULL", "level >= "));
         q.push_bind(filter.level.map_or(0, rank));
         if let Some(plugin) = &filter.plugin {
             q.push(" AND plugin = ").push_bind(plugin);
@@ -222,22 +406,84 @@ impl Logs {
         q.push(" ORDER BY id DESC LIMIT ")
             .push_bind(i64::from(filter.limit.unwrap_or(MAX_LIST).clamp(1, MAX_LIST)));
         let rows: Vec<Row> = q.build_query_as().fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(LogEntry::from).collect())
+    }
+
+    pub async fn get(&self, id: i64) -> sqlx::Result<Option<LogDetail>> {
+        let row: Option<Row> = sqlx::query_as(select!("details", "id = ?"))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(entry) = row.map(LogEntry::from) else {
+            return Ok(None);
+        };
+        let related = self.related(&entry).await?;
+        Ok(Some(LogDetail { entry, related }))
+    }
+
+    async fn related(&self, of: &LogEntry) -> sqlx::Result<Vec<LogEntry>> {
+        let mut found: Vec<LogEntry> = Vec::new();
+        if let Some(correlation) = &of.correlation {
+            let rows = sqlx::query_as(select!("NULL", "correlation = ? AND id != ? ORDER BY id LIMIT ?"))
+                .bind(correlation)
+                .bind(of.id)
+                .bind(MAX_RELATED)
+                .fetch_all(&self.pool)
+                .await?;
+            add(rows, &mut found);
+        }
+        let mut scopes: Vec<(&'static str, &str)> = Vec::new();
+        if let Some(device) = &of.device {
+            scopes.push((near!("device = ?"), device.as_str()));
+        }
+        if let Some(entry) = &of.entry {
+            scopes.push((near!("entry = ?"), entry.as_str()));
+        }
+        if scopes.is_empty() {
+            scopes.push((near!("plugin = ? AND entry IS NULL"), of.plugin.as_str()));
+        }
+        for (scope, value) in scopes {
+            if found.len() >= MAX_RELATED as usize {
+                break;
+            }
+            let rows = sqlx::query_as(scope)
+                .bind(value)
+                .bind(of.time - RELATED_MS)
+                .bind(of.time + RELATED_MS)
+                .bind(of.id)
+                .bind(of.time)
+                .bind(MAX_RELATED)
+                .fetch_all(&self.pool)
+                .await?;
+            add(rows, &mut found);
+        }
+        found.sort_by_key(|l| (l.time, l.id));
+        Ok(found)
+    }
+
+    pub async fn plugin_statuses(&self) -> sqlx::Result<HashMap<String, PluginStatus>> {
+        let rows: Vec<(String, String, String, i64)> =
+            sqlx::query_as("SELECT plugin, status, run, since FROM plugin_status")
+                .fetch_all(&self.pool)
+                .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, time, plugin, entry, source, l, message)| LogEntry {
-                id,
-                time,
-                plugin,
-                entry,
-                source: if source == "plugin" {
-                    LogSource::Plugin
-                } else {
-                    LogSource::Core
-                },
-                level: level(l),
-                message,
-            })
+            .map(|(plugin, status, run, since)| (plugin, PluginStatus { status, run, since }))
             .collect())
+    }
+
+    pub async fn save_plugin_status(&self, plugin: &str, status: &PluginStatus) -> sqlx::Result<()> {
+        sqlx::query(
+            "INSERT INTO plugin_status (plugin, status, run, since) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (plugin) DO UPDATE SET status = excluded.status, run = excluded.run, since = excluded.since",
+        )
+        .bind(plugin)
+        .bind(&status.status)
+        .bind(&status.run)
+        .bind(status.since)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub fn devices(&self) -> Subscriber {
@@ -259,19 +505,41 @@ async fn write_loop(pool: SqlitePool, mut rx: mpsc::Receiver<Record>, revision: 
 }
 
 async fn insert(pool: &SqlitePool, batch: &[Record]) -> sqlx::Result<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     for r in batch {
-        sqlx::query("INSERT INTO logs (time, plugin, entry, source, level, message) VALUES (?, ?, ?, ?, ?, ?)")
-            .bind(r.time)
-            .bind(&r.plugin)
-            .bind(&r.entry)
-            .bind(r.source.as_str())
-            .bind(rank(r.level))
-            .bind(&r.message)
-            .execute(&mut *tx)
-            .await?;
+        let log = &r.log;
+        let (device, device_name) = log.device.clone().unzip();
+        let entry_name = match &log.entry {
+            Some(entry) => sqlx::query_scalar::<_, String>("SELECT title FROM entries WHERE id = ?")
+                .bind(entry)
+                .fetch_optional(&mut *tx)
+                .await?
+                .and_then(|t| name(&t)),
+            None => None,
+        };
+        sqlx::query(
+            "INSERT INTO logs (time, plugin, version, entry, entry_name, device, device_name, source, level, message, \
+             reason, code, correlation, details) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(r.time)
+        .bind(&log.plugin)
+        .bind(&r.version)
+        .bind(&log.entry)
+        .bind(entry_name)
+        .bind(device)
+        .bind(device_name.filter(|n| !n.is_empty()))
+        .bind(log.source.as_str())
+        .bind(rank(log.level))
+        .bind(&log.message)
+        .bind(log.reason.map(reason_str))
+        .bind(&log.code)
+        .bind(&log.correlation)
+        .bind(log.details.as_ref().map(Value::to_string))
+        .execute(&mut *tx)
+        .await?;
     }
-    let plugins: HashSet<&str> = batch.iter().map(|r| r.plugin.as_str()).collect();
+    let plugins: HashSet<&str> = batch.iter().map(|r| r.log.plugin.as_str()).collect();
     for plugin in plugins {
         sqlx::query(
             "DELETE FROM logs WHERE plugin = ? AND id <= \
@@ -315,18 +583,16 @@ async fn watch_devices(logs: Logs, mut rx: mpsc::Receiver<Arc<Envelope>>) {
             (Some(old), Some(new)) if old.available && !new.available => {
                 down.insert(new.id.clone());
                 logs.write(
-                    &new.plugin,
-                    Some(&new.entry),
-                    LogLevel::Warning,
-                    &format!("{} unavailable", new.name),
+                    Log::new(&new.plugin, LogLevel::Warning, format!("{} unavailable", new.name))
+                        .entry(Some(&new.entry))
+                        .device(&new.id, &new.name),
                 );
             }
             (Some(old), Some(new)) if !old.available && new.available && down.remove(&new.id) => {
                 logs.write(
-                    &new.plugin,
-                    Some(&new.entry),
-                    LogLevel::Info,
-                    &format!("{} available again", new.name),
+                    Log::new(&new.plugin, LogLevel::Info, format!("{} available again", new.name))
+                        .entry(Some(&new.entry))
+                        .device(&new.id, &new.name),
                 );
             }
             (Some(old), None) => {
@@ -345,6 +611,7 @@ mod tests {
     #[test]
     fn clean_rejects_secrets_and_hidden_text() {
         assert_eq!(clean("  Cannot reach Mysa "), Some("Cannot reach Mysa".into()));
+        assert_eq!(name(" guido@example.com "), Some("g•••@•••".into()));
         assert_eq!(clean(&("ab ".repeat(85) + "a")).map(|s| s.len()), Some(256));
         for bad in [
             "",
@@ -377,13 +644,14 @@ mod tests {
     }
 
     fn record(plugin: &str, level: LogLevel, message: &str) -> Record {
+        at(now_ms(), Log::new(plugin, level, message))
+    }
+
+    fn at(time: i64, log: Log) -> Record {
         Record {
-            time: now_ms(),
-            plugin: plugin.into(),
-            entry: None,
-            source: LogSource::Core,
-            level,
-            message: message.into(),
+            time,
+            version: None,
+            log,
         }
     }
 
@@ -435,9 +703,9 @@ mod tests {
     #[tokio::test]
     async fn writes_are_cleaned_and_rate_limited_per_plugin() {
         let (logs, _dir) = logs().await;
-        logs.write_plugin("tapo", None, LogLevel::Warning, "token user@host");
+        logs.write(Log::new("tapo", LogLevel::Warning, "token user@host").by_plugin());
         for i in 0..30 {
-            logs.write("esp", None, LogLevel::Info, &format!("m{i}"));
+            logs.write(Log::new("esp", LogLevel::Info, format!("m{i}")));
         }
         let mut rows = Vec::new();
         for _ in 0..100 {
@@ -507,5 +775,163 @@ mod tests {
             ]
         );
         assert_eq!(rows[0].entry.as_deref(), Some("e1"));
+    }
+
+    async fn wait_for(logs: &Logs, n: usize) -> Vec<LogEntry> {
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            rows = logs.list(&Filter::default()).await.unwrap();
+            if rows.len() >= n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        rows
+    }
+
+    #[tokio::test]
+    async fn details_are_sanitized_on_write_with_version_and_names() {
+        let (logs, _dir) = logs().await;
+        sqlx::query(
+            "INSERT INTO entries (id, plugin, title, data, created_at) VALUES ('e1', 'mysa', 'Demo Home', x'00', 0)",
+        )
+        .execute(&logs.pool)
+        .await
+        .unwrap();
+        logs.set_version("mysa", Some("0.1.0"));
+        logs.write(
+            Log::new("mysa", LogLevel::Error, "Sign-in refused: wrong email or password")
+                .by_plugin()
+                .entry(Some("e1"))
+                .device("e1.d", "Basement")
+                .reason(Some(Reason::WrongCredentials))
+                .code(Some("NotAuthorizedException"))
+                .correlation("c1")
+                .details(Some(serde_json::json!({
+                    "username": "fake.user@example.com",
+                    "password": "hunter2-secret",
+                    "status": 400
+                }))),
+        );
+        logs.write(
+            Log::new("mysa", LogLevel::Info, "x")
+                .code(Some("bad code"))
+                .details(Some(serde_json::json!([1]))),
+        );
+        logs.write(Log::new(CORE, LogLevel::Info, "Core started"));
+        let rows = wait_for(&logs, 3).await;
+        let id = rows.iter().find(|r| r.correlation.is_some()).unwrap().id;
+        let detail = logs.get(id).await.unwrap().unwrap().entry;
+        assert_eq!(detail.version.as_deref(), Some("0.1.0"));
+        assert_eq!(detail.entry_name.as_deref(), Some("Demo Home"));
+        assert_eq!(
+            (detail.device.as_deref(), detail.device_name.as_deref()),
+            (Some("e1.d"), Some("Basement"))
+        );
+        assert_eq!(detail.reason, Some(Reason::WrongCredentials));
+        assert_eq!(detail.code.as_deref(), Some("NotAuthorizedException"));
+        assert_eq!(
+            detail.details,
+            Some(serde_json::json!({"username": "f•••@•••", "status": 400}))
+        );
+        let (raw,): (String,) = sqlx::query_as("SELECT group_concat(coalesce(details, ''), '|') FROM logs")
+            .fetch_one(&logs.pool)
+            .await
+            .unwrap();
+        assert!(!raw.contains("hunter2") && !raw.contains("example.com"));
+        let plain = rows.iter().find(|r| r.message == "x").unwrap();
+        assert_eq!(
+            (
+                plain.code.as_ref(),
+                logs.get(plain.id).await.unwrap().unwrap().entry.details
+            ),
+            (None, None)
+        );
+        assert_eq!(
+            rows.iter().find(|r| r.plugin == CORE).unwrap().version.as_deref(),
+            Some(CORE_VERSION)
+        );
+    }
+
+    async fn id_of(logs: &Logs, message: &str) -> i64 {
+        let (id,): (i64,) = sqlx::query_as("SELECT id FROM logs WHERE message = ?")
+            .bind(message)
+            .fetch_one(&logs.pool)
+            .await
+            .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn related_prefers_correlation_then_device_entry_or_plugin_nearby() {
+        let (logs, _dir) = logs().await;
+        let t = now_ms();
+        let min = 60_000;
+        insert(
+            &logs.pool,
+            &[
+                at(
+                    t - 10 * min,
+                    Log::new("mysa", LogLevel::Info, "far, same command").correlation("cmd"),
+                ),
+                at(
+                    t - 3 * min,
+                    Log::new("mysa", LogLevel::Info, "too early").entry(Some("e1")),
+                ),
+                at(
+                    t - min,
+                    Log::new("mysa", LogLevel::Info, "same device")
+                        .entry(Some("e1"))
+                        .device("d1", "D"),
+                ),
+                at(
+                    t,
+                    Log::new("mysa", LogLevel::Error, "failed")
+                        .entry(Some("e1"))
+                        .device("d1", "D")
+                        .correlation("cmd"),
+                ),
+                at(
+                    t + min,
+                    Log::new("mysa", LogLevel::Info, "same entry").entry(Some("e1")),
+                ),
+                at(
+                    t + min,
+                    Log::new("mysa", LogLevel::Info, "other entry").entry(Some("e2")),
+                ),
+                at(t + min, Log::new("tapo", LogLevel::Info, "other plugin")),
+                at(
+                    t + 2 * min,
+                    Log::new("tapo", LogLevel::Warning, "Plugin stopped unexpectedly"),
+                ),
+                at(t + 3 * min, Log::new("tapo", LogLevel::Info, "Plugin started")),
+                at(
+                    t + 2 * min,
+                    Log::new("tapo", LogLevel::Info, "tapo entry").entry(Some("e3")),
+                ),
+            ],
+        )
+        .await
+        .unwrap();
+        let texts = |d: LogDetail| d.related.into_iter().map(|l| l.message).collect::<Vec<_>>();
+        let failed = logs.get(id_of(&logs, "failed").await).await.unwrap().unwrap();
+        assert_eq!(texts(failed), ["far, same command", "same device", "same entry"]);
+        let stopped = logs
+            .get(id_of(&logs, "Plugin stopped unexpectedly").await)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(texts(stopped), ["other plugin", "Plugin started"]);
+        assert_eq!(logs.get(i64::MAX).await.unwrap(), None);
+
+        let plan: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as("EXPLAIN QUERY PLAN SELECT id FROM logs WHERE device = ? AND time BETWEEN ? AND ?")
+                .bind("d1")
+                .bind(0)
+                .bind(1)
+                .fetch_all(&logs.pool)
+                .await
+                .unwrap();
+        assert!(plan.iter().any(|p| p.3.contains("logs_device_time")), "{plan:?}");
     }
 }

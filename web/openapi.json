@@ -809,7 +809,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Newest first; `level` is the minimum level",
+            "description": "Newest first; `level` is the minimum level; `details` is always null",
             "content": {
               "application/json": {
                 "schema": {
@@ -821,6 +821,38 @@
               }
             }
           }
+        }
+      }
+    },
+    "/logs/{id}": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "operationId": "get_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry with its details and up to 5 related entries, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogDetail"
+                }
+              }
+            }
+          },
+          "404": {}
         }
       }
     },
@@ -1764,6 +1796,27 @@
           "button"
         ]
       },
+      "LogDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LogEntry"
+          },
+          {
+            "type": "object",
+            "required": [
+              "related"
+            ],
+            "properties": {
+              "related": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LogEntry"
+                }
+              }
+            }
+          }
+        ]
+      },
       "LogEntry": {
         "type": "object",
         "required": [
@@ -1775,7 +1828,43 @@
           "message"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "correlation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "entry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry_name": {
             "type": [
               "string",
               "null"
@@ -1794,12 +1883,28 @@
           "plugin": {
             "type": "string"
           },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "$ref": "#/components/schemas/LogSource"
           },
           "time": {
             "type": "integer",
             "format": "int64"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1981,6 +2086,19 @@
             ]
           }
         }
+      },
+      "Reason": {
+        "type": "string",
+        "enum": [
+          "normal_stop",
+          "crash",
+          "connection_lost",
+          "wrong_credentials",
+          "rate_limited",
+          "unsupported",
+          "timeout",
+          "other"
+        ]
       },
       "Role": {
         "type": "string",
