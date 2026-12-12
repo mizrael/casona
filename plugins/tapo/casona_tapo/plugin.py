@@ -15,7 +15,7 @@ from onvif.exceptions import ONVIFAuthError
 from onvif.util import is_auth_error
 from pytapo import Tapo
 
-from casona_tapo import rtsp
+from casona_tapo import rtsp, tplink
 from casona_tapo.events import MOTION_TOPIC, PEOPLE_TOPIC, Detector, parse
 
 log = logging.getLogger("casona_tapo")
@@ -39,14 +39,31 @@ MANIFEST = {
     "version": version("casona-tapo"),
     "setup": {
         "type": "object",
-        "properties": {
-            "host": {"type": "string", "title": "Camera IP", "minLength": 1, "maxLength": 64},
-            "account": {"type": "string", "title": "Camera account", "minLength": 1, "maxLength": 64},
-            "password": {"type": "string", "title": "Password", "format": "password", "minLength": 1, "maxLength": 64},
-        },
-        "required": ["host", "account", "password"],
+        "properties": {"host": {"type": "string", "title": "IP address", "minLength": 1, "maxLength": 64}},
+        "required": ["host"],
     },
-    "events": {"motion_detected": _EVENT, "person_detected": _EVENT},
+    "events": {
+        name: _EVENT
+        for name in ("motion_detected", "person_detected", "opened", "closed", "pressed", "double_pressed", "rotated")
+    },
+}
+
+CAMERA_FORM = {
+    "type": "object",
+    "properties": {
+        "account": {"type": "string", "title": "Camera account", "minLength": 1, "maxLength": 64},
+        "password": {"type": "string", "title": "Password", "format": "password", "minLength": 1, "maxLength": 64},
+    },
+    "required": ["account", "password"],
+}
+
+TPLINK_FORM = {
+    "type": "object",
+    "properties": {
+        "email": {"type": "string", "title": "TP-Link email", "minLength": 3, "maxLength": 128},
+        "password": {"type": "string", "title": "Password", "format": "password", "minLength": 1, "maxLength": 128},
+    },
+    "required": ["email", "password"],
 }
 
 CLOUD_FORM = {
@@ -157,6 +174,27 @@ async def privacy(tapo: Tapo) -> bool:
 
 async def set_privacy(tapo: Tapo, on: bool) -> None:
     await asyncio.wait_for(asyncio.to_thread(tapo.setPrivacyMode, on), TAPO_TIMEOUT)
+
+
+def clean_host(data: Any) -> str:
+    try:
+        host = str(data["host"])
+        if str(ipaddress.ip_address(host)) != host:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise PluginError("Enter the device's IP address, such as 192.168.1.20") from None
+    return host
+
+
+def clean_link(data: Any) -> dict[str, Any]:
+    if (
+        not isinstance(data, dict)
+        or data.get("kind") not in ("plug", "hub")
+        or not isinstance(data.get("config"), dict)
+        or not data["config"].get("credentials_hash")
+    ):
+        raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
+    return {"kind": data["kind"], "host": clean_host(data), "config": data["config"]}
 
 
 def clean(data: Any) -> dict[str, str]:
@@ -321,24 +359,37 @@ class Camera:
 
 
 Factory = Callable[[Hub, str, dict[str, Any]], Camera]
+LinkFactory = Callable[[Hub, str, dict[str, Any]], tplink.Link]
 
 
 class TapoPlugin(Plugin):
     manifest = MANIFEST
 
-    def __init__(self, factory: Factory = Camera) -> None:
+    def __init__(self, factory: Factory = Camera, link_factory: LinkFactory = tplink.Link) -> None:
         self.factory = factory
-        self.cameras: dict[str, Camera] = {}
+        self.link_factory = link_factory
+        self.cameras: dict[str, Camera | tplink.Link] = {}
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Done:
-        if isinstance(context, dict):
+        step = context.get("step") if isinstance(context, dict) else None
+        if step is None:
+            host = clean_host(data)
+            kind = await tplink.detect(host)
+            if kind in (None, "camera"):
+                return Form(schema=CAMERA_FORM, context={"step": "camera", "host": host})
+            if kind not in ("plug", "hub"):
+                raise PluginError(tplink.UNSUPPORTED, reason="unsupported", code=kind[:31], details={"host": host})
+            return Form(schema=TPLINK_FORM, context={"step": "tplink", "host": host})
+        if step == "tplink":
+            return await self._sign_in(context["host"], data)
+        if step == "cloud":
             model = str(context.get("model", "Camera"))
             data = clean({**context, "cloud_password": data.get("cloud_password")})
             if "cloud_password" not in data:
                 raise PluginError("Cloud password is required", reason="wrong_credentials", code="cloud_password")
         else:
-            data = clean(data)
+            data = clean({**data, "host": context["host"]})
             data.pop("cloud_password", None)
             model = (await self._check(data)).model
         try:
@@ -346,11 +397,29 @@ class TapoPlugin(Plugin):
         except AuthError as error:
             if "cloud_password" in data:
                 raise PluginError("Sign-in refused: wrong Tapo cloud password", **_failure(error, data)) from None
-            return Form(schema=CLOUD_FORM, context={**data, "model": model})
+            return Form(schema=CLOUD_FORM, context={**data, "model": model, "step": "cloud"})
         except Exception as error:  # noqa: BLE001
             log.info("setup: camera login failed (%s)", type(error).__name__)
             raise PluginError("Cannot sign in to the camera", **_failure(error, data)) from None
         return Done(title=f"Tapo {model}", data=data)
+
+    async def _sign_in(self, host: str, data: dict[str, Any]) -> Done:
+        email, password = str(data.get("email") or ""), str(data.get("password") or "")
+        if not email or not password:
+            raise PluginError("TP-Link email and password are required", reason="wrong_credentials", code="missing")
+        try:
+            kind, title, config = await tplink.sign_in(host, email, password)
+        except PluginError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log.info("setup: TP-Link sign-in failed (%s)", type(error).__name__)
+            failure = tplink.failure(error, host)
+            if failure["reason"] == "wrong_credentials":
+                raise PluginError("Sign-in refused: wrong TP-Link email or password", **failure) from None
+            if failure["reason"] == "unsupported":
+                raise PluginError(tplink.UNSUPPORTED, **failure) from None
+            raise PluginError("Cannot reach the device", **failure) from None
+        return Done(title=title, data={"kind": kind, "host": host, "config": config})
 
     async def _check(self, data: dict[str, str]) -> Info:
         try:
@@ -379,20 +448,28 @@ class TapoPlugin(Plugin):
         return info
 
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
-        data = clean(data)
+        link = isinstance(data, dict) and "kind" in data
+        data = clean_link(data) if link else clean(data)
         async with self.locks[entry]:
             camera = self.cameras.get(entry)
             if camera is not None and camera.data != data:
                 await self._stop(entry)
                 camera = None
             if camera is None:
-                camera = self.factory(self.hub, entry, data)
+                camera = (self.link_factory if link else self.factory)(self.hub, entry, data)
                 try:
                     await camera.start()
                 except PluginError:
                     raise
                 except Exception as error:  # noqa: BLE001
-                    log.info("entry %s: camera unreachable (%s)", entry, type(error).__name__)
+                    log.info("entry %s: device unreachable (%s)", entry, type(error).__name__)
+                    await camera.stop()
+                    if link:
+                        failure = tplink.failure(error, data["host"])
+                        message = (
+                            tplink.SIGN_IN_REFUSED if failure["reason"] == "wrong_credentials" else tplink.CANNOT_REACH
+                        )
+                        raise PluginError(message, **failure) from None
                     message = SIGN_IN_REFUSED if refused(error) else CANNOT_REACH
                     raise PluginError(message, **_failure(error, data)) from None
                 self.cameras[entry] = camera
@@ -406,6 +483,9 @@ class TapoPlugin(Plugin):
         self, entry: str, device: str, entity: str, name: str, data: dict[str, Any], request: str
     ) -> None:
         camera = self.cameras.get(entry)
+        if isinstance(camera, tplink.Link):
+            await camera.command(device, entity, name, request)
+            return
         if camera is None or camera.info is None or camera.info.mac != device:
             raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
         await camera.command(entity, name, request)

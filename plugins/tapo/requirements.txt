@@ -1309,7 +1309,9 @@ pytapo==3.4.45 \
 python-kasa==0.13.0 \
     --hash=sha256:26d97e6ff2491ff299a19064155729c21949169ce0487d77c8b5d7965de4d92a \
     --hash=sha256:d34586842ccd82b90ec88539027f8e42c0c1a04c51b811d8493298af4385c2e1
-    # via pytapo
+    # via
+    #   -r tapo/requirements.in
+    #   pytapo
 requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed

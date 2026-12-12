@@ -1,0 +1,218 @@
+import asyncio
+import json
+
+import pytest
+from casona_plugin import Done, Form, Hub, PluginError, PublishError
+from kasa.exceptions import AuthenticationError
+
+import casona_tapo.plugin as plugin_module
+from casona_tapo import tplink
+from casona_tapo.plugin import TPLINK_FORM, TapoPlugin
+from tests.fake_kasa import device, fixture, hub_fixture
+from tests.test_plugin import Recorder
+
+HOST = "10.0.0.5"
+CONFIG = {"credentials_hash": "aGFzaA==", "connection_type": {"device_family": "SMART.TAPOPLUG"}}
+
+
+def make(info, kind):
+    _, transport = device(info, HOST)
+
+    async def connect(host, config):
+        assert host == HOST
+        dev, _ = device(info, HOST, transport)
+        await dev.update()
+        return dev
+
+    plugin = TapoPlugin(link_factory=lambda hub, entry, data: tplink.Link(hub, entry, data, connect))
+    plugin.recorder = Recorder()
+    Hub("tapo", plugin, plugin.recorder)
+    return plugin, transport, {"kind": kind, "host": HOST, "config": CONFIG}
+
+
+def sent(plugin, topic):
+    return [m for t, m in plugin.recorder.messages if t == topic]
+
+
+def entities(plugin):
+    devices = sent(plugin, "devices")[-1]["devices"]
+    return {d["key"]: [(e["key"], e["kind"], e.get("unit")) for e in d["entities"]] for d in devices}
+
+
+async def test_plug_maps_power_switch_and_energy_and_commands():
+    plugin, transport, data = make(fixture("P110"), "plug")
+    await plugin.start("e1", data, "s1")
+    assert entities(plugin) == {
+        "98ba5f000000": [
+            ("power", "switch", None),
+            ("power_w", "sensor", "W"),
+            ("energy_today", "sensor", "kWh"),
+        ]
+    }
+    states = {m["entity"]: (m["state"], m["available"]) for m in sent(plugin, "state")}
+    assert states == {"power": (False, True), "power_w": (0.0, True), "energy_today": (0.0, True)}
+
+    await plugin.command("e1", "98ba5f000000", "power", "turn_on", {}, "c1")
+    assert "set_device_info" in transport.calls
+    assert sent(plugin, "state")[-1]["request"] == "c1"
+    with pytest.raises(PluginError):
+        await plugin.command("e1", "98ba5f000000", "power_w", "turn_on", {}, "c2")
+    link = plugin.cameras["e1"]
+    await plugin.stop("e1")
+    with pytest.raises(PluginError, match="unavailable"):
+        await link.command("98ba5f000000", "power", "turn_off", "c3")
+
+
+async def test_power_strip_outlets_become_devices():
+    plugin, _, data = make(fixture("P300"), "plug")
+    await plugin.start("e1", data, "s1")
+    assert entities(plugin) == {f"scrubbed_child_device_id_{i}": [("power", "switch", None)] for i in (1, 2, 3)}
+    await plugin.stop("e1")
+
+
+async def test_hub_children_states_events_and_membership():
+    plugin, transport, data = make(hub_fixture(), "hub")
+    await plugin.start("e1", data, "s1")
+    assert entities(plugin) == {
+        "3c52a1000000": [("siren", "switch", None)],
+        "aa01": [
+            ("temperature", "sensor", "°C"),
+            ("humidity", "sensor", "%"),
+            ("battery_low", "binary", None),
+        ],
+        "aa02": [("open", "binary", None), ("battery_low", "binary", None)],
+        "aa03": [("motion", "binary", None), ("battery_low", "binary", None)],
+        "aa04": [("battery_low", "binary", None)],
+    }
+    link = plugin.cameras["e1"]
+    children = transport.info["get_child_device_list"]["child_device_list"]
+    await link.cycle()
+    assert sent(plugin, "event") == []
+
+    children[2]["detected"] = True
+    transport.child("aa04")["get_trigger_logs"]["logs"].insert(
+        0, {"id": 900, "eventId": "x", "timestamp": 1, "event": "singleClick"}
+    )
+    transport.child("aa02")["get_trigger_logs"]["logs"].insert(
+        0, {"id": 1000, "eventId": "y", "timestamp": 1, "event": "open"}
+    )
+    count = len(sent(plugin, "state"))
+    await link.cycle()
+    events = {(m["device"], m.get("entity"), m["name"]) for m in sent(plugin, "event")}
+    assert events == {("aa03", "motion", "motion_detected"), ("aa04", None, "pressed"), ("aa02", "open", "opened")}
+    assert [(m["device"], m["entity"], m["state"]) for m in sent(plugin, "state")[count:]] == [("aa03", "motion", True)]
+
+    await link.cycle()
+    assert len(sent(plugin, "event")) == 3
+
+    transport.child("aa04")["get_trigger_logs"]["logs"].insert(
+        0, {"id": 901, "eventId": "z", "timestamp": 2, "event": "doubleClick"}
+    )
+    recorder = plugin.recorder
+
+    async def failing(topic, payload, **properties):
+        if topic.endswith("/event"):
+            raise PublishError("down")
+        await recorder(topic, payload, **properties)
+
+    plugin.hub._publish = failing
+    with pytest.raises(PublishError):
+        await link.cycle()
+    plugin.hub._publish = recorder
+    await link.cycle()
+    assert sent(plugin, "event")[-1]["name"] == "double_pressed"
+
+    del children[2]
+    transport.info["get_child_device_component_list"]["child_component_list"].pop(2)
+    await link.cycle()
+    assert "aa03" not in entities(plugin)
+    await plugin.stop("e1")
+
+
+async def test_low_battery_and_offline_child():
+    plugin, transport, data = make(hub_fixture(), "hub")
+    await plugin.start("e1", data, "s1")
+    children = transport.info["get_child_device_list"]["child_device_list"]
+    children[0]["at_low_battery"] = True
+    children[1]["status"] = "offline"
+    await plugin.cameras["e1"].cycle()
+    assert [(m["device"], m["message"]) for m in sent(plugin, "log")] == [("aa01", "Battery low")]
+    states = {(m["device"], m["entity"]): (m["state"], m["available"]) for m in sent(plugin, "state")}
+    assert states[("aa01", "battery_low")] == (True, True)
+    assert states[("aa02", "open")] == (None, False)
+    await plugin.stop("e1")
+
+
+async def test_unreachable_then_refused_is_logged_once_each_without_secrets(monkeypatch):
+    monkeypatch.setattr(tplink, "PLUG_POLL", 0.001)
+    monkeypatch.setattr(tplink, "RETRY_MIN", 0.001)
+    monkeypatch.setattr(tplink, "RETRY_MAX", 0.002)
+    plugin, transport, data = make(fixture("P110"), "plug")
+    await plugin.start("e1", data, "s1")
+    transport.down = True
+    await asyncio.sleep(0.05)
+    assert all(not m["available"] for m in sent(plugin, "state")[-3:])
+    transport.down = False
+    await asyncio.sleep(0.05)
+    transport.refuse = True
+    await asyncio.sleep(0.05)
+    await plugin.stop("e1")
+    logs = [(m["level"], m["message"], m.get("reason")) for m in sent(plugin, "log")]
+    assert logs == [
+        ("warning", "Cannot reach the device", "timeout"),
+        ("info", "Connected again", None),
+        ("error", "Sign-in refused: set the device up again", "wrong_credentials"),
+    ]
+    assert "aGFzaA" not in json.dumps(plugin.recorder.messages)
+
+
+@pytest.fixture
+def plugin():
+    instance = TapoPlugin()
+    instance.recorder = Recorder()
+    Hub("tapo", instance, instance.recorder)
+    return instance
+
+
+async def test_setup_signs_in_plugs_and_hubs_and_keeps_only_the_hash(plugin, monkeypatch):
+    kinds = {"10.0.0.5": "hub", "10.0.0.6": "SMART.TAPOBULB"}
+
+    async def detect(host):
+        return kinds.get(host)
+
+    async def sign_in(host, email, password):
+        if password != "right":
+            raise AuthenticationError("refused")
+        return "hub", "Tapo H100", {"credentials_hash": "aGFzaA=="}
+
+    monkeypatch.setattr(plugin_module.tplink, "detect", detect)
+    monkeypatch.setattr(plugin_module.tplink, "sign_in", sign_in)
+    form = await plugin.setup({"host": HOST}, None, "")
+    assert isinstance(form, Form) and form.schema == TPLINK_FORM and "password" not in json.dumps(form.context)
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"email": "me@example.com", "password": "wrong"}, form.context, "")
+    assert str(error.value) == "Sign-in refused: wrong TP-Link email or password"
+    done = await plugin.setup({"email": "me@example.com", "password": "right"}, form.context, "")
+    assert done == Done(
+        title="Tapo H100", data={"kind": "hub", "host": HOST, "config": {"credentials_hash": "aGFzaA=="}}
+    )
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"host": "10.0.0.6"}, None, "")
+    assert (str(error.value), error.value.reason, error.value.code) == (
+        tplink.UNSUPPORTED,
+        "unsupported",
+        "SMART.TAPOBULB",
+    )
+
+
+async def test_stored_config_has_the_hash_but_no_password():
+    dev, _ = device(fixture("P110"), HOST)
+    await dev.update()
+    config = tplink.stored(dev)
+    assert config["credentials_hash"] == "aGFzaA==" and "credentials" not in config
+    assert "pw" not in json.dumps(config)
+
+
+async def test_start_rejects_incomplete_entries(plugin):
+    with pytest.raises(PluginError, match="set it up again"):
+        await plugin.start("e1", {"kind": "plug", "host": HOST, "config": {}}, "s1")

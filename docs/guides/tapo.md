@@ -1,27 +1,40 @@
-# Tapo cameras
+# Tapo cameras, plugs and hubs
 
-Connects TP-Link Tapo cameras on your network for live view, motion and person events, and the privacy switch.
+Connects TP-Link Tapo devices on your network:
+
+- Cameras: live view, motion and person events, the privacy switch.
+- Smart plugs and power strips (P100, P105, P110, P110M, P115, P300 and similar): on/off per outlet; power and energy today on models that measure them.
+- Hubs H100 and H200 with their sensors: T310/T315 temperature and humidity, T110 contact, T100 motion, S200B button.
 
 ## Before you start
+
+Give every Tapo device a fixed IP address with a DHCP reservation in your router. Casona stores devices by IP.
+
+### Cameras
 
 Do these in the Tapo app on your phone:
 
 1. Open the camera, then its settings: **Advanced Settings > Camera Account**. Create a camera account (username and password). This is not your TP-Link cloud login.
 2. On newer firmware, turn on **Me > Tapo Lab > Third-Party Compatibility**. Without it the camera may refuse the camera account. Older firmware doesn't have this switch and doesn't need it. Menu names can change between app versions.
-3. Give the camera a fixed IP address with a DHCP reservation in your router. Casona stores the camera by its IP.
+### Plugs and hubs
+
+Have your TP-Link account email and password at hand (the ones you use in the Tapo app). Pair the hub's sensors in the Tapo app first; Casona picks up sensors you pair later on its own.
 
 ## Add it in Casona
 
-1. If the camera shows on the found card at the top of **Integrations**, tap it; its IP is already known. Otherwise go to **Integrations > Tapo > Add**.
-2. Fill in:
-   - **Camera IP** (only when adding by hand): the camera's IP address, such as `192.168.1.20`, not a name.
-   - **Camera account**: the username from step 1.
+1. If the device shows on the found card at the top of **Integrations**, tap it; its IP is already known. Otherwise go to **Integrations > Tapo > Add**.
+2. **IP address**: the device's IP address, such as `192.168.1.20`, not a name. Tap **Next**. Casona asks the device what it is.
+3. For a camera:
+   - **Camera account**: the username from the camera steps above.
    - **Password**: the camera account's password.
-3. Tap **Next**. Casona checks the camera over ONVIF, asks for its video stream and signs in.
-4. Some firmware won't accept the camera account for the privacy switch. Casona then asks for **Tapo cloud password**: enter your TP-Link cloud password and tap **Next**.
-5. Pick a room for the camera, then tap **Done**.
+   - Tap **Next**. Casona checks the camera over ONVIF, asks for its video stream and signs in.
+   - Some firmware won't accept the camera account for the privacy switch. Casona then asks for **Tapo cloud password**: enter your TP-Link cloud password and tap **Next**.
+4. For a plug or hub: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on older firmware, whose sign-in needs them.
+5. Pick a room for each new device (each outlet of a power strip, each hub sensor), then tap **Done**.
 
 ## What you get
+
+### Cameras
 
 One device per camera, named `Tapo <model>`, with:
 
@@ -29,11 +42,31 @@ One device per camera, named `Tapo <model>`, with:
 - **Privacy**: a switch that turns the camera's privacy mode on and off. Casona checks it about once a minute, so changes made in the Tapo app show up about a minute later.
 - Events for automations: `tapo.motion_detected`, and `tapo.person_detected` only on cameras that report person detection.
 
+### Plugs
+
+One device per plug, or per outlet on a power strip, named as in the Tapo app:
+
+- **Power**: on/off switch.
+- On metering models (P110, P110M, P115 and similar): **Power** in W and **Energy today** in kWh.
+- Casona checks plugs every 10 seconds, so a change made in the Tapo app shows up within 10 seconds.
+
+### Hubs
+
+- The hub: **Siren** switch (sounds the hub's alarm).
+- One device per paired sensor, named as in the Tapo app:
+  - T310/T315: **Temperature** and **Humidity**.
+  - T110: **Open** (on when open). Events `tapo.opened`, `tapo.closed`.
+  - T100: **Motion**. Event `tapo.motion_detected`.
+  - S200B: events `tapo.pressed`, `tapo.double_pressed`, `tapo.rotated`.
+  - Every sensor: **Battery low**, plus **Battery** in % on sensors that report it. A low battery also writes a warning to the log.
+- Casona asks the hub every 2 seconds, so events arrive up to 2 seconds late.
+
 ## Troubleshooting
 
 | Message | What to do |
 |---|---|
-| `Camera IP, account and password are required` | Fill in all three. The IP must be an address such as `192.168.1.20`, not a name. |
+| `Enter the device's IP address, such as 192.168.1.20` | Use the IP address, not a name. |
+| `Camera IP, account and password are required` | Fill in the camera account and password. |
 | `Cannot reach the camera over ONVIF` | Check the IP and that the camera is on the same network as Casona. Turn on Third-Party Compatibility if your firmware has it. |
 | `Sign-in refused: wrong camera account or password` | Use the camera account from **Advanced Settings > Camera Account**, not your TP-Link login. |
 | `Cannot reach the camera stream` | The video stream didn't answer. Check the camera is on, then try again. |
@@ -45,11 +78,21 @@ One device per camera, named `Tapo <model>`, with:
 | `Cannot reach the camera` (log) | The camera is offline or changed IP. Casona keeps retrying. If the IP changed, set a DHCP reservation and [set it up again](README.md#setting-an-account-up-again). |
 | `Sign-in refused: set the camera up again` (log) | The camera account or cloud password changed. [Set the camera up again](README.md#setting-an-account-up-again). |
 | `The camera rejected the command` | The privacy switch didn't change. Try again; check the camera is online. |
-| `Connected again` / `Signed in again` (log, under **All**) | The camera recovered. Nothing to do. |
+| `Sign-in refused: wrong TP-Link email or password` | Use the email and password of your TP-Link account (the Tapo app login). |
+| `TP-Link email and password are required` | Fill in both. |
+| `Casona does not support this TP-Link device` | Only Tapo cameras, plugs and hubs are supported. Bulbs, light strips and other devices aren't yet. |
+| `Cannot reach the device` | The plug or hub didn't answer. Check it's on and on the same network as Casona. Casona keeps retrying in the background. |
+| `Sign-in refused: set the device up again` (log) | Your TP-Link password changed. [Set the device up again](README.md#setting-an-account-up-again). |
+| `The device rejected the command` | The switch didn't change. Try again; check the device is online. |
+| `Skipped N hub devices Casona does not support (models)` (log) | Those hub sensors (for example T300 water leak or KE100 radiator valves) aren't supported yet. The others work. |
+| `Battery low` (log) | Replace the sensor's battery. |
+| `Connected again` / `Signed in again` (log, under **All**) | The device recovered. Nothing to do. |
 
 ## Limits
 
-- Tapo cameras only. Tapo plugs, bulbs and hubs aren't supported yet.
+- Tapo bulbs, light strips, the H200's camera features and hub sensors other than the ones listed above aren't supported yet.
+- Plugs and hubs are tested against python-kasa's recorded device data, not yet on every model; the H200 hasn't been tested.
+- A door opened and closed between two hub checks still fires `opened` and `closed`, but **Open** may not change.
 - Newer firmware sign-in methods, H.265 video and person detection haven't been tested on every camera; results depend on the model and firmware.
 - At most 16 live views can be open at once, across all cameras and people.
 - Auto-discovery can't see your LAN when Casona runs in Docker Desktop on macOS; add the camera by IP instead.

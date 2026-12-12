@@ -3,7 +3,7 @@
 How to connect your devices to Casona. You need an admin account.
 
 - [ESPHome](esphome.md): your own ESPHome boards and sensors
-- [Tapo cameras](tapo.md): TP-Link Tapo cameras, live view, motion and privacy
+- [Tapo](tapo.md): TP-Link Tapo cameras (live view, motion, privacy), plugs and hubs with sensors
 - [Mysa](mysa.md): Mysa baseboard and in-floor thermostats
 - [Resideo](resideo.md): Honeywell Home / Resideo thermostats
 

@@ -89,9 +89,12 @@ def from_onvif(address: str, payload: bytes) -> dict[str, str] | None:
     )
 
 
+TAPO_TYPES = ("SMART.IPCAMERA", "SMART.TAPOPLUG", "SMART.TAPOHUB")
+
+
 def from_tplink(address: str, port: int, response: dict[str, Any]) -> dict[str, str] | None:
     result = response.get("result")
-    if port == 9999 or not isinstance(result, dict) or "IPCAMERA" not in str(result.get("device_type", "")):
+    if port == 9999 or not isinstance(result, dict) or result.get("device_type") not in TAPO_TYPES:
         return None
     model = result.get("device_model")
     return candidate("tplink", address, model, result.get("mac"), model=model, vendor="TP-Link")

@@ -45,11 +45,12 @@ def test_onvif_probe_match_uses_sender_address():
     assert from_onvif("10.0.0.1", bomb) is None
 
 
-def test_tplink_reports_only_cameras():
-    camera = {"result": {"device_type": "SMART.IPCAMERA", "device_model": "C200", "mac": "AA-BB-CC-DD-EE-FF"}}
-    assert from_tplink("10.0.0.9", 20002, camera)["id"] == "AA-BB-CC-DD-EE-FF"
-    plug = {"result": {"device_type": "SMART.TAPOPLUG", "device_model": "P100", "mac": "AA-BB-CC-DD-EE-00"}}
-    assert from_tplink("10.0.0.9", 20002, plug) is None
+def test_tplink_reports_tapo_cameras_plugs_and_hubs_only():
+    for kind, model in (("SMART.IPCAMERA", "C200"), ("SMART.TAPOPLUG", "P110"), ("SMART.TAPOHUB", "H100")):
+        found = {"result": {"device_type": kind, "device_model": model, "mac": "AA-BB-CC-DD-EE-FF"}}
+        assert from_tplink("10.0.0.9", 20002, found)["id"] == "AA-BB-CC-DD-EE-FF"
+    bulb = {"result": {"device_type": "SMART.TAPOBULB", "device_model": "L530", "mac": "AA-BB-CC-DD-EE-00"}}
+    assert from_tplink("10.0.0.9", 20002, bulb) is None
     assert from_tplink("10.0.0.9", 20002, {"result": "x"}) is None
 
 

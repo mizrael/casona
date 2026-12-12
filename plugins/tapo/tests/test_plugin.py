@@ -7,7 +7,7 @@ from casona_plugin import Done, Form, Hub, PluginError
 from onvif.exceptions import ONVIFAuthError
 
 import casona_tapo.plugin as plugin_module
-from casona_tapo.plugin import CLOUD_FORM, AuthError, Info, TapoPlugin
+from casona_tapo.plugin import CAMERA_FORM, CLOUD_FORM, AuthError, Info, TapoPlugin
 from tests.test_events import MOTION, message
 
 DATA = {"host": "192.168.1.40", "account": "cam", "password": "secret"}
@@ -101,6 +101,11 @@ def fakes(monkeypatch):
     monkeypatch.setattr(plugin_module, "privacy", privacy)
     monkeypatch.setattr(plugin_module, "set_privacy", set_privacy)
     monkeypatch.setattr(plugin_module, "_camera", lambda data: FakeCamera(state))
+
+    async def detect(host):
+        return None
+
+    monkeypatch.setattr(plugin_module.tplink, "detect", detect)
     return state
 
 
@@ -112,14 +117,20 @@ def plugin():
     return instance
 
 
+async def setup_camera(plugin, data):
+    form = await plugin.setup({"host": data["host"]}, None, "")
+    assert form.schema == CAMERA_FORM
+    return await plugin.setup({"account": data["account"], "password": data["password"]}, form.context, "")
+
+
 async def test_setup_finishes_with_the_camera_account(plugin, fakes):
-    result = await plugin.setup(DATA, None, "")
+    result = await setup_camera(plugin, DATA)
     assert result == Done(title="Tapo C200", data=DATA)
 
 
 async def test_setup_asks_for_the_cloud_password_only_when_the_account_login_is_refused(plugin, fakes):
     fakes.cloud = "cloudpw"
-    form = await plugin.setup(DATA, None, "")
+    form = await setup_camera(plugin, DATA)
     assert isinstance(form, Form) and form.schema == CLOUD_FORM
     with pytest.raises(PluginError, match="Sign-in refused: wrong Tapo cloud password"):
         await plugin.setup({"cloud_password": "nope"}, form.context, "")
@@ -129,21 +140,21 @@ async def test_setup_asks_for_the_cloud_password_only_when_the_account_login_is_
 
 async def test_setup_refuses_bad_ip_account_or_stream(plugin, fakes):
     with pytest.raises(PluginError, match="IP"):
-        await plugin.setup({**DATA, "host": "camera.local"}, None, "")
+        await plugin.setup({"host": "camera.local"}, None, "")
     with pytest.raises(PluginError, match="IP"):
-        await plugin.setup({**DATA, "host": " 192.168.1.40"}, None, "")
+        await plugin.setup({"host": " 192.168.1.40"}, None, "")
     with pytest.raises(PluginError) as error:
-        await plugin.setup({**DATA, "password": "bad"}, None, "")
+        await setup_camera(plugin, {**DATA, "password": "bad"})
     assert str(error.value) == "Sign-in refused: wrong camera account or password"
     assert error.value.reason == "wrong_credentials"
     fakes.down = True
     with pytest.raises(PluginError) as error:
-        await plugin.setup(DATA, None, "")
+        await setup_camera(plugin, DATA)
     assert str(error.value) == "Cannot reach the camera over ONVIF"
     fakes.down = False
     fakes.rtsp = False
     with pytest.raises(PluginError, match="stream"):
-        await plugin.setup(DATA, None, "")
+        await setup_camera(plugin, DATA)
 
 
 async def settle():

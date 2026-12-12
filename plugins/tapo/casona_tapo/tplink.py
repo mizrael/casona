@@ -1,0 +1,410 @@
+import asyncio
+import logging
+import re
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import Any
+
+from casona_plugin import Device as HubDevice
+from casona_plugin import Entity, Hub, PluginError, Problem, PublishError
+from kasa import Credentials, Device, DeviceConfig, DeviceType, Discover, Module
+from kasa.exceptions import AuthenticationError, UnsupportedDeviceError
+
+log = logging.getLogger("casona_tapo")
+
+DISCOVERY_TIMEOUT = 3
+TIMEOUT = 15.0
+LOG_TIMEOUT = 5.0
+PLUG_POLL = 10.0
+HUB_POLL = 2.0
+RETRY_MIN = 5.0
+RETRY_MAX = 60.0
+KINDS = {"SMART.TAPOPLUG": "plug", "SMART.TAPOHUB": "hub"}
+DEVICE_TYPES = {DeviceType.Plug: "plug", DeviceType.Strip: "plug", DeviceType.Hub: "hub"}
+SIGN_IN_REFUSED = "Sign-in refused: set the device up again"
+CANNOT_REACH = "Cannot reach the device"
+UNSUPPORTED = "Casona does not support this TP-Link device"
+TRIGGERS = {
+    "singleClick": "pressed",
+    "doubleClick": "double_pressed",
+    "rotation": "rotated",
+    "open": "opened",
+    "close": "closed",
+}
+LOGGED_CATEGORIES = ("subg.trigger.button", "subg.trigger.contact-sensor")
+CONFIG_KEYS = ("host", "timeout", "connection_type", "credentials_hash")
+
+
+@dataclass(frozen=True)
+class Spec:
+    feature: str
+    key: str
+    kind: str
+    name: str
+    unit: str | None = None
+
+
+SPECS = (
+    Spec("state", "power", "switch", "Power"),
+    Spec("alarm", "siren", "switch", "Siren"),
+    Spec("current_consumption", "power_w", "sensor", "Power", "W"),
+    Spec("consumption_today", "energy_today", "sensor", "Energy today", "kWh"),
+    Spec("temperature", "temperature", "sensor", "Temperature"),
+    Spec("humidity", "humidity", "sensor", "Humidity", "%"),
+    Spec("is_open", "open", "binary", "Open"),
+    Spec("motion_detected", "motion", "binary", "Motion"),
+    Spec("battery_level", "battery", "sensor", "Battery", "%"),
+    Spec("battery_low", "battery_low", "binary", "Battery low"),
+)
+UNITS = {"celsius": "°C", "fahrenheit": "°F"}
+
+
+def key(value: str) -> str:
+    return re.sub(r"[^a-z0-9_]", "", value.lower())[:64]
+
+
+def specs(device: Device) -> list[Spec]:
+    return [s for s in SPECS if s.feature in device.features]
+
+
+def entity(device: Device, spec: Spec) -> Entity:
+    unit = spec.unit
+    if spec.feature == "temperature":
+        unit = UNITS.get(str(device.features["temperature"].unit), "°C")
+    return Entity(spec.key, spec.kind, spec.name, unit)
+
+
+def value(device: Device, spec: Spec) -> Any:
+    raw = device.features[spec.feature].value
+    if spec.kind in ("switch", "binary"):
+        return bool(raw) if raw is not None else None
+    return raw if isinstance(raw, int | float) and not isinstance(raw, bool) else None
+
+
+def online(device: Device) -> bool:
+    status = device.sys_info.get("status")
+    return status is None or status == "online"
+
+
+def name(device: Device) -> str:
+    alias = (device.alias or "").strip()
+    return (alias or f"Tapo {device.model}")[:64]
+
+
+def failure(error: BaseException, host: str) -> dict[str, Any]:
+    if isinstance(error, AuthenticationError):
+        reason = "wrong_credentials"
+    elif isinstance(error, TimeoutError):
+        reason = "timeout"
+    elif isinstance(error, UnsupportedDeviceError):
+        reason = "unsupported"
+    else:
+        reason = "connection_lost"
+    return {"reason": reason, "code": type(error).__name__[:31], "details": {"host": host}}
+
+
+async def detect(host: str) -> str | None:
+    seen: dict[str, Any] = {}
+
+    def raw(found: Any) -> None:
+        result = found.get("discovery_response", {}).get("result") if isinstance(found, dict) else None
+        if isinstance(result, dict):
+            seen.update(result)
+
+    with suppress(Exception):
+        await Discover.discover_single(
+            host, discovery_timeout=DISCOVERY_TIMEOUT, on_discovered_raw=raw, on_unsupported=_ignore
+        )
+    kind = str(seen.get("device_type", ""))
+    if not kind:
+        return None
+    if "IPCAMERA" in kind:
+        return "camera"
+    return KINDS.get(kind, kind)
+
+
+async def _ignore(_: Any) -> None:
+    pass
+
+
+async def sign_in(host: str, email: str, password: str) -> tuple[str, str, dict[str, Any]]:
+    device = await Discover.discover_single(
+        host, discovery_timeout=DISCOVERY_TIMEOUT, timeout=int(TIMEOUT), credentials=Credentials(email, password)
+    )
+    if device is None:
+        raise UnsupportedDeviceError("unsupported")
+    try:
+        async with asyncio.timeout(TIMEOUT):
+            await device.update()
+        kind = DEVICE_TYPES.get(device.device_type)
+        if kind is None:
+            raise PluginError(
+                UNSUPPORTED, reason="unsupported", code=device.device_type.name[:31], details={"model": device.model}
+            )
+        if not device.credentials_hash:
+            raise AuthenticationError("no credentials hash")
+        return kind, name(device), stored(device)
+    finally:
+        with suppress(Exception):
+            await device.disconnect()
+
+
+def stored(device: Device) -> dict[str, Any]:
+    config = device.config.to_dict_control_credentials(credentials_hash=device.credentials_hash)
+    return {k: config[k] for k in CONFIG_KEYS if k in config}
+
+
+async def connect(host: str, config: dict[str, Any]) -> Device:
+    return await Device.connect(config=DeviceConfig.from_dict({**config, "host": host}))
+
+
+class Link:
+    def __init__(self, hub: Hub, entry: str, data: dict[str, Any], connect=connect):
+        self.hub = hub
+        self.entry = entry
+        self.data = data
+        self.connect = connect
+        self.device: Device | None = None
+        self.lock = asyncio.Lock()
+        self.publish_lock = asyncio.Lock()
+        self.task: asyncio.Task[None] | None = None
+        self.problem = Problem(hub, entry)
+        self.announced = False
+        self.layout: tuple[Any, ...] = ()
+        self.states: dict[tuple[str, str], tuple[Any, bool]] = {}
+        self.logs: dict[str, int] = {}
+        self.low: set[str] = set()
+        self.skipped: set[str] = set()
+        self.known: list[HubDevice] = []
+        self.stopped = False
+
+    @property
+    def host(self) -> str:
+        return self.data["host"]
+
+    @property
+    def interval(self) -> float:
+        return HUB_POLL if self.data["kind"] == "hub" else PLUG_POLL
+
+    async def start(self) -> None:
+        await self._update()
+        await self._publish(None)
+        self.task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        self.stopped = True
+        self.announced = False
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await self.task
+        async with self.lock:
+            await self._close()
+
+    async def _close(self) -> None:
+        device, self.device = self.device, None
+        if device is not None:
+            with suppress(Exception):
+                await device.disconnect()
+
+    def members(self) -> list[tuple[str, Device]]:
+        assert self.device is not None
+        top = self.device
+        result = [(key(top.mac), top)] if specs(top) else []
+        result += [(key(c.device_id), c) for c in top.children if specs(c)]
+        return result
+
+    def devices(self) -> list[HubDevice]:
+        return [
+            HubDevice(
+                key=k,
+                name=name(d),
+                model=str(d.model)[:64],
+                manufacturer="TP-Link",
+                entities=[entity(d, s) for s in specs(d)],
+            )
+            for k, d in self.members()
+        ]
+
+    def readings(self) -> dict[tuple[str, str], tuple[Any, bool]]:
+        result = {}
+        for k, d in self.members():
+            up = online(d)
+            for s in specs(d):
+                state = value(d, s) if up else None
+                result[(k, s.key)] = (state, up and state is not None)
+        return result
+
+    async def snapshot(self, request: str | None) -> None:
+        if self.task is not None and self.task.done():
+            self.task = asyncio.create_task(self._run())
+        async with self.publish_lock:
+            await self.hub.publish_devices(self.entry, self.known, request)
+            for (device, entity_key), (state, available) in self.states.items():
+                await self.hub.publish_state(self.entry, device, entity_key, state, available, request)
+            self.announced = True
+
+    async def command(self, device: str, entity_key: str, name_: str, request: str) -> None:
+        if name_ not in ("turn_on", "turn_off"):
+            raise PluginError("Unknown command", reason="unsupported", code="unknown_command")
+        on = name_ == "turn_on"
+        async with self.lock:
+            if self.stopped or self.device is None:
+                raise PluginError("The device is unavailable", reason="connection_lost", code="offline")
+            target = dict(self.members()).get(device)
+            if (
+                target is None
+                or entity_key not in ("power", "siren")
+                or entity_key not in [s.key for s in specs(target)]
+            ):
+                raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
+            try:
+                async with asyncio.timeout(TIMEOUT):
+                    if entity_key == "siren":
+                        alarm = target.modules[Module.Alarm]
+                        await (alarm.play() if on else alarm.stop())
+                    else:
+                        await (target.turn_on() if on else target.turn_off())
+                    await self._poll()
+            except Exception as error:  # noqa: BLE001
+                log.info("entry %s: command failed (%s)", self.entry, type(error).__name__)
+                raise PluginError("The device rejected the command", **failure(error, self.host)) from None
+            await self._publish(request)
+
+    async def _poll(self) -> None:
+        assert self.device is not None
+        await self.device.update(update_children=False)
+
+    async def _update(self) -> None:
+        async with self.lock:
+            async with asyncio.timeout(TIMEOUT):
+                if self.device is None:
+                    self.device = await self.connect(self.host, self.data["config"])
+                else:
+                    await self._poll()
+
+    async def _run(self) -> None:
+        delay = RETRY_MIN
+        while True:
+            await asyncio.sleep(self.interval)
+            try:
+                await self.cycle()
+            except asyncio.CancelledError:
+                raise
+            except PublishError as error:
+                log.info("entry %s: publish failed (%s)", self.entry, type(error).__name__)
+                continue
+            except Exception as error:  # noqa: BLE001
+                log.info("entry %s: update failed (%s)", self.entry, type(error).__name__)
+                async with self.lock:
+                    await self._close()
+                with suppress(Exception):
+                    await self._down()
+                if isinstance(error, AuthenticationError):
+                    await self.problem.report("error", SIGN_IN_REFUSED, **failure(error, self.host))
+                else:
+                    await self.problem.report("warning", CANNOT_REACH, **failure(error, self.host))
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, RETRY_MAX)
+                continue
+            await self.problem.clear()
+            delay = RETRY_MIN
+
+    async def cycle(self) -> None:
+        try:
+            await self._update()
+        except Exception:
+            if self.device is None:
+                raise
+            async with self.lock:
+                await self._close()
+            await self._update()
+        async with self.lock:
+            await self._publish(None)
+        await self._read_logs()
+
+    async def _down(self) -> None:
+        async with self.publish_lock:
+            down = {k: (state, False) for k, (state, available) in self.states.items() if available}
+            self.states.update(down)
+            if self.announced:
+                for (device, entity_key), (state, available) in down.items():
+                    await self.hub.publish_state(self.entry, device, entity_key, state, available)
+
+    async def _publish(self, request: str | None) -> None:
+        readings = self.readings()
+        devices = self.devices()
+        layout = tuple((d.key, d.name, tuple((e.key, e.unit) for e in d.entities)) for d in devices)
+        skipped = [c.model for c in self.device.children if not specs(c)] if self.device is not None else []
+        async with self.publish_lock:
+            relayout = layout != self.layout
+            before = self.states
+            self.layout, self.known, self.states = layout, devices, readings
+            announced = self.announced
+            if announced:
+                if relayout:
+                    await self.hub.publish_devices(self.entry, devices, request)
+                for k, reading in readings.items():
+                    if relayout or before.get(k) != reading or request is not None:
+                        await self.hub.publish_state(self.entry, k[0], k[1], reading[0], reading[1], request)
+        await self._skipped(skipped)
+        low = {k[0] for k, (state, available) in readings.items() if k[1] == "battery_low" and available and state}
+        new_low, self.low = low - self.low, low
+        if not announced:
+            return
+        for k, (state, available) in readings.items():
+            if k[1] == "motion" and available and state and before.get(k, (True, True))[0] is False:
+                await self.hub.fire(self.entry, "motion_detected", {}, k[0], k[1])
+        for device in new_low:
+            with suppress(Exception):
+                await self.hub.log("warning", "Battery low", self.entry, device=device, code="battery_low")
+
+    async def _skipped(self, models: list[str]) -> None:
+        skipped = set(models)
+        if skipped and skipped != self.skipped:
+            with suppress(Exception):
+                await self.hub.log(
+                    "warning",
+                    f"Skipped {len(models)} hub devices Casona does not support ({', '.join(sorted(skipped))[:120]})",
+                    self.entry,
+                    reason="unsupported",
+                    code="child_model",
+                )
+        self.skipped = skipped
+
+    async def _read_logs(self) -> None:
+        if self.device is None:
+            return
+        children = [c for c in self.device.children if c.sys_info.get("category") in LOGGED_CATEGORIES and online(c)]
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                for child in children:
+                    await self._child_logs(child)
+        except TimeoutError:
+            log.info("entry %s: trigger logs timed out", self.entry)
+
+    async def _child_logs(self, child: Device) -> None:
+        device = key(child.device_id)
+        try:
+            async with self.lock:
+                async with asyncio.timeout(LOG_TIMEOUT):
+                    result = await child.protocol.query({"get_trigger_logs": {"start_id": 0}})
+        except Exception as error:  # noqa: BLE001
+            log.info("entry %s: trigger logs unavailable (%s)", self.entry, type(error).__name__)
+            return
+        logs = (result.get("get_trigger_logs") or {}).get("logs") or []
+        entries = sorted(
+            (e for e in logs if isinstance(e, dict) and isinstance(e.get("id"), int)), key=lambda e: e["id"]
+        )
+        last = self.logs.get(device)
+        if last is None or not self.announced:
+            self.logs[device] = max([last or 0] + [e["id"] for e in entries])
+            return
+        for item in entries:
+            if item["id"] <= last:
+                continue
+            event = TRIGGERS.get(str(item.get("event")))
+            if event is not None:
+                entity_key = "open" if event in ("opened", "closed") else None
+                await self.hub.fire(self.entry, event, {}, device, entity_key)
+            self.logs[device] = last = item["id"]

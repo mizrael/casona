@@ -4,7 +4,7 @@
 - [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket)
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
 - [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, container image, backup, first admin
-- [plugins](plugins.md): MQTT contract wire format, core plugin actor, entries encryption, approval, esphome mapping, mysa
+- [plugins](plugins.md): MQTT contract wire format, core plugin actor, entries encryption, approval, esphome mapping, mysa, resideo, tapo plugs and hubs
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
 - [web](web.md): Vue SPA serving, generated API types, live store, dashboards, device page, rooms, wizard limits, dev seed
