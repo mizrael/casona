@@ -723,6 +723,7 @@ export interface components {
             ip?: string | null;
             /** Format: int64 */
             issued?: number | null;
+            lan_ip?: string | null;
             name?: string | null;
             nonce: string;
             ok: boolean;

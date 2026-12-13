@@ -16,8 +16,15 @@ describe('address input', () => {
 
   it('prefills only private IPv4 hosts', () => {
     expect(lanIp('192.168.1.20')).toBe('192.168.1.20')
-    expect(lanIp('172.20.0.1')).toBe('172.20.0.1')
-    expect(['localhost', 'demo.duckdns.org', '8.8.8.8', '172.32.0.1', '10.0.0.256', '127.0.0.1'].map(lanIp)).toEqual(['', '', '', '', '', ''])
+    expect(['localhost', 'demo.duckdns.org', '8.8.8.8', '172.32.0.1', '10.0.0.256', '127.0.0.1'].map((h) => lanIp(h))).toEqual(['', '', '', '', '', ''])
+  })
+
+  it('skips Docker and VM addresses and falls back to the host hint', () => {
+    expect(lanIp('172.20.0.1')).toBe('')
+    expect(lanIp('192.168.65.3')).toBe('')
+    expect(lanIp('localhost', '192.168.1.94')).toBe('192.168.1.94')
+    expect(lanIp('192.168.1.94', '192.168.1.20')).toBe('192.168.1.94')
+    expect(lanIp('localhost', null, undefined)).toBe('')
     expect(privateIp('10.1.2.3')).toBe(true)
   })
 })

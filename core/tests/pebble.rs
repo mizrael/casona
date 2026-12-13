@@ -64,6 +64,7 @@ async fn issues_a_certificate_through_pebble() {
             propagation: Duration::ZERO,
         }),
         dir: dir.path().join("tls"),
+        host_ip: None,
     };
     let address = Address::spawn(parts()).await.unwrap();
     address

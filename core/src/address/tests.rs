@@ -86,6 +86,7 @@ impl Fixture {
             records: Box::new(records.clone()),
             issuer: Box::new(issuer.clone()),
             dir: dir.join("tls"),
+            host_ip: None,
         })
         .await
         .unwrap()
@@ -133,6 +134,23 @@ fn validates_input() {
     assert_eq!(parse_ip("192.168.1.20"), Some(Ipv4Addr::new(192, 168, 1, 20)));
     for bad in ["8.8.8.8", "127.0.0.1", "0.0.0.0", "::1", "192.168.1"] {
         assert_eq!(parse_ip(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn host_hint_skips_docker_and_vm_ranges() {
+    assert_eq!(host_hint("192.168.1.94"), Some(Ipv4Addr::new(192, 168, 1, 94)));
+    assert_eq!(host_hint("10.0.0.5"), Some(Ipv4Addr::new(10, 0, 0, 5)));
+    for vm in [
+        "172.17.0.1",
+        "172.16.0.2",
+        "172.31.255.1",
+        "192.168.65.3",
+        "8.8.8.8",
+        "127.0.0.1",
+        "",
+    ] {
+        assert_eq!(host_hint(vm), None, "{vm}");
     }
 }
 

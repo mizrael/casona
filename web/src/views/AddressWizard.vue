@@ -26,7 +26,7 @@ const leave = computed(() => (route.query.from === 'settings' ? { name: 'system'
 const step = ref(1)
 const name = ref('')
 const token = ref('')
-const ip = ref(lanIp(location.hostname))
+const ip = ref('')
 const invalid = ref<'' | Field>('')
 const error = ref('')
 const busy = ref(false)
@@ -58,13 +58,16 @@ const checks = computed(() => [
 
 onMounted(async () => {
   const { data } = await api.GET('/address')
-  if (!data) return
+  if (!data) {
+    ip.value ||= lanIp(location.hostname)
+    return
+  }
   if (route.query.from === 'restore' && data.name && data.expires && (await reachable(addressUrl(data.name, location.port), data.nonce))) {
     await router.replace(leave.value)
     return
   }
   name.value ||= data.name ?? ''
-  ip.value ||= data.ip ?? ''
+  ip.value ||= data.ip || lanIp(data.lan_ip, location.hostname)
   if (route.query.verify === '1' && data.name) {
     job.value = data.setup ?? { name: data.name, stage: 'done', error: null }
     nonce.value = data.nonce

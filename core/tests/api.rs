@@ -2348,6 +2348,7 @@ async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
         records: Box::new(FakeDns),
         issuer: Box::new(FakeAcme),
         dir: dir.path().into(),
+        host_ip: Some([192, 168, 1, 94].into()),
     })
     .await
     .unwrap();
@@ -2420,6 +2421,7 @@ async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
         (Some("demo"), Some("192.168.1.20"), Some(true))
     );
     assert!(!body.to_string().contains("6c3a1f2e"));
+    assert_eq!(body["lan_ip"], "192.168.1.94");
 
     let (status, headers, ping) = headers_for(&t.router, "demo.duckdns.org:8443", "/api/v1/address/ping").await;
     assert_eq!(status, StatusCode::OK);

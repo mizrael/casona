@@ -18,6 +18,7 @@ services:
     environment:
       CASONA_MQTT_HOST: mosquitto
       CASONA_GO2RTC: http://go2rtc:1984
+      CASONA_HOST_IP: ${CASONA_HOST_IP:-}
       TZ: ${TZ:-UTC}
       RUST_LOG: ${RUST_LOG:-info}
     secrets: [master_key, mqtt_core_password, go2rtc_password]

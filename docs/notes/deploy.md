@@ -9,6 +9,7 @@
 - First admin: open the web app and use the setup code from `docker compose logs core`, or `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.
 - Backup: settings export from the web app (see backup.md), or a full DB copy with `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
 - Undo a restore: `docker compose stop core && docker compose run --rm core rollback /data/snapshots/pre-restore-<ms>.db && docker compose start core`.
+- `deploy/init.sh` also writes the host's LAN IP to `deploy/.env` (`CASONA_HOST_IP`), the Secure address prefill; after the host's IP changes, rerun it and `docker compose up -d core` (a restart keeps the old environment).
 - MQTT: `deploy/init.sh` once; core reads `CASONA_MQTT_HOST` and the secrets `mqtt_core_password` and `master_key`. Without `CASONA_MQTT_HOST` plugins are disabled.
 - `TZ` (IANA name, default UTC) sets the zone for automation times.
 - Image builds from the repo root (`docker build -f core/Dockerfile .`): a node stage builds `web/` into `/web`.

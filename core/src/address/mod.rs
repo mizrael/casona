@@ -66,6 +66,13 @@ pub fn parse_ip(text: &str) -> Option<Ipv4Addr> {
     text.trim().parse::<Ipv4Addr>().ok().filter(Ipv4Addr::is_private)
 }
 
+pub fn host_hint(text: &str) -> Option<Ipv4Addr> {
+    parse_ip(text).filter(|ip| {
+        let [a, b, c, _] = ip.octets();
+        !(a == 172 && (16..32).contains(&b)) && !(a == 192 && b == 168 && c == 65)
+    })
+}
+
 pub fn host(name: &str) -> String {
     format!("{name}{SUFFIX}")
 }
@@ -159,6 +166,7 @@ pub struct AddressStatus {
     pub issued: Option<i64>,
     pub expires: Option<i64>,
     pub ok: bool,
+    pub lan_ip: Option<String>,
     pub nonce: String,
     pub setup: Option<AddressJob>,
 }
@@ -199,6 +207,7 @@ pub struct Parts {
     pub records: Box<dyn Records>,
     pub issuer: Box<dyn Issuer>,
     pub dir: PathBuf,
+    pub host_ip: Option<Ipv4Addr>,
 }
 
 #[derive(Clone)]
@@ -367,6 +376,7 @@ impl Address {
             issued: cert.map(|c| c.from),
             expires: cert.map(|c| c.until),
             ok: cert.is_some_and(|c| c.until - now_ms() > WARN_DAYS * DAY_MS) && !state.failed,
+            lan_ip: self.0.parts.host_ip.map(|ip| ip.to_string()),
             nonce: self.0.nonce.clone(),
             setup: state.setup.clone(),
         }

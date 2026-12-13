@@ -42,8 +42,14 @@ export function ipError(ip: string): InputError | null {
   return privateIp(ip) ? null : { field: 'ip', message: t('address.notLan') }
 }
 
-export function lanIp(hostname: string): string {
-  return privateIp(hostname) ? hostname : ''
+export function lanIp(...candidates: (string | null | undefined)[]): string {
+  return (
+    candidates.find((ip): ip is string => {
+      if (!ip || !privateIp(ip)) return false
+      const [a, b, c] = ip.split('.').map(Number)
+      return !(a === 172 && b >= 16 && b <= 31) && !(a === 192 && b === 168 && c === 65)
+    }) ?? ''
+  )
 }
 
 export function addressUrl(name: string, port: string): string {

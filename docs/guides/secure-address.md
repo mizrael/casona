@@ -11,10 +11,10 @@ Gives Casona an address such as `https://demo.duckdns.org:8443` that phones and 
 
 ## Run the step
 
-Open Casona from a browser at its IP address, such as `https://192.168.1.20:8443`, so the LAN IP is filled in for you. The step runs during first setup, or from **Settings > System > Secure address**.
+Open Casona in a browser, for example at its IP address such as `https://192.168.1.20:8443`. The step runs during first setup, or from **Settings > System > Secure address**.
 
 1. **Name**: the name you added, without `.duckdns.org`. **DuckDNS token**: the token you copied. Tap **Next**; Casona checks the token with DuckDNS.
-2. **LAN IP**: Casona's address on your home network. Check it and tap **Next**.
+2. **LAN IP**: Casona's address on your home network, filled in for you. Check it and tap **Next**.
 3. Casona points the name at that IP and gets the certificate. This takes about two minutes. Then your browser checks it can reach Casona at the new name.
 4. Tap **Open** to move to the new address and sign in there. Bookmark it, and use it on your other devices.
 

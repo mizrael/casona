@@ -35,8 +35,8 @@ enum Command {
         history_days: u32,
         #[arg(long, env = "CASONA_WEB")]
         web: Option<PathBuf>,
-        #[arg(long, env = "CASONA_ACME_DIRECTORY", default_value = LETS_ENCRYPT)]
-        acme_directory: String,
+        #[command(flatten)]
+        address: AddressArgs,
         #[command(flatten)]
         mqtt: Box<MqttArgs>,
     },
@@ -50,6 +50,14 @@ enum Command {
         #[command(subcommand)]
         command: UserCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct AddressArgs {
+    #[arg(long, env = "CASONA_ACME_DIRECTORY", default_value = LETS_ENCRYPT)]
+    acme_directory: String,
+    #[arg(long, env = "CASONA_HOST_IP")]
+    host_ip: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -110,9 +118,9 @@ async fn main() -> anyhow::Result<()> {
             listen,
             history_days,
             web,
-            acme_directory,
+            address,
             mqtt,
-        } => serve(cli.data, pool, listen, history_days, web, acme_directory, *mqtt).await,
+        } => serve(cli.data, pool, listen, history_days, web, address, *mqtt).await,
         Command::Rollback { .. } => Ok(()),
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
@@ -142,7 +150,7 @@ async fn serve(
     listen: SocketAddr,
     history_days: u32,
     web: Option<PathBuf>,
-    acme_directory: String,
+    address: AddressArgs,
     mqtt: MqttArgs,
 ) -> anyhow::Result<()> {
     let (writer, history_task) = history::spawn_writer(pool.clone());
@@ -156,7 +164,7 @@ async fn serve(
         format!("Core started · v{CORE_VERSION}"),
     ));
     let (dispatcher, dispatcher_rx) = engine::channel();
-    let address = secure_address(&data, &pool, &tls, &logs, &mqtt.master_key_file, acme_directory)
+    let address = secure_address(&data, &pool, &tls, &logs, &mqtt.master_key_file, address)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, "secure address disabled");
@@ -256,12 +264,19 @@ async fn secure_address(
     tls: &tls::Tls,
     logs: &Logs,
     key_file: &std::path::Path,
-    directory: String,
+    args: AddressArgs,
 ) -> anyhow::Result<Option<Address>> {
     if !key_file.exists() {
         tracing::warn!("no master key; secure address disabled");
         return Ok(None);
     }
+    let host_ip = args.host_ip.as_deref().filter(|ip| !ip.is_empty()).and_then(|ip| {
+        let hint = casona::address::host_hint(ip);
+        if hint.is_none() {
+            tracing::warn!(ip, "CASONA_HOST_IP is not a LAN address; ignored");
+        }
+        hint
+    });
     let address = Address::spawn(Parts {
         pool: pool.clone(),
         key: MasterKey::load(key_file)?,
@@ -269,12 +284,13 @@ async fn secure_address(
         logs: logs.clone(),
         records: Box::new(DuckDns::new()?),
         issuer: Box::new(Acme {
-            directory,
+            directory: args.acme_directory,
             dir: data.join("tls"),
             root: None,
             propagation: Duration::from_secs(60),
         }),
         dir: data.join("tls"),
+        host_ip,
     })
     .await?;
     Ok(Some(address))
