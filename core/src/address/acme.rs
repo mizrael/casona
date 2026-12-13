@@ -80,8 +80,7 @@ impl Acme {
         let _ = dns.clear().await;
         let status = ready?;
         anyhow::ensure!(status == OrderStatus::Ready, "order {status:?}");
-        let key = rcgen::KeyPair::generate()?;
-        let csr = rcgen::CertificateParams::new(vec![host.to_owned()])?.serialize_request(&key)?;
+        let (key, csr) = request(host)?;
         order.finalize_csr(csr.der()).await?;
         let chain = order.poll_certificate(&retry).await?;
         Ok(Issued {
@@ -91,8 +90,33 @@ impl Acme {
     }
 }
 
+fn request(host: &str) -> anyhow::Result<(rcgen::KeyPair, rcgen::CertificateSigningRequest)> {
+    let key = rcgen::KeyPair::generate()?;
+    let mut params = rcgen::CertificateParams::new(vec![host.to_owned()])?;
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    let csr = params.serialize_request(&key)?;
+    Ok((key, csr))
+}
+
 impl Issuer for Acme {
     fn issue<'a>(&'a self, host: &'a str, dns: Challenge<'a>) -> BoxFuture<'a, anyhow::Result<Issued>> {
         Box::pin(self.run(host, dns))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn request_names_only_the_host() {
+        let host = b"demo.duckdns.org";
+        let (_, csr) = super::request("demo.duckdns.org").unwrap();
+        let der = csr.der().as_ref();
+        let has = |needle: &[u8]| der.windows(needle.len()).any(|w| w == needle);
+        let empty_subject = [0x02, 0x01, 0x00, 0x30, 0x00];
+        let mut one_dns_name = vec![0x30, host.len() as u8 + 2, 0x82, host.len() as u8];
+        one_dns_name.extend_from_slice(host);
+        assert!(has(&empty_subject));
+        assert!(has(&one_dns_name));
+        assert!(!has(b"rcgen"));
     }
 }
