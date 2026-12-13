@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { api, type User } from './api/client'
+import { setLang } from './i18n'
 import { connect, disconnect } from './live'
 
 export const me = ref<User | null>(null)
@@ -16,6 +17,7 @@ export async function loadMe(): Promise<User | null> {
 export function setUser(user: User | null): void {
   me.value = user
   checked = true
+  setLang(user?.lang)
   if (user) connect()
   else disconnect()
 }

@@ -7,6 +7,7 @@ import DashboardChips from '../components/DashboardChips.vue'
 import Icon from '../components/Icon.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { commandError } from '../commands'
+import { t } from '../i18n'
 import { HOME, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { isAdmin, logout } from '../session'
@@ -85,35 +86,38 @@ async function signOut() {
     <header class="top">
       <h1>{{ dashboard?.name ?? '' }}</h1>
       <template v-if="isAdmin() && dashboard">
-        <button v-if="editing" class="btn" type="button" @click="setEditing(false)"><Icon name="check" />Done</button>
-        <button v-else class="icon-btn" type="button" aria-label="Edit dashboard" @click="setEditing(true)"><Icon name="edit" /></button>
+        <button v-if="editing" class="btn" type="button" @click="setEditing(false)"><Icon name="check" />{{ t('common.done') }}</button>
+        <button v-else class="icon-btn" type="button" :aria-label="t('dashboard.edit')" @click="setEditing(true)"><Icon name="edit" /></button>
       </template>
-      <button v-else-if="!isAdmin()" class="icon-btn" type="button" aria-label="Sign out" @click="signOut"><Icon name="logout" /></button>
+      <template v-else-if="!isAdmin()">
+        <RouterLink class="icon-btn" :to="{ name: 'profile' }" :aria-label="t('title.profile')"><Icon name="user" /></RouterLink>
+        <button class="icon-btn" type="button" :aria-label="t('common.signOut')" @click="signOut"><Icon name="logout" /></button>
+      </template>
     </header>
     <DashboardChips :current="id" :adding="!editing" />
     <p class="error" role="alert">{{ error || commandError }}</p>
-    <div v-if="!live.ready || !layout.loaded" class="empty" role="status" aria-label="Loading"><Icon name="wifi" /></div>
-    <div v-else-if="!dashboard" class="empty" role="img" aria-label="Not found"><Icon name="x" /></div>
+    <div v-if="!live.ready || !layout.loaded" class="empty" role="status" :aria-label="t('common.loading')"><Icon name="wifi" /></div>
+    <div v-else-if="!dashboard" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
     <div v-else class="widgets">
       <WidgetView v-for="(w, i) in widgets" :key="w.id" :widget="w">
         <div v-if="editing" class="tools">
-          <button class="icon-btn" type="button" aria-label="Move up" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
-          <button class="icon-btn" type="button" aria-label="Move down" :disabled="i === widgets.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
-          <ConfirmButton class="remove" label="Remove widget" confirm="Remove" @confirm="remove(w)" />
+          <button class="icon-btn" type="button" :aria-label="t('dashboard.moveUp')" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
+          <button class="icon-btn" type="button" :aria-label="t('dashboard.moveDown')" :disabled="i === widgets.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
+          <ConfirmButton class="remove" :label="t('dashboard.removeWidget')" :confirm="t('common.remove')" @confirm="remove(w)" />
         </div>
       </WidgetView>
       <RouterLink
         v-if="editing && widgets.length < MAX_WIDGETS"
         class="addtile"
         :to="{ name: 'widget-new', params: { id } }"
-        aria-label="Add widget"
+        :aria-label="t('title.addWidget')"
       >
         <Icon name="plus" size="xl" />
       </RouterLink>
-      <div v-else-if="!editing && widgets.length === 0" class="empty" role="img" aria-label="Empty"><Icon name="layout" /></div>
+      <div v-else-if="!editing && widgets.length === 0" class="empty" role="img" :aria-label="t('common.empty')"><Icon name="layout" /></div>
     </div>
     <div v-if="editing && dashboard && id !== HOME" class="center room-delete">
-      <ConfirmButton big label="Delete" :confirm="`Delete ${dashboard.name}`" @confirm="removeDashboard" />
+      <ConfirmButton big :label="t('common.delete')" :confirm="t('common.deleteName', { name: dashboard.name })" @confirm="removeDashboard" />
     </div>
   </main>
 </template>

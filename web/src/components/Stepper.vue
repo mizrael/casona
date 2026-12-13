@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ modelValue: number; step?: number; unit?: string; label: string; color?: string }>()
@@ -12,8 +13,8 @@ function change(sign: number) {
 
 <template>
   <div class="stepper" role="group" :aria-label="label">
-    <button type="button" :aria-label="`${label} lower`" @click="change(-1)"><Icon name="minus" size="lg" /></button>
+    <button type="button" :aria-label="t('stepper.lower', { label })" @click="change(-1)"><Icon name="minus" size="lg" /></button>
     <output aria-live="polite" :style="color ? { color } : undefined">{{ Number.isInteger(modelValue) ? modelValue : modelValue.toFixed(1) }}{{ unit ?? '' }}</output>
-    <button type="button" :aria-label="`${label} higher`" @click="change(1)"><Icon name="plus" size="lg" /></button>
+    <button type="button" :aria-label="t('stepper.higher', { label })" @click="change(1)"><Icon name="plus" size="lg" /></button>
   </div>
 </template>

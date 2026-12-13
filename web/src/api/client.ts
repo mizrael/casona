@@ -1,5 +1,6 @@
 import createClient, { type Middleware } from 'openapi-fetch'
 import type { components, paths } from './schema'
+import { t } from '../i18n'
 
 export type Schemas = components['schemas']
 export type Device = Schemas['Device']
@@ -46,5 +47,5 @@ api.use(unauthorized)
 
 export function errorText(error: unknown): string {
   if (error && typeof error === 'object' && 'error' in error && typeof error.error === 'string') return error.error
-  return 'Error'
+  return t('common.error')
 }

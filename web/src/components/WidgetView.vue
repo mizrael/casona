@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { Entity, Widget } from '../api/client'
 import { command } from '../commands'
+import { t } from '../i18n'
 import { current, deviceEntities, entityIcon, formatState, number, shortUnit, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
@@ -50,11 +51,11 @@ async function run(name: string) {
 </script>
 
 <template>
-  <section :class="['w', { wide }]" :aria-label="title || 'Unavailable'" :inert="preview">
+  <section :class="['w', { wide }]" :aria-label="title || t('common.unavailable')" :inert="preview">
     <slot />
     <template v-if="!r">
       <h2><Icon :name="icon" />{{ title }}</h2>
-      <div class="empty" role="img" aria-label="Unavailable"><Icon name="warn" /></div>
+      <div class="empty" role="img" :aria-label="t('common.unavailable')"><Icon name="warn" /></div>
     </template>
     <template v-else-if="widget.type === 'value' && first">
       <h2><RouterLink :to="link!"><Icon :name="tileIcon(first)" />{{ title }}</RouterLink></h2>

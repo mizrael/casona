@@ -6,6 +6,7 @@ import EntityMain from '../components/EntityMain.vue'
 import Icon from '../components/Icon.vue'
 import { commandError } from '../commands'
 import { clock, useHistory } from '../history'
+import { t } from '../i18n'
 import { deviceEntities, formatState, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
@@ -57,18 +58,18 @@ function back() {
 <template>
   <main class="app narrow">
     <header class="top">
-      <button class="icon-btn" type="button" aria-label="Back" @click="back"><Icon name="back" /></button>
+      <button class="icon-btn" type="button" :aria-label="t('common.back')" @click="back"><Icon name="back" /></button>
       <h1>
         {{ device?.name ?? '' }}
         <span v-if="room" class="pill"><Icon :name="roomIcon(room)" />{{ room.name }}</span>
       </h1>
-      <RouterLink v-if="device && isAdmin()" class="icon-btn" :to="{ name: 'device-edit', params: { id } }" aria-label="Rename or move">
+      <RouterLink v-if="device && isAdmin()" class="icon-btn" :to="{ name: 'device-edit', params: { id } }" :aria-label="t('device.edit')">
         <Icon name="edit" />
       </RouterLink>
     </header>
     <p class="error" role="alert">{{ commandError }}</p>
     <template v-if="device && selected">
-      <div v-if="entities.length > 1" class="reads" role="group" aria-label="Show">
+      <div v-if="entities.length > 1" class="reads" role="group" :aria-label="t('device.show')">
         <button
           v-for="e in entities"
           :key="e.id"
@@ -89,6 +90,6 @@ function back() {
         :now="history.now.value"
       />
     </template>
-    <div v-else-if="live.ready" class="empty" role="img" aria-label="Not found"><Icon name="x" /></div>
+    <div v-else-if="live.ready" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
   </main>
 </template>

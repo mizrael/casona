@@ -33,4 +33,4 @@ export async function base64(file: Blob): Promise<string> {
 
 export const WRONG_PASSPHRASE = 'Wrong passphrase'
 
-export const word = (n: number, one: string, many: string) => (n === 1 ? one : many)
+export const word = <T extends string>(n: number, one: T, many: T): T => (n === 1 ? one : many)

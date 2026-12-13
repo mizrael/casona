@@ -5,6 +5,7 @@ import { api, errorText, type Schemas } from '../api/client'
 import { WRONG_PASSPHRASE, base64, size, word } from '../backup'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
+import { locale, t, type Key } from '../i18n'
 import type { IconName } from '../icons'
 import { setUser } from '../session'
 
@@ -26,14 +27,14 @@ const step = computed(() => (done.value ? 3 : summary.value ? 2 : 1))
 const counts = computed(() => {
   const c = summary.value?.counts
   if (!c) return []
-  const item = (n: number, icon: IconName, one: string, many: string) => ({ n, icon, label: word(n, one, many) })
+  const item = (n: number, icon: IconName, one: Key, many: Key) => ({ n, icon, label: t(word(n, one, many)) })
   return [
-    item(c.users, 'users', 'user', 'users'),
-    item(c.rooms, 'house', 'room', 'rooms'),
-    item(c.dashboards, 'layout', 'dashboard', 'dashboards'),
-    item(c.automations, 'zap', 'automation', 'automations'),
-    item(c.accounts, 'plug', 'account', 'accounts'),
-    item(c.tokens, 'key', 'API token', 'API tokens'),
+    item(c.users, 'users', 'restore.user.one', 'restore.user.other'),
+    item(c.rooms, 'house', 'restore.room.one', 'restore.room.other'),
+    item(c.dashboards, 'layout', 'restore.dashboard.one', 'restore.dashboard.other'),
+    item(c.automations, 'zap', 'restore.automation.one', 'restore.automation.other'),
+    item(c.accounts, 'plug', 'restore.account.one', 'restore.account.other'),
+    item(c.tokens, 'key', 'restore.token.one', 'restore.token.other'),
   ]
 })
 
@@ -58,10 +59,10 @@ async function send(path: '/backup/inspect' | '/backup/restore') {
   const status = result.response.status
   const message = errorText(result.error)
   if (status === 403 && firstRun.value) {
-    error.value = 'Wrong setup code'
+    error.value = t('setup.wrongCode')
     bad.value = 'code'
   } else if (status === 429) {
-    error.value = 'Too many tries'
+    error.value = t('common.tooManyTries')
   } else {
     error.value = message
     bad.value = message === WRONG_PASSPHRASE ? 'passphrase' : status === 422 ? 'file' : null
@@ -83,41 +84,41 @@ async function restore() {
   done.value = true
 }
 
-const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' })
+const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
 </script>
 
 <template>
   <main :class="['app', 'narrow', { login: firstRun }]">
     <header class="top">
-      <RouterLink v-if="!done" class="icon-btn" :to="close" aria-label="Close"><Icon name="x" /></RouterLink>
-      <h1><Icon name="upload" />Restore</h1>
+      <RouterLink v-if="!done" class="icon-btn" :to="close" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
+      <h1><Icon name="upload" />{{ t('title.restore') }}</h1>
     </header>
-    <nav class="steps" aria-label="Steps">
+    <nav class="steps" :aria-label="t('common.steps')">
       <span v-for="(icon, i) in steps" :key="i" :class="{ now: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined">
         <Icon :name="step > i + 1 && i < 2 ? 'check' : icon" />{{ i + 1 }}
       </span>
     </nav>
     <div v-if="error" class="errbox" role="alert">
       <Icon name="err" />{{ error }}
-      <RouterLink v-if="bad === 'file' && !firstRun" class="icon-btn" :to="{ name: 'logs' }" aria-label="Open log"><Icon name="log" /></RouterLink>
+      <RouterLink v-if="bad === 'file' && !firstRun" class="icon-btn" :to="{ name: 'logs' }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
     </div>
     <template v-if="step === 1">
       <label :class="['drop', { has: file, bad: bad === 'file' }]" for="f">
         <span :class="['ico', { on: file }]"><Icon name="file" /></span>
         <span v-if="file">{{ file.name }}<small>{{ size(file.size) }}</small></span>
-        <span class="pill"><Icon name="upload" /><span class="sr">Choose file</span></span>
+        <span class="pill"><Icon name="upload" /><span class="sr">{{ t('restore.chooseFile') }}</span></span>
         <input id="f" type="file" class="sr" accept=".casona" :disabled="busy" @change="pick" />
       </label>
       <form @submit.prevent="inspect">
         <div v-if="firstRun" class="field">
-          <label for="c"><Icon name="key" />Setup code</label>
+          <label for="c"><Icon name="key" />{{ t('setup.code') }}</label>
           <input id="c" v-model="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" :aria-invalid="bad === 'code' ? 'true' : undefined" required />
         </div>
         <div class="field">
-          <label for="p"><Icon name="lock" />Passphrase</label>
+          <label for="p"><Icon name="lock" />{{ t('backup.passphrase') }}</label>
           <input id="p" v-model="passphrase" type="password" autocomplete="off" :aria-invalid="bad === 'passphrase' ? 'true' : undefined" required />
         </div>
-        <div class="actions"><button class="btn block" :disabled="busy || !file">Next<Icon name="next" /></button></div>
+        <div class="actions"><button class="btn block" :disabled="busy || !file">{{ t('common.next') }}<Icon name="next" /></button></div>
       </form>
     </template>
     <template v-else-if="step === 2 && summary">
@@ -131,17 +132,17 @@ const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', 
         </div>
       </section>
       <div v-if="firstRun" class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="summary = null"><Icon name="back" /></button>
-        <button class="btn block" type="button" :disabled="busy" @click="restore"><Icon name="upload" />Restore</button>
+        <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="summary = null"><Icon name="back" /></button>
+        <button class="btn block" type="button" :disabled="busy" @click="restore"><Icon name="upload" />{{ t('title.restore') }}</button>
       </div>
       <div v-else class="actions stack-reverse">
-        <button class="btn secondary block" type="button" aria-label="Back" @click="summary = null"><Icon name="back" /></button>
-        <ConfirmButton class="edge" big icon="upload" label="Replace everything" confirm="Replace everything with this backup" :disabled="busy" @confirm="restore" />
+        <button class="btn secondary block" type="button" :aria-label="t('common.back')" @click="summary = null"><Icon name="back" /></button>
+        <ConfirmButton class="edge" big icon="upload" :label="t('restore.replace')" :confirm="t('restore.replaceConfirm')" :disabled="busy" @confirm="restore" />
       </div>
     </template>
     <template v-else>
       <div class="done-mark"><Icon name="check" size="xl" /></div>
-      <div class="actions"><RouterLink class="btn block" :to="next"><Icon name="next" />Next</RouterLink></div>
+      <div class="actions"><RouterLink class="btn block" :to="next"><Icon name="next" />{{ t('common.next') }}</RouterLink></div>
     </template>
   </main>
 </template>

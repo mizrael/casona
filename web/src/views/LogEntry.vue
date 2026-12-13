@@ -4,11 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, type LogDetail } from '../api/client'
 import Icon from '../components/Icon.vue'
 import LogList from '../components/LogList.vue'
+import { t } from '../i18n'
 import { LEVEL_ICON, pluginTitle } from '../integrations'
 import { bytes, detailTime, fields, raw } from '../logs'
 import { latest } from '../throttle'
 
-const LEVEL_LABEL = { info: 'Info', warning: 'Warning', error: 'Error' } as const
+const LEVEL_LABEL = { info: 'logs.info', warning: 'logs.warning', error: 'common.error' } as const
 
 const route = useRoute()
 const router = useRouter()
@@ -51,13 +52,13 @@ function back() {
 <template>
   <main class="app log-detail">
     <header class="top">
-      <button class="icon-btn" type="button" aria-label="Back" @click="back"><Icon name="back" /></button>
+      <button class="icon-btn" type="button" :aria-label="t('common.back')" @click="back"><Icon name="back" /></button>
       <span class="log-mark" aria-hidden="true"><Icon name="log" /></span>
     </header>
     <div v-if="log" class="log-cols">
       <div class="log-main">
         <section class="card log-title">
-          <span :class="['lvl', 'lg', log.level]" role="img" :aria-label="LEVEL_LABEL[log.level]"><Icon :name="LEVEL_ICON[log.level]" /></span>
+          <span :class="['lvl', 'lg', log.level]" role="img" :aria-label="t(LEVEL_LABEL[log.level])"><Icon :name="LEVEL_ICON[log.level]" /></span>
           <div>
             <small>
               <Icon v-if="log.plugin === 'core'" name="house" />
@@ -72,7 +73,7 @@ function back() {
             <div v-for="f in rows" :key="f.label">
               <dt><Icon :name="f.icon" />{{ f.label }}</dt>
               <dd>
-                <RouterLink v-if="f.label === 'Integration'" :to="{ name: 'logs', query: { plugin: log.plugin } }">{{ f.value }}</RouterLink>
+                <RouterLink v-if="f.label === t('logs.integration')" :to="{ name: 'logs', query: { plugin: log.plugin } }">{{ f.value }}</RouterLink>
                 <code v-else-if="f.code">{{ f.value }}</code>
                 <template v-else>{{ f.value }}</template>
               </dd>
@@ -80,22 +81,22 @@ function back() {
           </dl>
         </section>
         <section v-if="log.related.length" class="card">
-          <h2><Icon name="ext" />Related</h2>
+          <h2><Icon name="ext" />{{ t('logs.related') }}</h2>
           <LogList :logs="log.related" />
         </section>
       </div>
       <section class="card log-raw">
         <h2>
-          <Icon name="cpu" />Raw
+          <Icon name="cpu" />{{ t('logs.raw') }}
           <span class="pill">{{ bytes(text) }} B</span>
-          <button class="icon-btn" type="button" :aria-label="copied ? 'Copied' : 'Copy'" @click="copy">
+          <button class="icon-btn" type="button" :aria-label="copied ? t('common.copied') : t('common.copy')" @click="copy">
             <Icon :name="copied ? 'check' : 'copy'" />
           </button>
         </h2>
         <pre>{{ text }}</pre>
-        <span class="sr" role="status">{{ copied ? 'Copied' : '' }}</span>
+        <span class="sr" role="status">{{ copied ? t('common.copied') : '' }}</span>
       </section>
     </div>
-    <div v-else-if="missing" class="empty small" role="img" aria-label="Not found"><Icon name="log" /></div>
+    <div v-else-if="missing" class="empty small" role="img" :aria-label="t('common.notFound')"><Icon name="log" /></div>
   </main>
 </template>

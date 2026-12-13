@@ -1,8 +1,9 @@
 import { onScopeDispose, shallowRef, watchEffect } from 'vue'
+import type { Key } from './i18n'
 
 declare module 'vue-router' {
   interface RouteMeta {
-    title?: string
+    title?: Key
   }
 }
 

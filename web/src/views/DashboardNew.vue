@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, errorText } from '../api/client'
 import Icon from '../components/Icon.vue'
+import { t } from '../i18n'
 import { layout, loadLayout } from '../layout'
 
 const router = useRouter()
@@ -27,16 +28,16 @@ async function create() {
 <template>
   <main class="app narrow">
     <header class="top">
-      <button class="icon-btn" type="button" aria-label="Close" @click="router.back()"><Icon name="x" /></button>
-      <h1><Icon name="layout" /><span class="sr">New dashboard</span></h1>
+      <button class="icon-btn" type="button" :aria-label="t('common.close')" @click="router.back()"><Icon name="x" /></button>
+      <h1><Icon name="layout" /><span class="sr">{{ t('title.newDashboard') }}</span></h1>
     </header>
     <form @submit.prevent="create">
       <div class="field">
-        <label for="name"><Icon name="edit" />Name</label>
+        <label for="name"><Icon name="edit" />{{ t('common.name') }}</label>
         <input id="name" v-model="name" maxlength="40" required autocomplete="off" />
       </div>
       <p class="error" role="alert">{{ error }}</p>
-      <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />Create</button></div>
+      <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.create') }}</button></div>
     </form>
   </main>
 </template>

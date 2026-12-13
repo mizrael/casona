@@ -9,6 +9,7 @@ import EntitySelect from '../components/EntitySelect.vue'
 import Icon from '../components/Icon.vue'
 import Seg from '../components/Seg.vue'
 import Stepper from '../components/Stepper.vue'
+import { t, type Key } from '../i18n'
 import { MODE_ICONS, MODE_LABELS, shortUnit, supportedModes, type Mode, type Thermostat } from '../kinds'
 import { live } from '../live'
 import type { IconName } from '../icons'
@@ -47,21 +48,21 @@ function current(id: string): number {
   return typeof v === 'number' ? Math.round(v) : 20
 }
 
-const WHEN: Record<WhenDraft['kind'], { icon: IconName; label: string }> = {
-  threshold: { icon: 'thermo', label: 'Above / below' },
-  onoff: { icon: 'power', label: 'On / off' },
-  event: { icon: 'bell', label: 'Event' },
-  time: { icon: 'clock', label: 'Time' },
+const WHEN: Record<WhenDraft['kind'], { icon: IconName; label: Key }> = {
+  threshold: { icon: 'thermo', label: 'automation.aboveBelow' },
+  onoff: { icon: 'power', label: 'automation.onOff' },
+  event: { icon: 'bell', label: 'automation.event' },
+  time: { icon: 'clock', label: 'automation.time' },
 }
-const IF: Record<IfDraft['kind'], { icon: IconName; label: string }> = {
-  always: { icon: 'check', label: 'Always' },
-  between: { icon: 'moon', label: 'Between' },
-  onoff: { icon: 'power', label: 'On / off' },
+const IF: Record<IfDraft['kind'], { icon: IconName; label: Key }> = {
+  always: { icon: 'check', label: 'automation.always' },
+  between: { icon: 'moon', label: 'automation.between' },
+  onoff: { icon: 'power', label: 'automation.onOff' },
 }
-const DO: Record<DoDraft['kind'], { icon: IconName; label: string }> = {
-  switch: { icon: 'bulb', label: 'Switch' },
-  mode: { icon: 'flame', label: 'Heating' },
-  press: { icon: 'hand', label: 'Button' },
+const DO: Record<DoDraft['kind'], { icon: IconName; label: Key }> = {
+  switch: { icon: 'bulb', label: 'automation.switch' },
+  mode: { icon: 'flame', label: 'automation.heating' },
+  press: { icon: 'hand', label: 'automation.button' },
 }
 
 const whenAvailable = computed<Record<WhenDraft['kind'], boolean>>(() => ({
@@ -131,18 +132,18 @@ const doReady = computed(() => draft.act.entity !== '' && id.value !== '' && mod
 const modeOptions = computed(() =>
   supportedModes(draft.act.kind === 'mode' ? live.entities.get(draft.act.entity) : undefined).map((m) => ({
     value: m,
-    label: MODE_LABELS[m],
+    label: t(MODE_LABELS[m]),
     icon: MODE_ICONS[m],
   })),
 )
-const onOff = [
-  { value: true, label: 'On', icon: 'bulb' as IconName },
-  { value: false, label: 'Off', icon: 'power' as IconName },
-]
-const aboveBelow = [
-  { value: 'above' as const, label: 'Above', icon: 'plus' as IconName },
-  { value: 'below' as const, label: 'Below', icon: 'minus' as IconName },
-]
+const onOff = computed(() => [
+  { value: true, label: t('common.on'), icon: 'bulb' as IconName },
+  { value: false, label: t('common.off'), icon: 'power' as IconName },
+])
+const aboveBelow = computed(() => [
+  { value: 'above' as const, label: t('automation.above'), icon: 'plus' as IconName },
+  { value: 'below' as const, label: t('automation.below'), icon: 'minus' as IconName },
+])
 
 onMounted(async () => {
   const [plugins, list] = await Promise.all([api.GET('/plugins'), api.GET('/automations')])
@@ -165,7 +166,7 @@ async function save() {
     const existing = await api.GET('/automations/{id}', { params: { path: { id: id.value } } })
     if (existing.response.status !== 404) {
       busy.value = false
-      error.value = 'Name taken'
+      error.value = t('automation.nameTaken')
       return
     }
   }
@@ -184,69 +185,69 @@ async function remove() {
   router.push({ name: 'automations' })
 }
 
-const TITLES = ['When', 'Only if', 'Do']
+const TITLES: Key[] = ['automation.when', 'automation.onlyIf', 'automation.do']
 const STEP_ICONS: IconName[] = ['zap', 'filter', 'play']
 </script>
 
 <template>
   <main class="app narrow">
     <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'automations' }" aria-label="Close"><Icon name="x" /></RouterLink>
-      <h1>{{ TITLES[step - 1] }}</h1>
+      <RouterLink class="icon-btn" :to="{ name: 'automations' }" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
+      <h1>{{ t(TITLES[step - 1]) }}</h1>
     </header>
-    <nav class="steps" aria-label="Steps">
-      <template v-for="(t, i) in TITLES" :key="t">
-        <span v-if="i + 1 === step" class="now" aria-current="step"><Icon :name="STEP_ICONS[i]" />{{ t }}</span>
-        <button v-else-if="i + 1 < step" type="button" class="done" @click="step = i + 1"><Icon name="check" />{{ t }}</button>
-        <span v-else><Icon :name="STEP_ICONS[i]" />{{ t }}</span>
+    <nav class="steps" :aria-label="t('common.steps')">
+      <template v-for="(title, i) in TITLES" :key="title">
+        <span v-if="i + 1 === step" class="now" aria-current="step"><Icon :name="STEP_ICONS[i]" />{{ t(title) }}</span>
+        <button v-else-if="i + 1 < step" type="button" class="done" @click="step = i + 1"><Icon name="check" />{{ t(title) }}</button>
+        <span v-else><Icon :name="STEP_ICONS[i]" />{{ t(title) }}</span>
       </template>
     </nav>
 
     <template v-if="loaded && step === 1">
-      <div role="group" aria-label="Trigger">
+      <div role="group" :aria-label="t('automation.trigger')">
         <Choice
           v-for="(c, k) in WHEN"
           :key="k"
           :icon="c.icon"
-          :label="c.label"
+          :label="t(c.label)"
           :pressed="draft.when.kind === k"
           :disabled="!whenAvailable[k]"
           @pick="pickWhen(k)"
         />
       </div>
       <section v-if="draft.when.kind === 'threshold'" class="card panel">
-        <EntitySelect :model-value="draft.when.entity" :entities="measurable" label="Device" @update:model-value="thresholdEntity" />
-        <Seg v-model="draft.when.dir" :options="aboveBelow" label="Compare" small />
-        <Stepper v-model="draft.when.value" :unit="thresholdUnit" label="Value" />
+        <EntitySelect :model-value="draft.when.entity" :entities="measurable" :label="t('common.device')" @update:model-value="thresholdEntity" />
+        <Seg v-model="draft.when.dir" :options="aboveBelow" :label="t('automation.compare')" small />
+        <Stepper v-model="draft.when.value" :unit="thresholdUnit" :label="t('common.value')" />
       </section>
       <section v-else-if="draft.when.kind === 'onoff'" class="card panel">
-        <EntitySelect v-model="draft.when.entity" :entities="onoffs" label="Device" />
-        <Seg v-model="draft.when.on" :options="onOff" label="Turns" small />
+        <EntitySelect v-model="draft.when.entity" :entities="onoffs" :label="t('common.device')" />
+        <Seg v-model="draft.when.on" :options="onOff" :label="t('automation.turns')" small />
       </section>
       <section v-else-if="draft.when.kind === 'event'" class="card panel">
         <div class="field">
-          <label for="ev"><Icon name="bell" />Event</label>
-          <select id="ev" v-model="draft.when.type"><option v-for="t in eventTypes" :key="t" :value="t">{{ t }}</option></select>
+          <label for="ev"><Icon name="bell" />{{ t('automation.event') }}</label>
+          <select id="ev" v-model="draft.when.type"><option v-for="ev in eventTypes" :key="ev" :value="ev">{{ ev }}</option></select>
         </div>
       </section>
       <section v-else class="card panel">
         <div class="field">
-          <label for="at"><Icon name="clock" />At</label>
+          <label for="at"><Icon name="clock" />{{ t('automation.at') }}</label>
           <input id="at" v-model="draft.when.at" type="time" required />
         </div>
       </section>
       <div class="actions">
-        <button class="btn block" type="button" :disabled="!whenReady" @click="step = 2">Next<Icon name="next" /></button>
+        <button class="btn block" type="button" :disabled="!whenReady" @click="step = 2">{{ t('common.next') }}<Icon name="next" /></button>
       </div>
     </template>
 
     <template v-else-if="loaded && step === 2">
-      <div role="group" aria-label="Condition">
+      <div role="group" :aria-label="t('automation.condition')">
         <Choice
           v-for="(c, k) in IF"
           :key="k"
           :icon="c.icon"
-          :label="c.label"
+          :label="t(c.label)"
           :pressed="draft.onlyIf.kind === k"
           :disabled="k === 'onoff' && onoffs.length === 0"
           @pick="pickIf(k)"
@@ -254,31 +255,31 @@ const STEP_ICONS: IconName[] = ['zap', 'filter', 'play']
       </div>
       <section v-if="draft.onlyIf.kind === 'between'" class="card panel split">
         <div class="field">
-          <label for="from"><Icon name="moon" />From</label>
+          <label for="from"><Icon name="moon" />{{ t('automation.from') }}</label>
           <input id="from" v-model="draft.onlyIf.after" type="time" required />
         </div>
         <div class="field">
-          <label for="to"><Icon name="clock" />To</label>
+          <label for="to"><Icon name="clock" />{{ t('automation.to') }}</label>
           <input id="to" v-model="draft.onlyIf.before" type="time" required />
         </div>
       </section>
       <section v-else-if="draft.onlyIf.kind === 'onoff'" class="card panel">
-        <EntitySelect v-model="draft.onlyIf.entity" :entities="onoffs" label="Device" />
-        <Seg v-model="draft.onlyIf.on" :options="onOff" label="Is" small />
+        <EntitySelect v-model="draft.onlyIf.entity" :entities="onoffs" :label="t('common.device')" />
+        <Seg v-model="draft.onlyIf.on" :options="onOff" :label="t('automation.is')" small />
       </section>
       <div class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="step = 1"><Icon name="back" /></button>
-        <button class="btn block" type="button" :disabled="!ifReady" @click="step = 3">Next<Icon name="next" /></button>
+        <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="step = 1"><Icon name="back" /></button>
+        <button class="btn block" type="button" :disabled="!ifReady" @click="step = 3">{{ t('common.next') }}<Icon name="next" /></button>
       </div>
     </template>
 
     <form v-else-if="loaded" @submit.prevent="save">
-      <div role="group" aria-label="Action">
+      <div role="group" :aria-label="t('automation.action')">
         <Choice
           v-for="(c, k) in DO"
           :key="k"
           :icon="c.icon"
-          :label="c.label"
+          :label="t(c.label)"
           :pressed="draft.act.kind === k"
           :disabled="!doAvailable[k]"
           @pick="pickDo(k)"
@@ -286,27 +287,27 @@ const STEP_ICONS: IconName[] = ['zap', 'filter', 'play']
       </div>
       <section class="card panel">
         <template v-if="draft.act.kind === 'switch'">
-          <EntitySelect v-model="draft.act.entity" :entities="switches" label="Device" />
-          <Seg v-model="draft.act.on" :options="onOff" label="Turn" small />
+          <EntitySelect v-model="draft.act.entity" :entities="switches" :label="t('common.device')" />
+          <Seg v-model="draft.act.on" :options="onOff" :label="t('automation.turn')" small />
         </template>
         <template v-else-if="draft.act.kind === 'mode'">
-          <EntitySelect v-model="draft.act.entity" :entities="thermostats" label="Device" />
-          <Seg v-model="(draft.act.mode as Mode)" :options="modeOptions" label="Mode" />
+          <EntitySelect v-model="draft.act.entity" :entities="thermostats" :label="t('common.device')" />
+          <Seg v-model="(draft.act.mode as Mode)" :options="modeOptions" :label="t('automation.mode')" />
         </template>
-        <EntitySelect v-else v-model="draft.act.entity" :entities="buttons" label="Device" />
+        <EntitySelect v-else v-model="draft.act.entity" :entities="buttons" :label="t('common.device')" />
       </section>
       <div class="field name-field">
-        <label for="name"><Icon name="zap" />Name</label>
+        <label for="name"><Icon name="zap" />{{ t('common.name') }}</label>
         <input v-if="!editId" id="name" v-model="draft.name" maxlength="64" required autocomplete="off" />
         <input v-else id="name" :value="nameFromId(editId)" disabled />
       </div>
       <p class="error" role="alert">{{ error }}</p>
       <div class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="step = 2"><Icon name="back" /></button>
-        <button class="btn block" :disabled="!doReady || busy"><Icon name="check" />Save</button>
+        <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="step = 2"><Icon name="back" /></button>
+        <button class="btn block" :disabled="!doReady || busy"><Icon name="check" />{{ t('common.save') }}</button>
       </div>
       <div v-if="editId" class="center delete-row">
-        <ConfirmButton label="Delete" confirm="Delete for good" big @confirm="remove" />
+        <ConfirmButton :label="t('common.delete')" :confirm="t('common.deleteForGood')" big @confirm="remove" />
       </div>
     </form>
   </main>

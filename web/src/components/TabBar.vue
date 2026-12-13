@@ -4,16 +4,17 @@ import { useRoute } from 'vue-router'
 import Icon from './Icon.vue'
 import { HOME, layout } from '../layout'
 import { live } from '../live'
+import { t, type Key } from '../i18n'
 import { isAdmin } from '../session'
 import type { IconName } from '../icons'
 
 const route = useRoute()
-const ALL: { to: string; icon: IconName; label: string; match: RegExp }[] = [
-  { to: '/', icon: 'layout', label: 'Dashboards', match: /^\/($|dashboards|device\/)/ },
-  { to: '/devices', icon: 'devices', label: 'Devices', match: /^\/devices/ },
-  { to: '/automations', icon: 'zap', label: 'Automations', match: /^\/automations/ },
-  { to: '/integrations', icon: 'plug', label: 'Integrations', match: /^\/integrations/ },
-  { to: '/settings', icon: 'sliders', label: 'Settings', match: /^\/settings/ },
+const ALL: { to: string; icon: IconName; label: Key; match: RegExp }[] = [
+  { to: '/', icon: 'layout', label: 'nav.dashboards', match: /^\/($|dashboards|device\/)/ },
+  { to: '/devices', icon: 'devices', label: 'nav.devices', match: /^\/devices/ },
+  { to: '/automations', icon: 'zap', label: 'nav.automations', match: /^\/automations/ },
+  { to: '/integrations', icon: 'plug', label: 'nav.integrations', match: /^\/integrations/ },
+  { to: '/settings', icon: 'sliders', label: 'nav.settings', match: /^\/settings/ },
 ]
 const tabs = computed(() => (isAdmin() ? ALL : ALL.slice(0, 1)))
 const currentDashboard = computed(() => {
@@ -23,17 +24,17 @@ const currentDashboard = computed(() => {
 </script>
 
 <template>
-  <nav :class="['tabs', { solo: !isAdmin() }]" aria-label="Main">
+  <nav :class="['tabs', { solo: !isAdmin() }]" :aria-label="t('nav.main')">
     <span class="brand" aria-hidden="true"><Icon name="house" size="lg" /></span>
-    <template v-for="t in tabs" :key="t.to">
+    <template v-for="tab in tabs" :key="tab.to">
       <RouterLink
-        :to="t.to"
-        :aria-current="t.match.test(route.path) ? 'page' : undefined"
-        :aria-label="t.to === '/integrations' && live.found ? `${t.label}, ${live.found} found` : undefined"
+        :to="tab.to"
+        :aria-current="tab.match.test(route.path) ? 'page' : undefined"
+        :aria-label="tab.to === '/integrations' && live.found ? t('nav.found', { label: t(tab.label), n: live.found }) : undefined"
       >
-        <span class="tab-ico"><Icon :name="t.icon" /><b v-if="t.to === '/integrations' && live.found" class="badge" aria-hidden="true">{{ live.found }}</b></span>{{ t.label }}
+        <span class="tab-ico"><Icon :name="tab.icon" /><b v-if="tab.to === '/integrations' && live.found" class="badge" aria-hidden="true">{{ live.found }}</b></span>{{ t(tab.label) }}
       </RouterLink>
-      <span v-if="t.to === '/' && layout.dashboards.length" class="sub">
+      <span v-if="tab.to === '/' && layout.dashboards.length" class="sub">
         <RouterLink
           v-for="d in layout.dashboards"
           :key="d.id"

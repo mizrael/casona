@@ -5,6 +5,7 @@ import { api, errorText, type Room } from '../api/client'
 import Icon from '../components/Icon.vue'
 import RoomChips from '../components/RoomChips.vue'
 import RoomForm from '../components/RoomForm.vue'
+import { t } from '../i18n'
 import { layout } from '../layout'
 import { live } from '../live'
 
@@ -61,23 +62,23 @@ async function save() {
 <template>
   <main class="app narrow">
     <header class="top">
-      <button v-if="adding" class="icon-btn" type="button" aria-label="Close" @click="adding = false"><Icon name="x" /></button>
-      <button v-else class="icon-btn" type="button" aria-label="Close" @click="close"><Icon name="x" /></button>
-      <h1 v-if="adding"><Icon name="plus" /><span class="sr">New room</span></h1>
-      <h1 v-else><Icon name="edit" /><span class="sr">Edit</span></h1>
+      <button v-if="adding" class="icon-btn" type="button" :aria-label="t('common.close')" @click="adding = false"><Icon name="x" /></button>
+      <button v-else class="icon-btn" type="button" :aria-label="t('common.close')" @click="close"><Icon name="x" /></button>
+      <h1 v-if="adding"><Icon name="plus" /><span class="sr">{{ t('title.newRoom') }}</span></h1>
+      <h1 v-else><Icon name="edit" /><span class="sr">{{ t('common.edit') }}</span></h1>
     </header>
     <RoomForm v-if="adding" @saved="added" />
     <form v-else-if="device" @submit.prevent="save">
       <div class="field">
-        <label for="name"><Icon name="edit" />Name</label>
+        <label for="name"><Icon name="edit" />{{ t('common.name') }}</label>
         <input id="name" v-model="name" maxlength="64" required autocomplete="off" />
       </div>
       <div class="field">
-        <span class="field-label"><Icon name="house" />Room</span>
+        <span class="field-label"><Icon name="house" />{{ t('common.room') }}</span>
         <RoomChips v-model="room" :rooms="layout.rooms" @new="adding = true" />
       </div>
       <p class="error" role="alert">{{ error }}</p>
-      <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />Save</button></div>
+      <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button></div>
     </form>
   </main>
 </template>

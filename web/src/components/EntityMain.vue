@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { Entity, Event } from '../api/client'
 import { command } from '../commands'
 import { clock, numericPoints, segments, type Change } from '../history'
+import { t } from '../i18n'
 import { current, entityIcon, formatState, number, shortUnit } from '../kinds'
 import type { IconName } from '../icons'
 import CameraView from './CameraView.vue'
@@ -88,7 +89,7 @@ async function run(name: string) {
         <Timeline :segments="bars" :label="entity.name" />
         <ul class="events">
           <li v-for="c in recent" :key="c.t">
-            <span :class="['pill', { hot: c.state === true, ok: c.state === false }]">{{ c.state === true ? 'On' : c.state === false ? 'Off' : '–' }}</span>
+            <span :class="['pill', { hot: c.state === true, ok: c.state === false }]">{{ c.state === true ? t('common.on') : c.state === false ? t('common.off') : '–' }}</span>
             <span v-if="c.source" class="by"><Icon :name="sourceIcon(c.source)" /></span>
             <time>{{ clock(c.t) }}</time>
           </li>

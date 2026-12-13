@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Entity } from '../api/client'
 import { command } from '../commands'
+import { t, type Key } from '../i18n'
 import { MODE_ICONS, MODE_LABELS, number, shownSetpoints, supportedModes, type Mode, type Setpoint, type Thermostat } from '../kinds'
 import Icon from './Icon.vue'
 import Stepper from './Stepper.vue'
@@ -45,17 +46,17 @@ function setpoint(which: Setpoint, value: number) {
 onBeforeUnmount(() => clearTimeout(timer))
 
 const COLORS: Record<Setpoint, string> = { heat: 'var(--heat)', cool: 'var(--cool)' }
-const LABELS: Record<Setpoint, string> = { heat: 'Heat to', cool: 'Cool to' }
+const LABELS: Record<Setpoint, Key> = { heat: 'thermostat.heatTo', cool: 'thermostat.coolTo' }
 </script>
 
 <template>
-  <section :class="compact ? 'tstat' : 'card hero'" aria-label="Thermostat">
+  <section :class="compact ? 'tstat' : 'card hero'" :aria-label="t('thermostat.title')">
     <div :class="compact ? 'big' : 'now'">{{ number(state?.current) }}<small>{{ unit }}</small></div>
     <div v-for="s in shown" :key="s" class="setpoint">
-      <span :class="['target', s]"><Icon :name="s === 'heat' ? 'flame' : 'snow'" /><span class="sr">{{ LABELS[s] }}</span></span>
-      <Stepper :model-value="draft[s]" :step="step" unit="°" :label="LABELS[s]" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
+      <span :class="['target', s]"><Icon :name="s === 'heat' ? 'flame' : 'snow'" /><span class="sr">{{ t(LABELS[s]) }}</span></span>
+      <Stepper :model-value="draft[s]" :step="step" unit="°" :label="t(LABELS[s])" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
     </div>
-    <div class="seg mode" role="group" aria-label="Mode">
+    <div class="seg mode" role="group" :aria-label="t('thermostat.mode')">
       <button
         v-for="m in modes"
         :key="m"
@@ -64,7 +65,7 @@ const LABELS: Record<Setpoint, string> = { heat: 'Heat to', cool: 'Cool to' }
         :disabled="!entity.available"
         @click="command(entity.id, 'set_mode', { mode: m })"
       >
-        <Icon :name="MODE_ICONS[m]" />{{ MODE_LABELS[m] }}
+        <Icon :name="MODE_ICONS[m]" />{{ t(MODE_LABELS[m]) }}
       </button>
     </div>
   </section>

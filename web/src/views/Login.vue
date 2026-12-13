@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
+import { t } from '../i18n'
 import { setUser } from '../session'
 
 const route = useRoute()
@@ -23,7 +24,7 @@ async function submit() {
   const { data, response } = await api.POST('/auth/login', { body: { name: name.value, password: password.value } })
   busy.value = false
   if (!data) {
-    error.value = response.status === 429 ? 'Too many tries' : 'Wrong name or password'
+    error.value = response.status === 429 ? t('common.tooManyTries') : t('login.wrong')
     password.value = ''
     return
   }
@@ -39,15 +40,15 @@ async function submit() {
     <h1 class="center">Casona</h1>
     <form @submit.prevent="submit">
       <div class="field">
-        <label for="u"><Icon name="user" />Name</label>
+        <label for="u"><Icon name="user" />{{ t('common.name') }}</label>
         <input id="u" v-model="name" autocomplete="username" autocapitalize="none" required />
       </div>
       <div class="field">
-        <label for="p"><Icon name="lock" />Password</label>
+        <label for="p"><Icon name="lock" />{{ t('common.password') }}</label>
         <input id="p" v-model="password" type="password" autocomplete="current-password" required />
       </div>
       <p class="error" role="alert">{{ error }}</p>
-      <div class="actions"><button class="btn block" :disabled="busy">Sign in</button></div>
+      <div class="actions"><button class="btn block" :disabled="busy">{{ t('title.signIn') }}</button></div>
     </form>
   </main>
 </template>

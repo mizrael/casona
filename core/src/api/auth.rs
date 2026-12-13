@@ -9,14 +9,14 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::app::AppState;
-use crate::auth::{self, AuthUser, ClientIp, SESSION_COOKIE, SESSION_TTL, User};
+use crate::auth::{self, AuthUser, ClientIp, Lang, SESSION_COOKIE, SESSION_TTL, User};
 use crate::error::{ApiError, ApiResult};
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(login))
         .routes(routes!(logout))
-        .routes(routes!(me))
+        .routes(routes!(me, update_me))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -65,4 +65,40 @@ async fn logout(headers: HeaderMap, State(state): State<AppState>) -> ApiResult<
 #[utoipa::path(get, path = "/auth/me", tag = "auth", responses((status = 200, body = User), (status = 401)))]
 async fn me(user: AuthUser) -> Json<User> {
     Json(user.user)
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileUpdate {
+    pub lang: Option<Lang>,
+    pub password: Option<String>,
+    pub current_password: Option<String>,
+}
+
+#[utoipa::path(patch, path = "/auth/me", tag = "auth", request_body = ProfileUpdate,
+    responses((status = 200, body = User), (status = 400), (status = 401), (status = 403, description = "Wrong current password"), (status = 429)))]
+async fn update_me(
+    user: AuthUser,
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(body): Json<ProfileUpdate>,
+) -> ApiResult<Json<User>> {
+    let password = match (body.password, body.current_password) {
+        (Some(new), Some(current)) => Some((current, new)),
+        (None, None) => None,
+        _ => return Err(ApiError::BadRequest("password needs the current password".into())),
+    };
+    if let Some((_, new)) = &password {
+        if !auth::valid_password(new) {
+            return Err(ApiError::BadRequest("password must be at least 12 characters".into()));
+        }
+        if !state.login_limit.attempt(ip) {
+            return Err(ApiError::TooManyRequests);
+        }
+    }
+    let Some(updated) = auth::update_profile(&state.pool, &user, body.lang, password).await? else {
+        tracing::info!(%ip, user = user.user.id, "wrong current password");
+        return Err(ApiError::Forbidden);
+    };
+    Ok(Json(updated))
 }

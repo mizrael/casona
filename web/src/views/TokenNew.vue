@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { api, errorText } from '../api/client'
 import Icon from '../components/Icon.vue'
+import { t } from '../i18n'
 
 const name = ref('')
 const secret = ref('')
@@ -47,29 +48,29 @@ onBeforeUnmount(() => {
       <header class="top"><h1>{{ created }}</h1></header>
       <div class="done-mark"><Icon name="key" size="xl" /></div>
       <div class="field">
-        <label for="tok"><Icon name="eyeoff" />Shown once</label>
+        <label for="tok"><Icon name="eyeoff" />{{ t('tokens.shownOnce') }}</label>
         <div class="copy">
           <code id="tok">{{ secret }}</code>
-          <button class="icon-btn" type="button" :aria-label="copied ? 'Copied' : 'Copy token'" @click="copy">
+          <button class="icon-btn" type="button" :aria-label="copied ? t('common.copied') : t('tokens.copy')" @click="copy">
             <Icon :name="copied ? 'check' : 'copy'" />
           </button>
         </div>
-        <span class="sr" role="status">{{ copied ? 'Copied' : '' }}</span>
+        <span class="sr" role="status">{{ copied ? t('common.copied') : '' }}</span>
       </div>
-      <div class="actions"><RouterLink class="btn block" :to="{ name: 'tokens' }"><Icon name="check" />Done</RouterLink></div>
+      <div class="actions"><RouterLink class="btn block" :to="{ name: 'tokens' }"><Icon name="check" />{{ t('common.done') }}</RouterLink></div>
     </template>
     <template v-else>
       <header class="top">
-        <RouterLink class="icon-btn" :to="{ name: 'tokens' }" aria-label="Close"><Icon name="x" /></RouterLink>
-        <h1>New token</h1>
+        <RouterLink class="icon-btn" :to="{ name: 'tokens' }" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
+        <h1>{{ t('tokens.new') }}</h1>
       </header>
       <form @submit.prevent="create">
         <div class="field">
-          <label for="n"><Icon name="key" />Name</label>
+          <label for="n"><Icon name="key" />{{ t('common.name') }}</label>
           <input id="n" v-model="name" autocomplete="off" maxlength="64" required />
         </div>
         <p class="error" role="alert">{{ error }}</p>
-        <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />Create</button></div>
+        <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.create') }}</button></div>
       </form>
     </template>
   </main>

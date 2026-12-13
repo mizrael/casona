@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { DAY, chart, type Point } from '../history'
+import { t } from '../i18n'
 import { number } from '../kinds'
 import Icon from './Icon.vue'
 
@@ -18,7 +19,7 @@ const from = computed(() => {
 const lines = computed(() => props.series.map((s) => ({ s, g: chart(s.points, props.now, 600, 130, DAY, from.value) })).filter((x) => x.g))
 const single = computed(() => (props.series.length === 1 ? lines.value[0]?.g : undefined))
 const summary = computed(() =>
-  lines.value.map(({ s, g }) => `${s.label}: low ${number(g!.min)}${s.unit}, high ${number(g!.max)}${s.unit}`).join('; ') ||
+  lines.value.map(({ s, g }) => t('chart.summary', { label: s.label, min: `${number(g!.min)}${s.unit}`, max: `${number(g!.max)}${s.unit}` })).join('; ') ||
   props.series.map((s) => s.label).join(', '),
 )
 </script>

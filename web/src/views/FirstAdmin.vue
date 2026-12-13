@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, errorText } from '../api/client'
 import Icon from '../components/Icon.vue'
+import { t } from '../i18n'
 
 const router = useRouter()
 const code = ref('')
@@ -26,7 +27,7 @@ async function create() {
     return
   }
   badCode.value = response.status === 403
-  error.value = badCode.value ? 'Wrong setup code' : response.status === 429 ? 'Too many tries' : errorText(e)
+  error.value = badCode.value ? t('setup.wrongCode') : response.status === 429 ? t('common.tooManyTries') : errorText(e)
 }
 </script>
 
@@ -35,21 +36,21 @@ async function create() {
     <div class="center brand-mark"><Icon name="house" size="xl" /></div>
     <form @submit.prevent="create">
       <div class="field">
-        <label for="c"><Icon name="key" />Setup code</label>
+        <label for="c"><Icon name="key" />{{ t('setup.code') }}</label>
         <input id="c" v-model="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" :aria-invalid="badCode ? 'true' : undefined" required />
       </div>
       <div class="field">
-        <label for="u"><Icon name="user" />Name</label>
+        <label for="u"><Icon name="user" />{{ t('common.name') }}</label>
         <input id="u" v-model="name" autocomplete="username" autocapitalize="none" required />
       </div>
       <div class="field">
-        <label for="p"><Icon name="lock" />Password</label>
+        <label for="p"><Icon name="lock" />{{ t('common.password') }}</label>
         <input id="p" v-model="password" type="password" autocomplete="new-password" minlength="12" required />
       </div>
       <p class="error" role="alert">{{ error }}</p>
       <div class="actions">
-        <RouterLink class="btn secondary" :to="{ name: 'first-run' }" aria-label="Back"><Icon name="back" /></RouterLink>
-        <button class="btn block" :disabled="busy"><Icon name="check" />Create admin</button>
+        <RouterLink class="btn secondary" :to="{ name: 'first-run' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
+        <button class="btn block" :disabled="busy"><Icon name="check" />{{ t('title.createAdmin') }}</button>
       </div>
     </form>
   </main>

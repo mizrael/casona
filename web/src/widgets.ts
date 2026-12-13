@@ -1,17 +1,18 @@
 import type { Device, Entity, Room, Widget, WidgetType } from './api/client'
 import { WIDGET_KINDS, current, deviceEntities, formatState, isTemperature, number, setpoint } from './kinds'
+import { t, type Key } from './i18n'
 import type { IconName } from './icons'
 import { roomIcon } from './rooms'
 
 export const MAX_WIDGETS = 24
 export const LOOSE = 0
 
-export const WIDGET_TYPES: { type: WidgetType; icon: IconName; label: string }[] = [
-  { type: 'value', icon: 'gauge', label: 'Value' },
-  { type: 'control', icon: 'power', label: 'Control' },
-  { type: 'chart', icon: 'chart', label: 'Chart' },
-  { type: 'camera', icon: 'video', label: 'Camera' },
-  { type: 'group', icon: 'devices', label: 'Group' },
+export const WIDGET_TYPES: { type: WidgetType; icon: IconName; label: Key }[] = [
+  { type: 'value', icon: 'gauge', label: 'widgets.value' },
+  { type: 'control', icon: 'power', label: 'widgets.control' },
+  { type: 'chart', icon: 'chart', label: 'widgets.chart' },
+  { type: 'camera', icon: 'video', label: 'widgets.camera' },
+  { type: 'group', icon: 'devices', label: 'widgets.group' },
 ]
 
 export interface World {
@@ -102,6 +103,6 @@ export function defaultHome(rooms: Room[], devices: Iterable<Device>): Widget[] 
     else loose = true
   }
   const out: Widget[] = rooms.filter((r) => used.has(r.id)).map((r) => ({ id: -r.id, type: 'group', room: r.id }))
-  if (loose) out.push({ id: LOOSE, type: 'group', title: 'No room' })
+  if (loose) out.push({ id: LOOSE, type: 'group', title: t('rooms.none') })
   return out
 }

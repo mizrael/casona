@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { api, errorText } from './api/client'
+import { t } from './i18n'
 
 export const commandError = ref('')
 
@@ -10,6 +11,6 @@ export async function command(entity: string, name: string, data: Record<string,
     body: data as never,
   })
   if (response.ok) return true
-  commandError.value = response.status === 504 ? 'No answer' : errorText(error)
+  commandError.value = response.status === 504 ? t('common.noAnswer') : errorText(error)
   return false
 }

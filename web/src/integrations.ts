@@ -1,9 +1,10 @@
 import type { Device, EntryInfo, Entity, LogLevel, PluginInfo } from './api/client'
+import { locale, t, type Key } from './i18n'
 import type { IconName } from './icons'
 
 export type Health = 'ok' | 'bad' | 'idle'
 
-export const HEALTH_LABEL: Record<Health, string> = { ok: 'Online', bad: 'Error', idle: 'Offline' }
+export const HEALTH_LABEL: Record<Health, Key> = { ok: 'common.online', bad: 'common.error', idle: 'common.offline' }
 
 export const LEVEL_ICON: Record<LogLevel, IconName> = { info: 'info', warning: 'warn', error: 'err' }
 
@@ -33,7 +34,7 @@ export function logTime(ms: number, now = new Date()): string {
   const at = new Date(ms)
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   const days = Math.round((day(now) - day(at)) / 86_400_000)
-  if (days === 0) return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  if (days === 1) return 'Yesterday'
-  return at.toLocaleDateString([], { day: 'numeric', month: 'short' })
+  if (days === 0) return at.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+  if (days === 1) return t('common.yesterday')
+  return at.toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
 }

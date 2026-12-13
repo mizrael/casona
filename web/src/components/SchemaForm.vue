@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
+import { t } from '../i18n'
 import { dataFrom, fieldsFrom } from '../schemaForm'
 import Icon from './Icon.vue'
 
@@ -44,7 +45,7 @@ function submit() {
     </div>
     <slot />
     <div class="actions">
-      <button class="btn block" :disabled="busy">Next<Icon name="next" /></button>
+      <button class="btn block" :disabled="busy">{{ t('common.next') }}<Icon name="next" /></button>
     </div>
   </form>
 </template>

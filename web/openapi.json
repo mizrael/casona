@@ -183,6 +183,39 @@
           },
           "401": {}
         }
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "update_me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {
+            "description": "Wrong current password"
+          },
+          "429": {}
+        }
       }
     },
     "/automations": {
@@ -2358,6 +2391,13 @@
           "button"
         ]
       },
+      "Lang": {
+        "type": "string",
+        "enum": [
+          "en",
+          "it"
+        ]
+      },
       "LastExport": {
         "type": "object",
         "required": [
@@ -2681,6 +2721,34 @@
           }
         }
       },
+      "ProfileUpdate": {
+        "type": "object",
+        "properties": {
+          "current_password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lang": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Lang"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "Reason": {
         "type": "string",
         "enum": [
@@ -2981,6 +3049,16 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "lang": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Lang"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"

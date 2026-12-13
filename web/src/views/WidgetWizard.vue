@@ -6,6 +6,7 @@ import Choice from '../components/Choice.vue'
 import Icon from '../components/Icon.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { WIDGET_KINDS, formatState, tileIcon } from '../kinds'
+import { t } from '../i18n'
 import { HOME, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { roomIcon, roomOf } from '../rooms'
@@ -83,9 +84,9 @@ const draft = computed<Widget | null>(() => {
   return kind === 'room' ? { ...base, room: Number(value) } : { ...base, device: value }
 })
 
-function choose(t: WidgetType) {
-  if (type.value !== t) picked.value = []
-  type.value = t
+function choose(kind: WidgetType) {
+  if (type.value !== kind) picked.value = []
+  type.value = kind
 }
 
 function toggle(key: string) {
@@ -118,10 +119,10 @@ async function save() {
 <template>
   <main class="app narrow">
     <header class="top">
-      <button class="icon-btn" type="button" aria-label="Close" @click="close"><Icon name="x" /></button>
-      <h1><Icon name="plus" /><span class="sr">Add widget</span></h1>
+      <button class="icon-btn" type="button" :aria-label="t('common.close')" @click="close"><Icon name="x" /></button>
+      <h1><Icon name="plus" /><span class="sr">{{ t('title.addWidget') }}</span></h1>
     </header>
-    <nav class="steps" aria-label="Steps">
+    <nav class="steps" :aria-label="t('common.steps')">
       <template v-for="(icon, i) in STEP_ICONS" :key="i">
         <span v-if="i + 1 === step" class="now" aria-current="step"><Icon :name="icon" />{{ i + 1 }}</span>
         <button v-else-if="i + 1 < step" type="button" class="done" @click="step = i + 1"><Icon name="check" />{{ i + 1 }}</button>
@@ -130,23 +131,23 @@ async function save() {
     </nav>
 
     <template v-if="step === 1">
-      <div role="group" aria-label="Widget type">
-        <Choice v-for="t in WIDGET_TYPES" :key="t.type" :icon="t.icon" :label="t.label" :pressed="type === t.type" @pick="choose(t.type)" />
+      <div role="group" :aria-label="t('widgets.type')">
+        <Choice v-for="w in WIDGET_TYPES" :key="w.type" :icon="w.icon" :label="t(w.label)" :pressed="type === w.type" @pick="choose(w.type)" />
       </div>
-      <div class="actions"><button class="btn block" type="button" :disabled="!type" @click="step = 2">Next<Icon name="next" /></button></div>
+      <div class="actions"><button class="btn block" type="button" :disabled="!type" @click="step = 2">{{ t('common.next') }}<Icon name="next" /></button></div>
     </template>
 
     <template v-else-if="step === 2">
       <div class="search">
         <Icon name="search" />
-        <input v-model="query" class="field-input" aria-label="Search" autocomplete="off" />
+        <input v-model="query" class="field-input" :aria-label="t('common.search')" autocomplete="off" />
       </div>
       <template v-for="g in groups" :key="g.room?.id ?? 'none'">
         <h3>
           <Icon :name="g.room ? roomIcon(g.room) : type === 'group' ? 'house' : 'dots'" />{{ g.room?.name ?? '' }}
           <span v-if="max > 1" class="pill hot count">{{ picked.length }} / {{ max }}</span>
         </h3>
-        <div class="multi" role="group" :aria-label="g.room?.name ?? 'Other'">
+        <div class="multi" role="group" :aria-label="g.room?.name ?? t('common.other')">
           <button v-for="item in g.items" :key="item.key" type="button" :aria-pressed="picked.includes(item.key)" @click="toggle(item.key)">
             <span class="ico"><Icon :name="item.icon" /></span>
             <span class="name">{{ item.name }}<small v-if="item.small">{{ item.small }}</small></span>
@@ -155,28 +156,28 @@ async function save() {
           </button>
         </div>
       </template>
-      <div v-if="items.length === 0" class="empty" role="img" aria-label="Nothing to show"><Icon name="search" /></div>
+      <div v-if="items.length === 0" class="empty" role="img" :aria-label="t('common.nothing')"><Icon name="search" /></div>
       <div v-if="pages > 1" class="pager">
-        <button class="icon-btn" type="button" aria-label="Previous" :disabled="page === 0" @click="page--"><Icon name="up" /></button>
+        <button class="icon-btn" type="button" :aria-label="t('common.previous')" :disabled="page === 0" @click="page--"><Icon name="up" /></button>
         <span>{{ page + 1 }} / {{ pages }}</span>
-        <button class="icon-btn" type="button" aria-label="More" :disabled="page >= pages - 1" @click="page++"><Icon name="down" /></button>
+        <button class="icon-btn" type="button" :aria-label="t('common.more')" :disabled="page >= pages - 1" @click="page++"><Icon name="down" /></button>
       </div>
       <div class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="step = 1"><Icon name="back" /></button>
-        <button class="btn block" type="button" :disabled="picked.length === 0" @click="step = 3">Next<Icon name="next" /></button>
+        <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="step = 1"><Icon name="back" /></button>
+        <button class="btn block" type="button" :disabled="picked.length === 0" @click="step = 3">{{ t('common.next') }}<Icon name="next" /></button>
       </div>
     </template>
 
     <template v-else>
       <div class="field">
-        <label for="title"><Icon name="edit" />Title</label>
+        <label for="title"><Icon name="edit" />{{ t('common.title') }}</label>
         <input id="title" v-model="title" maxlength="40" autocomplete="off" />
       </div>
       <WidgetView v-if="draft" :widget="draft" preview />
       <p class="error" role="alert">{{ error }}</p>
       <div class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="step = 2"><Icon name="back" /></button>
-        <button class="btn block" type="button" :disabled="busy || !draft" @click="save"><Icon name="check" />Done</button>
+        <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="step = 2"><Icon name="back" /></button>
+        <button class="btn block" type="button" :disabled="busy || !draft" @click="save"><Icon name="check" />{{ t('common.done') }}</button>
       </div>
     </template>
   </main>

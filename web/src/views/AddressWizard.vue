@@ -4,20 +4,21 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type AddressFailure, type AddressJob } from '../api/client'
 import { addressUrl, cleanName, inputError, ipError, lanIp, reachable, rebindLine, SUFFIX, type Field, type InputError } from '../address'
 import Icon from '../components/Icon.vue'
+import { t, type Key } from '../i18n'
 import type { IconName } from '../icons'
 
 type Mark = 'wait' | 'run' | 'ok' | 'bad'
 
-const FAILURE: Record<AddressFailure, string> = {
-  token_refused: 'DuckDNS refused the name or token',
-  duckdns_unavailable: 'DuckDNS unavailable',
-  certificate_failed: 'Certificate failed',
-  internal: 'Error',
+const FAILURE: Record<AddressFailure, Key> = {
+  token_refused: 'address.tokenRefused',
+  duckdns_unavailable: 'address.unavailable',
+  certificate_failed: 'address.certFailed',
+  internal: 'common.error',
 }
 const STAGES = ['token', 'record', 'certificate', 'done'] as const
 const STEPS: IconName[] = ['key', 'wifi', 'lock', 'globe']
 const MARK_ICON: Record<Mark, IconName> = { wait: 'clock', run: 'auto', ok: 'check', bad: 'x' }
-const MARK_LABEL: Record<Mark, string> = { wait: 'Waiting', run: 'In progress', ok: 'Done', bad: 'Failed' }
+const MARK_LABEL: Record<Mark, Key> = { wait: 'address.waiting', run: 'address.running', ok: 'common.done', bad: 'address.failed' }
 
 const route = useRoute()
 const router = useRouter()
@@ -49,10 +50,10 @@ function mark(i: number): Mark {
 }
 
 const checks = computed(() => [
-  { icon: 'key' as const, text: 'Token valid', mark: mark(0) },
+  { icon: 'key' as const, text: t('address.tokenValid'), mark: mark(0) },
   { icon: 'wifi' as const, text: `${host.value} → ${ip.value}`, mark: mark(1) },
-  { icon: 'lock' as const, text: 'Certificate issued', mark: mark(2) },
-  { icon: 'globe' as const, text: 'Reachable from this browser', mark: reach.value },
+  { icon: 'lock' as const, text: t('address.certIssued'), mark: mark(2) },
+  { icon: 'globe' as const, text: t('address.reachable'), mark: reach.value },
 ])
 
 onMounted(async () => {
@@ -91,7 +92,7 @@ async function send<T>(request: () => Promise<T>): Promise<T | null> {
   try {
     return await request()
   } catch {
-    error.value = 'No answer'
+    error.value = t('common.noAnswer')
     return null
   } finally {
     busy.value = false
@@ -109,7 +110,7 @@ async function check() {
   if (result.response.ok) {
     step.value = 2
   } else if (result.response.status === 422) {
-    await fail({ field: 'token', message: FAILURE.token_refused })
+    await fail({ field: 'token', message: t(FAILURE.token_refused) })
   } else {
     error.value = errorText(result.error)
   }
@@ -149,7 +150,7 @@ async function poll() {
     if (++misses >= 10) {
       stop()
       lost.value = true
-      error.value = 'No answer'
+      error.value = t('common.noAnswer')
     }
     return
   }
@@ -162,7 +163,7 @@ async function poll() {
       step.value = 1
       invalid.value = 'token'
     }
-    error.value = FAILURE[data.setup.error]
+    error.value = t(FAILURE[data.setup.error])
   } else if (data.setup.stage === 'done') {
     stop()
     location.replace(router.resolve({ name: 'address-setup', query: { ...route.query, verify: '1' } }).href)
@@ -177,7 +178,7 @@ async function probe() {
     step.value = 4
   } else {
     reach.value = 'bad'
-    error.value = `${host.value} not reachable from this browser`
+    error.value = t('address.unreachable', { host: host.value })
   }
 }
 
@@ -206,8 +207,8 @@ function open() {
 
 <template>
   <main class="app narrow">
-    <header class="top"><h1><Icon name="globe" />Secure address</h1></header>
-    <nav class="steps" aria-label="Steps">
+    <header class="top"><h1><Icon name="globe" />{{ t('title.address') }}</h1></header>
+    <nav class="steps" :aria-label="t('common.steps')">
       <span
         v-for="(icon, i) in STEPS"
         :key="i"
@@ -219,40 +220,40 @@ function open() {
     </nav>
     <div v-if="error" class="errbox" role="alert">
       <Icon name="err" />{{ error }}
-      <RouterLink v-if="step === 3" class="icon-btn" :to="{ name: 'logs', query: { plugin: 'core' } }" aria-label="Open log"><Icon name="log" /></RouterLink>
+      <RouterLink v-if="step === 3" class="icon-btn" :to="{ name: 'logs', query: { plugin: 'core' } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
     </div>
 
     <form v-if="step === 1" novalidate @submit.prevent="check">
       <div class="field">
-        <label for="name"><Icon name="globe" />Name</label>
+        <label for="name"><Icon name="globe" />{{ t('common.name') }}</label>
         <div class="suffix">
           <input id="name" v-model="name" autocomplete="off" autocapitalize="none" spellcheck="false" required :aria-invalid="invalid === 'name'" />
           <span>{{ SUFFIX }}</span>
         </div>
       </div>
       <div class="field">
-        <label for="token"><Icon name="key" />DuckDNS token</label>
+        <label for="token"><Icon name="key" />{{ t('address.token') }}</label>
         <input id="token" v-model="token" type="password" autocomplete="off" spellcheck="false" required :aria-invalid="invalid === 'token'" />
       </div>
       <div class="actions">
-        <RouterLink class="btn secondary" :to="leave">Skip for now</RouterLink>
+        <RouterLink class="btn secondary" :to="leave">{{ t('common.skip') }}</RouterLink>
         <button class="btn block" :disabled="busy" :aria-busy="busy">
-          <template v-if="busy"><Icon name="auto" class="spin" />Working</template>
-          <template v-else>Next<Icon name="next" /></template>
+          <template v-if="busy"><Icon name="auto" class="spin" />{{ t('common.working') }}</template>
+          <template v-else>{{ t('common.next') }}<Icon name="next" /></template>
         </button>
       </div>
     </form>
 
     <form v-else-if="step === 2" novalidate @submit.prevent="start">
       <div class="field">
-        <label for="ip"><Icon name="wifi" />LAN IP</label>
+        <label for="ip"><Icon name="wifi" />{{ t('address.lanIp') }}</label>
         <input id="ip" v-model="ip" inputmode="decimal" autocomplete="off" required :aria-invalid="invalid === 'ip'" />
       </div>
       <div class="actions">
-        <button class="btn secondary" type="button" aria-label="Back" @click="back"><Icon name="back" /></button>
+        <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="back"><Icon name="back" /></button>
         <button class="btn block" :disabled="busy" :aria-busy="busy">
-          <template v-if="busy"><Icon name="auto" class="spin" />Working</template>
-          <template v-else>Next<Icon name="next" /></template>
+          <template v-if="busy"><Icon name="auto" class="spin" />{{ t('common.working') }}</template>
+          <template v-else>{{ t('common.next') }}<Icon name="next" /></template>
         </button>
       </div>
     </form>
@@ -261,31 +262,31 @@ function open() {
       <section class="card">
         <ul class="events checks">
           <li v-for="c in checks" :key="c.icon">
-            <span :class="['ico', c.mark]" role="img" :aria-label="MARK_LABEL[c.mark]"><Icon :name="MARK_ICON[c.mark]" /></span>
+            <span :class="['ico', c.mark]" role="img" :aria-label="t(MARK_LABEL[c.mark])"><Icon :name="MARK_ICON[c.mark]" /></span>
             <span class="muted"><Icon :name="c.icon" /></span>{{ c.text }}
           </li>
         </ul>
       </section>
-      <section v-if="reach === 'bad'" class="card fix" aria-label="Fix">
-        <h3><Icon name="router" />Router · DNS rebind protection</h3>
+      <section v-if="reach === 'bad'" class="card fix" :aria-label="t('address.fix')">
+        <h3><Icon name="router" />{{ t('address.rebind') }}</h3>
         <div class="copy">
           <code>{{ rebindLine(name) }}</code>
-          <button type="button" class="icon-btn" :aria-label="copied ? 'Copied' : 'Copy'" @click="copy"><Icon :name="copied ? 'check' : 'copy'" /></button>
+          <button type="button" class="icon-btn" :aria-label="copied ? t('common.copied') : t('common.copy')" @click="copy"><Icon :name="copied ? 'check' : 'copy'" /></button>
         </div>
       </section>
       <div class="actions">
         <template v-if="failed">
-          <RouterLink class="btn secondary" :to="leave">Skip for now</RouterLink>
-          <button class="btn block" type="button" :disabled="busy" @click="retry"><Icon name="auto" />Retry</button>
+          <RouterLink class="btn secondary" :to="leave">{{ t('common.skip') }}</RouterLink>
+          <button class="btn block" type="button" :disabled="busy" @click="retry"><Icon name="auto" />{{ t('common.retry') }}</button>
         </template>
-        <button v-else class="btn block" type="button" disabled aria-busy="true"><Icon name="auto" class="spin" />Working</button>
+        <button v-else class="btn block" type="button" disabled aria-busy="true"><Icon name="auto" class="spin" />{{ t('common.working') }}</button>
       </div>
     </template>
 
     <template v-else>
       <div class="done-mark"><Icon name="lock" size="xl" /></div>
       <div class="addr-big">{{ url }}</div>
-      <div class="actions"><button class="btn block" type="button" @click="open"><Icon name="ext" />Open</button></div>
+      <div class="actions"><button class="btn block" type="button" @click="open"><Icon name="ext" />{{ t('common.open') }}</button></div>
     </template>
   </main>
 </template>

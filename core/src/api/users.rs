@@ -21,7 +21,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[utoipa::path(get, path = "/users", tag = "users", responses((status = 200, body = Vec<User>), (status = 403)))]
 async fn list_users(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<User>>> {
     Ok(Json(
-        sqlx::query_as("SELECT id, name, role FROM users ORDER BY id")
+        sqlx::query_as("SELECT id, name, role, lang FROM users ORDER BY id")
             .fetch_all(&state.pool)
             .await?,
     ))

@@ -53,6 +53,7 @@ nav.tabs .brand { display: none; place-items: center; height: 56px; margin-botto
 a.row:hover, .row > a:hover { background: var(--bg); }
 .ico { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--bg); color: var(--muted); flex: none; }
 .ico.on { background: var(--accent-soft); color: var(--accent); }
+.ico.code { font-weight: 800; }
 .ico.heat { background: #fbe4d6; color: var(--heat); }
 .name { flex: 1; font-size: 17px; font-weight: 600; }
 .name small { display: block; font-weight: 500; color: var(--muted); font-size: 14px; margin-top: 2px; }

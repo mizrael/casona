@@ -4,6 +4,7 @@ import { api, type Token } from '../api/client'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import SettingsHeader from '../components/SettingsHeader.vue'
+import { locale, t } from '../i18n'
 
 const tokens = ref<Token[]>([])
 const loaded = ref(false)
@@ -21,20 +22,20 @@ async function revoke(id: number) {
   await load()
 }
 
-const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' })
+const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
 </script>
 
 <template>
   <main class="app narrow">
     <SettingsHeader />
-    <div v-if="loaded && tokens.length === 0" class="empty" role="img" aria-label="No tokens"><Icon name="key" /></div>
+    <div v-if="loaded && tokens.length === 0" class="empty" role="img" :aria-label="t('tokens.empty')"><Icon name="key" /></div>
     <section v-else-if="loaded" class="card">
-      <div v-for="t in tokens" :key="t.id" class="row">
+      <div v-for="tok in tokens" :key="tok.id" class="row">
         <span class="ico"><Icon name="key" /></span>
-        <span class="name">{{ t.name }}<small>{{ day(t.created_at) }}</small></span>
-        <ConfirmButton :label="`Revoke ${t.name}`" confirm="Revoke" @confirm="revoke(t.id)" />
+        <span class="name">{{ tok.name }}<small>{{ day(tok.created_at) }}</small></span>
+        <ConfirmButton :label="t('tokens.revokeName', { name: tok.name })" :confirm="t('tokens.revoke')" @confirm="revoke(tok.id)" />
       </div>
     </section>
-    <RouterLink class="btn fab" :to="{ name: 'token-new' }" aria-label="New token"><Icon name="plus" size="lg" /></RouterLink>
+    <RouterLink class="btn fab" :to="{ name: 'token-new' }" :aria-label="t('tokens.new')"><Icon name="plus" size="lg" /></RouterLink>
   </main>
 </template>

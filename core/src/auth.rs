@@ -35,11 +35,20 @@ pub enum Role {
     User,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase", type_name = "TEXT")]
+pub enum Lang {
+    En,
+    It,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
 pub struct User {
     pub id: i64,
     pub name: String,
     pub role: Role,
+    pub lang: Option<Lang>,
 }
 
 static ARGON2_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
@@ -121,6 +130,7 @@ pub async fn create_first_admin(pool: &SqlitePool, name: &str, password: String)
         id,
         name: name.to_owned(),
         role: Role::Admin,
+        lang: None,
     }))
 }
 
@@ -183,35 +193,91 @@ pub async fn create_user(pool: &SqlitePool, name: &str, password: String, role: 
         id,
         name: name.to_owned(),
         role,
+        lang: None,
     })
 }
 
 pub async fn login(pool: &SqlitePool, name: &str, password: String) -> ApiResult<Option<(User, String)>> {
-    let row: Option<(i64, String, Role, String)> =
-        sqlx::query_as("SELECT id, name, role, password_hash FROM users WHERE name = ?")
+    let row: Option<(i64, String, Role, Option<Lang>, String)> =
+        sqlx::query_as("SELECT id, name, role, lang, password_hash FROM users WHERE name = ?")
             .bind(name)
             .fetch_optional(pool)
             .await?;
     let (user, hash) = match row {
-        Some((id, name, role, hash)) => (Some(User { id, name, role }), Some(hash)),
+        Some((id, name, role, lang, hash)) => (Some(User { id, name, role, lang }), Some(hash)),
         None => (None, None),
     };
-    if !verify_password(password, hash).await {
+    if !verify_password(password, hash.clone()).await {
         return Ok(None);
     }
-    let Some(user) = user else { return Ok(None) };
+    let (Some(user), Some(hash)) = (user, hash) else {
+        return Ok(None);
+    };
     let session = random_secret();
     sqlx::query("DELETE FROM sessions WHERE expires_at < ?")
         .bind(now_ms())
         .execute(pool)
         .await?;
-    sqlx::query("INSERT INTO sessions (hash, user_id, expires_at) VALUES (?, ?, ?)")
-        .bind(digest(&session))
-        .bind(user.id)
-        .bind(now_ms() + SESSION_TTL.as_millis() as i64)
-        .execute(pool)
-        .await?;
-    Ok(Some((user, session)))
+    let created = sqlx::query(
+        "INSERT INTO sessions (hash, user_id, expires_at) SELECT ?, id, ? FROM users WHERE id = ? AND password_hash = ?",
+    )
+    .bind(digest(&session))
+    .bind(now_ms() + SESSION_TTL.as_millis() as i64)
+    .bind(user.id)
+    .bind(hash)
+    .execute(pool)
+    .await?;
+    Ok((created.rows_affected() == 1).then_some((user, session)))
+}
+
+pub async fn update_profile(
+    pool: &SqlitePool,
+    user: &AuthUser,
+    lang: Option<Lang>,
+    password: Option<(String, String)>,
+) -> ApiResult<Option<User>> {
+    let (verified, hash) = match password {
+        Some((current, new)) => {
+            let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+                .bind(user.user.id)
+                .fetch_optional(pool)
+                .await?;
+            if !verify_password(current, stored.clone()).await {
+                return Ok(None);
+            }
+            (stored, Some(hash_password(new).await?))
+        }
+        None => (None, None),
+    };
+    let mut tx = pool.begin().await?;
+    let updated: Option<User> = sqlx::query_as(
+        "UPDATE users SET lang = COALESCE(?, lang), password_hash = COALESCE(?, password_hash) \
+         WHERE id = ? AND (? IS NULL OR password_hash = ?) RETURNING id, name, role, lang",
+    )
+    .bind(lang)
+    .bind(&hash)
+    .bind(user.user.id)
+    .bind(&verified)
+    .bind(&verified)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if updated.is_none() && hash.is_some() {
+        return Ok(None);
+    }
+    let updated = updated.ok_or(ApiError::Unauthorized)?;
+    if hash.is_some() {
+        let keep = match &user.credential {
+            Credential::Session(s) => digest(s),
+            Credential::Token(_) => String::new(),
+        };
+        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND hash != ?")
+            .bind(user.user.id)
+            .bind(keep)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(updated))
 }
 
 pub async fn logout(pool: &SqlitePool, session: &str) -> ApiResult<()> {
@@ -224,7 +290,7 @@ pub async fn logout(pool: &SqlitePool, session: &str) -> ApiResult<()> {
 
 async fn user_by_session(pool: &SqlitePool, session: &str) -> ApiResult<Option<User>> {
     Ok(sqlx::query_as(
-        "SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?",
+        "SELECT u.id, u.name, u.role, u.lang FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?",
     )
     .bind(digest(session))
     .bind(now_ms())
@@ -233,12 +299,12 @@ async fn user_by_session(pool: &SqlitePool, session: &str) -> ApiResult<Option<U
 }
 
 async fn user_by_token(pool: &SqlitePool, token: &str) -> ApiResult<Option<User>> {
-    Ok(
-        sqlx::query_as("SELECT u.id, u.name, u.role FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?")
-            .bind(digest(token))
-            .fetch_optional(pool)
-            .await?,
+    Ok(sqlx::query_as(
+        "SELECT u.id, u.name, u.role, u.lang FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?",
     )
+    .bind(digest(token))
+    .fetch_optional(pool)
+    .await?)
 }
 
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]

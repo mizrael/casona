@@ -1,10 +1,11 @@
 import type { Entity, Kind, WidgetType } from './api/client'
+import { t, type Key } from './i18n'
 import type { IconName } from './icons'
 
 export type Mode = 'off' | 'heat' | 'cool' | 'auto'
 export const MODES: readonly Mode[] = ['off', 'heat', 'cool', 'auto']
 export const MODE_ICONS: Record<Mode, IconName> = { off: 'power', heat: 'flame', cool: 'snow', auto: 'auto' }
-export const MODE_LABELS: Record<Mode, string> = { off: 'Off', heat: 'Heat', cool: 'Cool', auto: 'Auto' }
+export const MODE_LABELS: Record<Mode, Key> = { off: 'modes.off', heat: 'modes.heat', cool: 'modes.cool', auto: 'modes.auto' }
 
 export interface Thermostat {
   current: number | null
@@ -77,7 +78,7 @@ export function formatState(e: Entity): string {
       return e.state === null ? '–' : `${number(e.state)}${shortUnit(e.unit)}`
     case 'binary':
     case 'switch':
-      return e.state === null ? '–' : e.state ? 'On' : 'Off'
+      return e.state === null ? '–' : e.state ? t('common.on') : t('common.off')
     case 'thermostat': {
       const t = e.state as Thermostat | null
       return t ? `${number(t.current)}°` : '–'

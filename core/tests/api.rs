@@ -175,6 +175,59 @@ async fn login_sets_hardened_cookie_and_logout_revokes_it() {
 }
 
 #[tokio::test]
+async fn profile_sets_language_and_password_change_needs_the_current_one() {
+    let t = setup().await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let other = login(&t.router, "bob", "bob-password-12").await;
+    let (_, me, _) = call(&t.router, "GET", "/api/v1/auth/me", Some(&bob), None).await;
+    assert_eq!(me["lang"], Value::Null);
+
+    let (status, me, _) = call(
+        &t.router,
+        "PATCH",
+        "/api/v1/auth/me",
+        Some(&bob),
+        Some(json!({"lang": "it"})),
+    )
+    .await;
+    assert_eq!((status, me["lang"].as_str()), (StatusCode::OK, Some("it")));
+    for bad in [
+        json!({"lang": "de"}),
+        json!({"password": "new-password-123"}),
+        json!({"password": "short", "current_password": "bob-password-12"}),
+        json!({"role": "admin"}),
+    ] {
+        let (status, _, _) = call(&t.router, "PATCH", "/api/v1/auth/me", Some(&bob), Some(bad.clone())).await;
+        assert!(status.is_client_error() && status != StatusCode::FORBIDDEN, "{bad}");
+    }
+    let wrong = json!({"password": "new-password-123", "current_password": "nope-nope-nope"});
+    let (status, _, _) = call(&t.router, "PATCH", "/api/v1/auth/me", Some(&bob), Some(wrong)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let change = json!({"password": "new-password-123", "current_password": "bob-password-12"});
+    let (status, me, _) = call(&t.router, "PATCH", "/api/v1/auth/me", Some(&bob), Some(change)).await;
+    assert_eq!((status, me["lang"].as_str()), (StatusCode::OK, Some("it")));
+    assert_eq!(
+        call(&t.router, "GET", "/api/v1/auth/me", Some(&bob), None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&t.router, "GET", "/api/v1/auth/me", Some(&other), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    login(&t.router, "bob", "new-password-123").await;
+    let (_, users, _) = call(
+        &t.router,
+        "GET",
+        "/api/v1/users",
+        Some(&login(&t.router, "admin", "admin-password-1").await),
+        None,
+    )
+    .await;
+    assert_eq!(users[1]["lang"], "it");
+}
+
+#[tokio::test]
 async fn cookie_mutations_require_same_origin() {
     let t = setup().await;
     let admin = login(&t.router, "admin", "admin-password-1").await;

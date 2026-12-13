@@ -1,3 +1,5 @@
+import { locale, t } from './i18n'
+
 export const SUFFIX = '.duckdns.org'
 
 const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -28,16 +30,16 @@ export type Field = 'name' | 'token' | 'ip'
 export type InputError = { field: Field; message: string }
 
 export function inputError(name: string, token: string): InputError | null {
-  if (!name.trim()) return { field: 'name', message: 'Enter the name' }
-  if (!validName(cleanName(name))) return { field: 'name', message: 'Invalid name' }
-  if (!token.trim()) return { field: 'token', message: 'Enter the token' }
-  if (!validToken(token)) return { field: 'token', message: 'Invalid token' }
+  if (!name.trim()) return { field: 'name', message: t('address.enterName') }
+  if (!validName(cleanName(name))) return { field: 'name', message: t('address.invalidName') }
+  if (!token.trim()) return { field: 'token', message: t('address.enterToken') }
+  if (!validToken(token)) return { field: 'token', message: t('address.invalidToken') }
   return null
 }
 
 export function ipError(ip: string): InputError | null {
-  if (!ip.trim()) return { field: 'ip', message: 'Enter the LAN IP' }
-  return privateIp(ip) ? null : { field: 'ip', message: 'Not a LAN IP' }
+  if (!ip.trim()) return { field: 'ip', message: t('address.enterIp') }
+  return privateIp(ip) ? null : { field: 'ip', message: t('address.notLan') }
 }
 
 export function lanIp(hostname: string): string {
@@ -53,8 +55,8 @@ export function rebindLine(name: string): string {
 }
 
 export function certLabel(expires: number, now: number): string {
-  const day = new Date(expires).toLocaleDateString([], { day: 'numeric', month: 'short' })
-  return `${day} · ${Math.max(0, Math.floor((expires - now) / DAY))} d`
+  const day = new Date(expires).toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
+  return `${day} · ${t('common.days', { n: Math.max(0, Math.floor((expires - now) / DAY)) })}`
 }
 
 export async function reachable(url: string, nonce: string, timeout = 8000, get: typeof fetch = fetch): Promise<boolean> {

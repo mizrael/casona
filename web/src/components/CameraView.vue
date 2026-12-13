@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { t } from '../i18n'
 import { play } from '../mse'
 import Icon from './Icon.vue'
 
@@ -26,9 +27,9 @@ onBeforeUnmount(() => stop?.())
 
 <template>
   <div ref="box" class="live">
-    <video ref="video" muted autoplay playsinline aria-label="Live view"></video>
-    <span v-if="playing" class="tag"><span class="dot"></span>LIVE</span>
+    <video ref="video" muted autoplay playsinline :aria-label="t('camera.live')"></video>
+    <span v-if="playing" class="tag"><span class="dot"></span>{{ t('camera.liveTag') }}</span>
     <Icon v-else name="video" size="xl" />
-    <button class="icon-btn full" type="button" aria-label="Full screen" @click="full"><Icon name="expand" /></button>
+    <button class="icon-btn full" type="button" :aria-label="t('camera.fullScreen')" @click="full"><Icon name="expand" /></button>
   </div>
 </template>

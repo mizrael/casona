@@ -1,14 +1,14 @@
 # Notes
 
 - [state](state.md): state owner task, revisions, subscribers, WebSocket resync
-- [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket), first-run setup code
+- [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket), first-run setup code, profile update
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
 - [tls](tls.md): Secure address (DuckDNS + Let's Encrypt), SNI fallback and hot swap, renewal, reachability ping, Pebble test
 - [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, container image, backup, first admin and setup code
 - [plugins](plugins.md): MQTT contract wire format, core plugin actor, entries encryption, approval, esphome mapping, mysa, resideo, tapo plugs and hubs
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
-- [web](web.md): Vue SPA serving, page titles, favicon, noindex, generated API types, live store, dashboards, device page, rooms, wizard limits, dev seed
+- [web](web.md): Vue SPA serving, page titles, favicon, noindex, generated API types, live store, dashboards, device page, rooms, wizard limits, dev seed, UI language, profile
 - [discovery](discovery.md): discovery container, loopback MQTT listener, found items, validation and limits
 - [logs](logs.md): log table bounds, message checks, details sanitizing, related entries, plugin lifecycle, rate limit, what core logs
 - [dependencies](dependencies.md): latest-versions rule and holds, dependency bar and PR evidence, Dependabot, locks and hashes, image digests, action SHAs, CI audits

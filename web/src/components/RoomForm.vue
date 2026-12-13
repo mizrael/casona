@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { api, errorText, type Room, type RoomIcon } from '../api/client'
+import { t } from '../i18n'
 import { layout, loadLayout } from '../layout'
 import { ICON_ORDER, ROOM_ICONS, ROOM_ICON_LABELS } from '../rooms'
 import { live } from '../live'
@@ -50,29 +51,29 @@ async function remove() {
 <template>
   <form @submit.prevent="save">
     <div class="field">
-      <label for="room-name"><Icon name="edit" />Name</label>
+      <label for="room-name"><Icon name="edit" />{{ t('common.name') }}</label>
       <input id="room-name" v-model="name" maxlength="64" required autocomplete="off" />
     </div>
-    <div class="icongrid" role="group" aria-label="Icon">
+    <div class="icongrid" role="group" :aria-label="t('common.icon')">
       <button
         v-for="i in ICON_ORDER"
         :key="i"
         type="button"
         :aria-pressed="icon === i"
-        :aria-label="ROOM_ICON_LABELS[i]"
+        :aria-label="t(ROOM_ICON_LABELS[i])"
         @click="icon = i"
       >
         <Icon :name="ROOM_ICONS[i]" size="lg" />
       </button>
     </div>
     <p class="error" role="alert">{{ error }}</p>
-    <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />Save</button></div>
+    <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button></div>
   </form>
   <div v-if="room" class="center room-delete">
     <ConfirmButton
       big
-      label="Delete"
-      :confirm="count ? `Delete ${room.name} · ${count} ${count === 1 ? 'device' : 'devices'} to No room` : `Delete ${room.name}`"
+      :label="t('common.delete')"
+      :confirm="count ? t(count === 1 ? 'rooms.deleteMoving.one' : 'rooms.deleteMoving.other', { name: room.name, n: count }) : t('common.deleteName', { name: room.name })"
       @confirm="remove"
     />
   </div>

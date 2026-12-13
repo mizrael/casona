@@ -1,4 +1,5 @@
 import type { Device, Room, RoomIcon } from './api/client'
+import type { Key } from './i18n'
 import type { IconName } from './icons'
 
 export const ROOM_ICONS: Record<RoomIcon, IconName> = {
@@ -16,19 +17,19 @@ export const ROOM_ICONS: Record<RoomIcon, IconName> = {
   other: 'dots',
 }
 
-export const ROOM_ICON_LABELS: Record<RoomIcon, string> = {
-  living: 'Living',
-  kitchen: 'Kitchen',
-  bedroom: 'Bedroom',
-  bathroom: 'Bathroom',
-  entrance: 'Entrance',
-  office: 'Office',
-  basement: 'Basement',
-  garage: 'Garage',
-  garden: 'Garden',
-  laundry: 'Laundry',
-  kids: 'Kids',
-  other: 'Other',
+export const ROOM_ICON_LABELS: Record<RoomIcon, Key> = {
+  living: 'rooms.living',
+  kitchen: 'rooms.kitchen',
+  bedroom: 'rooms.bedroom',
+  bathroom: 'rooms.bathroom',
+  entrance: 'rooms.entrance',
+  office: 'rooms.office',
+  basement: 'rooms.basement',
+  garage: 'rooms.garage',
+  garden: 'rooms.garden',
+  laundry: 'rooms.laundry',
+  kids: 'rooms.kids',
+  other: 'common.other',
 }
 
 export const ICON_ORDER = Object.keys(ROOM_ICONS) as RoomIcon[]

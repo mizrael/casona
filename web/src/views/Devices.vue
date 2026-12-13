@@ -2,6 +2,7 @@
 import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { groupIcon, pluginTitle } from '../integrations'
+import { t } from '../i18n'
 import { useInventory } from '../inventory'
 import { live } from '../live'
 
@@ -15,8 +16,8 @@ function icon(entry: string) {
 
 <template>
   <main class="app">
-    <header class="top"><h1>Devices</h1></header>
-    <div v-if="loaded && entries.length === 0" class="empty" role="img" aria-label="No devices"><Icon name="cpu" /></div>
+    <header class="top"><h1>{{ t('nav.devices') }}</h1></header>
+    <div v-if="loaded && entries.length === 0" class="empty" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
     <div class="grid">
       <RouterLink v-for="e in entries" :key="e.id" class="card row" :to="{ name: 'device-group', params: { entry: e.id } }">
         <span :class="['mono', e.plugin]" aria-hidden="true">{{ e.plugin.charAt(0).toUpperCase() }}</span>

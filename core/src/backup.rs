@@ -16,7 +16,7 @@ use crate::api::dashboards::{
     HOME, MAX_DASHBOARDS, MAX_NAME as MAX_DASHBOARD_NAME, MAX_TITLE, MAX_WIDGETS, Sources, WidgetType, check_shape,
 };
 use crate::api::rooms::RoomIcon;
-use crate::auth::Role;
+use crate::auth::{Lang, Role};
 use crate::automations::MAX_AUTOMATIONS;
 use crate::automations::model::{Automation, AutomationBody};
 use crate::entries::{Entries, Entry};
@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -97,6 +97,8 @@ pub struct User {
     pub password_hash: String,
     pub role: Role,
     pub created_at: i64,
+    #[serde(default)]
+    pub lang: Option<Lang>,
     pub tokens: Vec<Token>,
 }
 
@@ -368,8 +370,8 @@ impl Payload {
     }
 
     pub async fn read(conn: &mut SqliteConnection, entries: Option<&Entries>) -> anyhow::Result<Payload> {
-        let rows: Vec<(i64, String, String, Role, i64)> =
-            sqlx::query_as("SELECT id, name, password_hash, role, created_at FROM users ORDER BY id")
+        let rows: Vec<(i64, String, String, Role, i64, Option<Lang>)> =
+            sqlx::query_as("SELECT id, name, password_hash, role, created_at, lang FROM users ORDER BY id")
                 .fetch_all(&mut *conn)
                 .await?;
         let tokens: Vec<(i64, String, String, i64)> =
@@ -378,11 +380,12 @@ impl Payload {
                 .await?;
         let users = rows
             .into_iter()
-            .map(|(id, name, password_hash, role, created_at)| User {
+            .map(|(id, name, password_hash, role, created_at, lang)| User {
                 name,
                 password_hash,
                 role,
                 created_at,
+                lang,
                 tokens: tokens
                     .iter()
                     .filter(|t| t.0 == id)
@@ -495,12 +498,13 @@ impl Payload {
         }
         for user in &self.users {
             let id: i64 = sqlx::query_scalar(
-                "INSERT INTO users (name, password_hash, role, created_at) VALUES (?, ?, ?, ?) RETURNING id",
+                "INSERT INTO users (name, password_hash, role, created_at, lang) VALUES (?, ?, ?, ?, ?) RETURNING id",
             )
             .bind(&user.name)
             .bind(&user.password_hash)
             .bind(user.role)
             .bind(user.created_at)
+            .bind(user.lang)
             .fetch_one(&mut *conn)
             .await?;
             for token in &user.tokens {
@@ -651,6 +655,7 @@ mod tests {
                 password_hash: hash(),
                 role: Role::Admin,
                 created_at: 1,
+                lang: Some(Lang::It),
                 tokens: vec![Token {
                     name: "script".into(),
                     hash: "a".repeat(64),
@@ -773,8 +778,10 @@ mod tests {
     fn format_1_files_open_without_an_address_and_bad_addresses_are_damaged() {
         let mut raw = serde_json::to_value(sample()).unwrap();
         raw.as_object_mut().unwrap().remove("address");
+        raw["users"][0].as_object_mut().unwrap().remove("lang");
         let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
-        assert_eq!(open(&old, PASS).unwrap().payload.address, None);
+        let opened = open(&old, PASS).unwrap().payload;
+        assert_eq!((opened.address, opened.users[0].lang), (None, None));
         for (field, value) in [("ip", "8.8.8.8"), ("name", "Bad Name"), ("token", "nope")] {
             let mut raw = serde_json::to_value(sample()).unwrap();
             raw["address"][field] = json!(value);

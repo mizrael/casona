@@ -113,7 +113,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["update_me"];
         trace?: never;
     };
     "/automations": {
@@ -861,6 +861,8 @@ export interface components {
         };
         /** @enum {string} */
         Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button";
+        /** @enum {string} */
+        Lang: "en" | "it";
         LastExport: {
             /** Format: int64 */
             at: number;
@@ -934,6 +936,11 @@ export interface components {
             setup: Record<string, unknown>;
             version?: string | null;
         };
+        ProfileUpdate: {
+            current_password?: string | null;
+            lang?: components["schemas"]["Lang"] | null;
+            password?: string | null;
+        };
         /** @enum {string} */
         Reason: "normal_stop" | "crash" | "connection_lost" | "wrong_credentials" | "rate_limited" | "unsupported" | "timeout" | "other";
         RestoreRequest: {
@@ -1005,6 +1012,7 @@ export interface components {
         User: {
             /** Format: int64 */
             id: number;
+            lang?: components["schemas"]["Lang"] | null;
             name: string;
             role: components["schemas"]["Role"];
         };
@@ -1266,6 +1274,54 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong current password */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

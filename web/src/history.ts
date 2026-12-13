@@ -1,5 +1,6 @@
 import { ref, shallowRef, watch } from 'vue'
 import { api, type Entity, type Event } from './api/client'
+import { locale } from './i18n'
 import { live } from './live'
 
 export const DAY = 24 * 60 * 60 * 1000
@@ -89,7 +90,7 @@ export function chart(points: Point[], now: number, width = 600, height = 130, s
 }
 
 export function clock(t: number): string {
-  return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return new Date(t).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
 }
 
 const MAX_LIVE = 500

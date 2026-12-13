@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import LogList from '../components/LogList.vue'
 import StatusDot from '../components/StatusDot.vue'
+import { t } from '../i18n'
 import { groupIcon, pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 import { live } from '../live'
@@ -27,7 +28,7 @@ function icon(entry: string) {
 <template>
   <main class="app">
     <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'integrations' }" aria-label="Back"><Icon name="back" /></RouterLink>
+      <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1>
         <span :class="['mono', id]" aria-hidden="true">{{ id.charAt(0).toUpperCase() }}</span>{{ pluginTitle(id) }}
         <StatusDot v-if="plugin" :health="pluginHealth(plugin)" />
@@ -45,13 +46,13 @@ function icon(entry: string) {
           </RouterLink>
         </section>
         <div class="actions">
-          <RouterLink v-if="plugin?.online" class="btn block" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />Add</RouterLink>
+          <RouterLink v-if="plugin?.online" class="btn block" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />{{ t('common.add') }}</RouterLink>
         </div>
       </div>
-      <section class="card" aria-label="Log">
+      <section class="card" :aria-label="t('logs.log')">
         <h3 class="log-head">
-          <Icon name="log" />Log
-          <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin: id } }" :aria-label="`All ${pluginTitle(id)} logs`"><Icon name="ext" /></RouterLink>
+          <Icon name="log" />{{ t('logs.log') }}
+          <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin: id } }" :aria-label="t('logs.all', { name: pluginTitle(id) })"><Icon name="ext" /></RouterLink>
         </h3>
         <LogList :logs="logs" />
       </section>

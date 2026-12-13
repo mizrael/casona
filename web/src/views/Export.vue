@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { api, errorText } from '../api/client'
 import { exportName, fileName, size, strength } from '../backup'
 import Icon from '../components/Icon.vue'
+import { t } from '../i18n'
 import type { IconName } from '../icons'
 
 const passphrase = ref('')
@@ -24,7 +25,7 @@ async function create() {
   })
   busy.value = false
   if (!data) {
-    error.value = response.status === 429 ? 'Busy, try again' : errorText(e)
+    error.value = response.status === 429 ? t('backup.busy') : errorText(e)
     return
   }
   passphrase.value = ''
@@ -45,27 +46,27 @@ onBeforeUnmount(() => {
 <template>
   <main class="app narrow">
     <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'backup' }" aria-label="Close"><Icon name="x" /></RouterLink>
-      <h1><Icon name="download" />Export</h1>
+      <RouterLink class="icon-btn" :to="{ name: 'backup' }" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
+      <h1><Icon name="download" />{{ t('title.export') }}</h1>
     </header>
-    <nav class="steps" aria-label="Steps">
+    <nav class="steps" :aria-label="t('common.steps')">
       <span v-for="(icon, i) in steps" :key="i" :class="{ now: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined">
         <Icon :name="step > i + 1 ? 'check' : icon" />{{ i + 1 }}
       </span>
     </nav>
     <form v-if="!file" @submit.prevent="create">
       <div class="field">
-        <label for="p1"><Icon name="lock" />Passphrase</label>
+        <label for="p1"><Icon name="lock" />{{ t('backup.passphrase') }}</label>
         <input id="p1" v-model="passphrase" type="password" autocomplete="new-password" required />
       </div>
-      <div :class="['strength', `s${level}`]" role="img" :aria-label="`Strength ${level} of 4`"><span /><span /><span /><span /></div>
+      <div :class="['strength', `s${level}`]" role="img" :aria-label="t('backup.strength', { level })"><span /><span /><span /><span /></div>
       <div class="field">
-        <label for="p2"><Icon name="check" />Passphrase</label>
-        <input id="p2" v-model="repeat" type="password" autocomplete="new-password" aria-label="Repeat passphrase" :aria-invalid="repeat && repeat !== passphrase ? 'true' : undefined" required />
+        <label for="p2"><Icon name="check" />{{ t('backup.passphrase') }}</label>
+        <input id="p2" v-model="repeat" type="password" autocomplete="new-password" :aria-label="t('backup.repeat')" :aria-invalid="repeat && repeat !== passphrase ? 'true' : undefined" required />
       </div>
-      <p class="note"><Icon name="warn" />Without this passphrase the backup can't be restored</p>
+      <p class="note"><Icon name="warn" />{{ t('backup.warning') }}</p>
       <p class="error" role="alert">{{ error }}</p>
-      <div class="actions"><button class="btn block" :disabled="busy || !ready">Next<Icon name="next" /></button></div>
+      <div class="actions"><button class="btn block" :disabled="busy || !ready">{{ t('common.next') }}<Icon name="next" /></button></div>
     </form>
     <template v-else>
       <div class="done-mark"><Icon name="check" size="xl" /></div>
@@ -73,7 +74,7 @@ onBeforeUnmount(() => {
         <span class="ico on"><Icon name="file" /></span>
         <span class="name">{{ file.name }}<small>{{ size(file.blob.size) }}</small></span>
       </section>
-      <div class="actions"><a class="btn block" :href="file.url" :download="file.name"><Icon name="download" />Download</a></div>
+      <div class="actions"><a class="btn block" :href="file.url" :download="file.name"><Icon name="download" />{{ t('backup.download') }}</a></div>
     </template>
   </main>
 </template>

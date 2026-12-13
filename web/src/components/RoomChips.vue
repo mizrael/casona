@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Room } from '../api/client'
+import { t } from '../i18n'
 import { roomIcon } from '../rooms'
 import Icon from './Icon.vue'
 
@@ -8,7 +9,7 @@ const emit = defineEmits<{ 'update:modelValue': [number | null]; new: [] }>()
 </script>
 
 <template>
-  <div class="chipset" role="group" :aria-label="label ?? 'Room'">
+  <div class="chipset" role="group" :aria-label="label ?? t('common.room')">
     <button
       v-for="r in rooms"
       :key="r.id"
@@ -18,6 +19,6 @@ const emit = defineEmits<{ 'update:modelValue': [number | null]; new: [] }>()
     >
       <Icon :name="roomIcon(r)" />{{ r.name }}
     </button>
-    <button class="new" type="button" aria-label="New room" @click="emit('new')"><Icon name="plus" /></button>
+    <button class="new" type="button" :aria-label="t('title.newRoom')" @click="emit('new')"><Icon name="plus" /></button>
   </div>
 </template>

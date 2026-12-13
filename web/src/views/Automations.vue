@@ -6,6 +6,7 @@ import { fromBody, nameFromId, type Draft } from '../automation'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import Toggle from '../components/Toggle.vue'
+import { t } from '../i18n'
 import type { IconName } from '../icons'
 
 const list = ref<StoredAutomation[]>([])
@@ -52,9 +53,9 @@ async function remove(id: string) {
 
 <template>
   <main class="app">
-    <header class="top"><h1>Automations</h1></header>
+    <header class="top"><h1>{{ t('nav.automations') }}</h1></header>
     <p class="error" role="alert">{{ error }}</p>
-    <div v-if="loaded && list.length === 0" class="empty" role="img" aria-label="No automations"><Icon name="zap" /></div>
+    <div v-if="loaded && list.length === 0" class="empty" role="img" :aria-label="t('automation.empty')"><Icon name="zap" /></div>
     <div class="grid">
       <div v-for="a in list" :key="a.id" class="card row">
         <component :is="fromBody(a.id, a) ? RouterLink : 'span'" :to="{ name: 'automation', params: { id: a.id } }" class="link">
@@ -68,10 +69,10 @@ async function remove(id: string) {
             </span>
           </span>
         </component>
-        <ConfirmButton v-if="!fromBody(a.id, a)" :label="`Delete ${nameFromId(a.id)}`" confirm="Delete" @confirm="remove(a.id)" />
+        <ConfirmButton v-if="!fromBody(a.id, a)" :label="t('common.deleteName', { name: nameFromId(a.id) })" :confirm="t('common.delete')" @confirm="remove(a.id)" />
         <Toggle :on="a.enabled ?? true" :label="nameFromId(a.id)" @toggle="toggle(a)" />
       </div>
     </div>
-    <RouterLink class="btn fab" :to="{ name: 'automation-new' }" aria-label="New automation"><Icon name="plus" size="lg" /></RouterLink>
+    <RouterLink class="btn fab" :to="{ name: 'automation-new' }" :aria-label="t('title.newAutomation')"><Icon name="plus" size="lg" /></RouterLink>
   </main>
 </template>

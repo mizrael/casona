@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { api, type LogEntry, type LogLevel, type Reason } from './api/client'
+import { locale, t, type Key } from './i18n'
 import type { IconName } from './icons'
 import { pluginTitle } from './integrations'
 import { live } from './live'
@@ -32,15 +33,15 @@ export function useLogs(query: () => LogQuery) {
   return { logs, loaded }
 }
 
-export const REASON_LABEL: Record<Reason, string> = {
-  normal_stop: 'Normal stop',
-  crash: 'Crash',
-  connection_lost: 'Connection lost',
-  wrong_credentials: 'Wrong credentials',
-  rate_limited: 'Rate limited',
-  unsupported: 'Not supported',
-  timeout: 'Timeout',
-  other: 'Other',
+export const REASON_LABEL: Record<Reason, Key> = {
+  normal_stop: 'logs.normalStop',
+  crash: 'logs.crash',
+  connection_lost: 'logs.connectionLost',
+  wrong_credentials: 'logs.wrongCredentials',
+  rate_limited: 'logs.rateLimited',
+  unsupported: 'logs.unsupported',
+  timeout: 'logs.timeout',
+  other: 'common.other',
 }
 
 export interface Field {
@@ -81,17 +82,17 @@ export function fields(entry: LogEntry): Field[] {
   const out: Field[] = [
     {
       icon: 'plug',
-      label: 'Integration',
+      label: t('logs.integration'),
       value: entry.version ? `${pluginTitle(entry.plugin)} · v${entry.version}` : pluginTitle(entry.plugin),
     },
   ]
-  if (entry.entry_name) out.push({ icon: 'user', label: 'Account', value: entry.entry_name })
-  if (entry.device_name) out.push({ icon: 'cpu', label: 'Device', value: entry.device_name })
+  if (entry.entry_name) out.push({ icon: 'user', label: t('logs.account'), value: entry.entry_name })
+  if (entry.device_name) out.push({ icon: 'cpu', label: t('logs.device'), value: entry.device_name })
   const cmd = command(details)
-  if (cmd) out.push({ icon: 'zap', label: 'Command', value: cmd, code: true })
-  if (entry.reason) out.push({ icon: 'shield', label: 'Reason', value: REASON_LABEL[entry.reason] })
-  if (entry.code) out.push({ icon: 'key', label: 'Code', value: entry.code, code: true })
-  if (typeof details.uptime_s === 'number') out.push({ icon: 'clock', label: 'Uptime', value: uptime(details.uptime_s) })
+  if (cmd) out.push({ icon: 'zap', label: t('logs.command'), value: cmd, code: true })
+  if (entry.reason) out.push({ icon: 'shield', label: t('logs.reason'), value: t(REASON_LABEL[entry.reason]) })
+  if (entry.code) out.push({ icon: 'key', label: t('logs.code'), value: entry.code, code: true })
+  if (typeof details.uptime_s === 'number') out.push({ icon: 'clock', label: t('logs.uptime'), value: uptime(details.uptime_s) })
   return out
 }
 
@@ -106,7 +107,7 @@ export function bytes(text: string): number {
 
 export function detailTime(ms: number, now = new Date()): string {
   const at = new Date(ms)
-  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  if (at.toDateString() === now.toDateString()) return `Today ${time}`
-  return `${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`
+  const time = at.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  if (at.toDateString() === now.toDateString()) return t('common.today', { time })
+  return `${at.toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })} ${time}`
 }

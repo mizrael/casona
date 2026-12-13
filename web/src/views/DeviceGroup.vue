@@ -5,6 +5,7 @@ import { api, errorText } from '../api/client'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
+import { t } from '../i18n'
 import { useInventory } from '../inventory'
 import { deviceEntities, entityIcon } from '../kinds'
 import { layout } from '../layout'
@@ -43,7 +44,7 @@ async function remove() {
 <template>
   <main class="app narrow">
     <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'devices' }" aria-label="Back"><Icon name="back" /></RouterLink>
+      <RouterLink class="icon-btn" :to="{ name: 'devices' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1 v-if="entry">
         <span :class="['mono', entry.plugin]" aria-hidden="true">{{ entry.plugin.charAt(0).toUpperCase() }}</span>{{ entry.title }}
       </h1>
@@ -58,10 +59,10 @@ async function remove() {
         <StatusDot :health="r.device.available ? 'ok' : 'bad'" />
       </RouterLink>
     </section>
-    <div v-else-if="loaded && entry" class="empty small" role="img" aria-label="No devices"><Icon name="cpu" /></div>
+    <div v-else-if="loaded && entry" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
     <p class="error" role="alert">{{ error }}</p>
     <div v-if="entry" class="center remove">
-      <ConfirmButton big label="Remove" :confirm="`Remove ${entry.title}`" @confirm="remove" />
+      <ConfirmButton big :label="t('common.remove')" :confirm="t('common.removeName', { name: entry.title })" @confirm="remove" />
     </div>
   </main>
 </template>

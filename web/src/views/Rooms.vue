@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { api, errorText } from '../api/client'
 import Icon from '../components/Icon.vue'
 import SettingsHeader from '../components/SettingsHeader.vue'
+import { t } from '../i18n'
 import { layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { roomIcon } from '../rooms'
@@ -37,13 +38,13 @@ async function move(index: number, by: number) {
         <RouterLink :to="{ name: 'room-edit', params: { id: r.id } }">
           <span class="ico"><Icon :name="roomIcon(r)" /></span>
           <span class="name">{{ r.name }}</span>
-          <span class="pill" :aria-label="`${counts.get(r.id) ?? 0} devices`"><Icon name="devices" />{{ counts.get(r.id) ?? 0 }}</span>
+          <span class="pill" :aria-label="t((counts.get(r.id) ?? 0) === 1 ? 'rooms.devices.one' : 'rooms.devices.other', { n: counts.get(r.id) ?? 0 })"><Icon name="devices" />{{ counts.get(r.id) ?? 0 }}</span>
         </RouterLink>
-        <button class="icon-btn" type="button" :aria-label="`Move ${r.name} up`" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
-        <button class="icon-btn" type="button" :aria-label="`Move ${r.name} down`" :disabled="i === layout.rooms.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
+        <button class="icon-btn" type="button" :aria-label="t('rooms.moveUp', { name: r.name })" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
+        <button class="icon-btn" type="button" :aria-label="t('rooms.moveDown', { name: r.name })" :disabled="i === layout.rooms.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
       </div>
     </section>
-    <div v-else-if="layout.loaded" class="empty" role="img" aria-label="No rooms"><Icon name="house" /></div>
-    <RouterLink class="btn fab" :to="{ name: 'room-new' }" aria-label="New room"><Icon name="plus" size="lg" /></RouterLink>
+    <div v-else-if="layout.loaded" class="empty" role="img" :aria-label="t('rooms.empty')"><Icon name="house" /></div>
+    <RouterLink class="btn fab" :to="{ name: 'room-new' }" :aria-label="t('title.newRoom')"><Icon name="plus" size="lg" /></RouterLink>
   </main>
 </template>
