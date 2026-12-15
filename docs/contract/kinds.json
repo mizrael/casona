@@ -183,5 +183,96 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema"
       }
     }
+  },
+  "media_player": {
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Nullable_MediaPlayerState",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MediaPlayerState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "$defs": {
+        "MediaPlayerState": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "$ref": "#/$defs/Playback"
+            },
+            "volume": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "volume"
+          ]
+        },
+        "Playback": {
+          "type": "string",
+          "enum": [
+            "playing",
+            "idle"
+          ]
+        }
+      }
+    },
+    "commands": {
+      "play": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "title": "Play",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "stop": {
+        "type": "object",
+        "additionalProperties": false,
+        "title": "NoData",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "set_volume": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "volume": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "volume"
+        ],
+        "title": "SetVolume",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    }
   }
 }

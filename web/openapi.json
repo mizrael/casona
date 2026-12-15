@@ -2109,6 +2109,15 @@
           "name": {
             "type": "string"
           },
+          "sources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "state": {},
           "unit": {
             "type": [
@@ -2394,7 +2403,8 @@
           "switch",
           "thermostat",
           "camera",
-          "button"
+          "button",
+          "media_player"
         ]
       },
       "Lang": {

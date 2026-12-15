@@ -14,6 +14,7 @@ pub enum Kind {
     Thermostat,
     Camera,
     Button,
+    MediaPlayer,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -47,6 +48,8 @@ pub struct Entity {
     pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Vec<ThermostatMode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<String>>,
     pub available: bool,
 }
 

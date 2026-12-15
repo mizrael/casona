@@ -14,7 +14,7 @@ import { roomIcon, roomOf } from '../rooms'
 import { isAdmin } from '../session'
 import { usePageTitle } from '../title'
 
-const CONTROLS = ['thermostat', 'switch', 'camera', 'button']
+const CONTROLS = ['thermostat', 'switch', 'camera', 'button', 'media_player']
 
 const route = useRoute()
 const router = useRouter()
@@ -56,7 +56,7 @@ function back() {
 </script>
 
 <template>
-  <main class="app narrow">
+  <main class="app" :class="{ narrow: selected?.kind !== 'media_player' }">
     <header class="top">
       <button class="icon-btn" type="button" :aria-label="t('common.back')" @click="back"><Icon name="back" /></button>
       <h1>

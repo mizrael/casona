@@ -9,6 +9,7 @@ import type { IconName } from '../icons'
 import CameraView from './CameraView.vue'
 import Chart from './Chart.vue'
 import Icon from './Icon.vue'
+import MediaPlayer from './MediaPlayer.vue'
 import Thermostat from './Thermostat.vue'
 import Timeline from './Timeline.vue'
 
@@ -48,6 +49,7 @@ async function run(name: string) {
 <template>
   <div :class="{ 'off-line': !entity.available }">
     <Thermostat v-if="control && entity.kind === 'thermostat'" :entity="entity" />
+    <MediaPlayer v-else-if="control && entity.kind === 'media_player'" :entity="entity" />
     <section v-else-if="control && entity.kind === 'switch'" class="card hero" :aria-label="entity.name">
       <button
         class="power"

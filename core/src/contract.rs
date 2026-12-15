@@ -8,6 +8,8 @@ use utoipa::ToSchema;
 
 use crate::model::Kind;
 
+pub(crate) const MAX_TEXT: usize = 256;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -145,6 +147,9 @@ pub struct EntityInfo {
     #[serde(default)]
     #[schemars(length(min = 1, max = 4), extend("uniqueItems" = true))]
     pub modes: Option<Vec<ThermostatMode>>,
+    #[serde(default)]
+    #[schemars(length(max = 8), extend("uniqueItems" = true))]
+    pub sources: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -243,6 +248,25 @@ pub fn valid_modes(kind: Kind, modes: Option<&[ThermostatMode]>) -> bool {
         && modes.iter().enumerate().all(|(i, m)| !modes[..i].contains(m))
 }
 
+pub fn valid_sources(kind: Kind, sources: Option<&[String]>) -> bool {
+    let Some(sources) = sources else {
+        return kind != Kind::MediaPlayer;
+    };
+    kind == Kind::MediaPlayer
+        && sources.len() <= 8
+        && sources
+            .iter()
+            .enumerate()
+            .all(|(i, s)| !s.trim().is_empty() && s.len() <= MAX_TEXT && !sources[..i].contains(s))
+}
+
+pub fn check_source(sources: &[String], data: &Value) -> Result<(), String> {
+    if sources.is_empty() || data["source"].as_str().is_some_and(|s| !sources.iter().any(|v| v == s)) {
+        return Err("station not available".into());
+    }
+    Ok(())
+}
+
 pub fn check_supported(modes: Option<&[ThermostatMode]>, name: &str, data: &Value) -> Result<(), String> {
     let Some(modes) = modes else {
         return Ok(());
@@ -289,6 +313,38 @@ pub struct SetMode {
     pub mode: ThermostatMode,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Playback {
+    Playing,
+    Idle,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaPlayerState {
+    pub status: Playback,
+    #[schemars(range(max = 100))]
+    pub volume: u8,
+    pub source: Option<String>,
+    pub title: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Play {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(length(min = 1))]
+    pub source: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetVolume {
+    #[schemars(range(max = 100))]
+    pub volume: u8,
+}
+
 impl Reply {
     pub fn error(message: impl Into<String>) -> Reply {
         Reply::Error {
@@ -309,15 +365,24 @@ pub fn valid_state(kind: Kind, state: &Value) -> bool {
         Kind::Sensor => fits::<Option<f64>>(state),
         Kind::Binary | Kind::Switch => fits::<Option<bool>>(state),
         Kind::Thermostat => state.is_null() || fits::<ThermostatState>(state),
+        Kind::MediaPlayer => {
+            state.is_null() || state.is_object() && MediaPlayerState::deserialize(state).is_ok_and(|s| s.volume <= 100)
+        }
         Kind::Camera | Kind::Button => state.is_null(),
     }
 }
 
 pub fn check_command(kind: Kind, name: &str, data: &Value) -> Result<(), String> {
     let ok = match (kind, name) {
+        (Kind::MediaPlayer, _) if !data.is_object() => false,
         (Kind::Switch, "turn_on" | "turn_off") | (Kind::Button, "press") => fits::<NoData>(data),
         (Kind::Thermostat, "set_setpoints") => fits::<SetSetpoints>(data),
         (Kind::Thermostat, "set_mode") => fits::<SetMode>(data),
+        (Kind::MediaPlayer, "play") => {
+            Play::deserialize(data).is_ok_and(|p| data.get("source").is_none() || !p.source.trim().is_empty())
+        }
+        (Kind::MediaPlayer, "stop") => fits::<NoData>(data),
+        (Kind::MediaPlayer, "set_volume") => SetVolume::deserialize(data).is_ok_and(|v| v.volume <= 100),
         _ => return Err(format!("unknown command {name}")),
     };
     if ok {
@@ -356,6 +421,15 @@ fn kinds() -> Value {
     );
     add(Kind::Camera, schema_for!(()), vec![]);
     add(Kind::Button, schema_for!(()), vec![("press", schema_for!(NoData))]);
+    add(
+        Kind::MediaPlayer,
+        schema_for!(Option<MediaPlayerState>),
+        vec![
+            ("play", schema_for!(Play)),
+            ("stop", schema_for!(NoData)),
+            ("set_volume", schema_for!(SetVolume)),
+        ],
+    );
     Value::Object(out)
 }
 
@@ -425,6 +499,46 @@ mod tests {
         assert!(check_command(Kind::Switch, "press", &json!({})).is_err());
         assert!(check_command(Kind::Thermostat, "set_setpoints", &json!({"heat": 20})).is_ok());
         assert!(check_command(Kind::Sensor, "turn_on", &json!({})).is_err());
+    }
+
+    #[test]
+    fn only_players_declare_saved_stations() {
+        let player = Kind::MediaPlayer;
+        assert!(valid_sources(player, Some(&[])));
+        assert!(!valid_sources(player, None));
+        assert!(!valid_sources(Kind::Switch, Some(&[])));
+        let mut stations: Vec<_> = (0..8).map(|i| i.to_string()).collect();
+        assert!(valid_sources(player, Some(&stations)));
+        assert!(check_source(&stations, &json!({})).is_ok());
+        assert!(check_source(&stations, &json!({"source":"0"})).is_ok());
+        stations.push("8".into());
+        assert!(!valid_sources(player, Some(&stations)));
+        assert!(!valid_sources(player, Some(&["Jazz".into(), "Jazz".into()])));
+        assert!(!valid_sources(player, Some(&[" ".into()])));
+        assert!(!valid_sources(player, Some(&["é".repeat(129)])));
+    }
+
+    #[test]
+    fn radio_commands_and_state_use_integer_percentages() {
+        let player = Kind::MediaPlayer;
+        for volume in [json!(0), json!(100), json!(-1), json!(101), json!(1.5), json!("20")] {
+            let valid = volume.as_u64().is_some_and(|v| v <= 100);
+            assert_eq!(valid_state(player, &json!({"status":"playing","volume":volume})), valid);
+            assert_eq!(
+                check_command(player, "set_volume", &json!({"volume":volume})).is_ok(),
+                valid
+            );
+        }
+        assert!(!valid_state(player, &json!({"status":"paused","volume":10})));
+        assert!(!valid_state(player, &json!(["playing", 10, null, null])));
+        assert!(check_command(player, "play", &json!(["Jazz"])).is_err());
+        assert!(check_command(player, "stop", &json!([])).is_err());
+        assert!(check_command(player, "set_volume", &json!([40])).is_err());
+        assert!(check_command(player, "play", &json!({})).is_ok());
+        assert!(check_command(player, "play", &json!({"source":"Jazz"})).is_ok());
+        assert!(check_command(player, "play", &json!({"source":null})).is_err());
+        assert!(check_command(player, "play", &json!({"url":"not a station"})).is_err());
+        assert!(check_command(player, "stop", &json!({"source":"Jazz"})).is_err());
     }
 
     #[test]

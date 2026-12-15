@@ -9,8 +9,9 @@ use utoipa::ToSchema;
 
 use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
-    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, Manifest, Reason, Reply,
-    SetupRequest, StartRequest, StateMessage, StopRequest, check_command, check_supported, valid_modes, valid_state,
+    CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, MAX_TEXT, Manifest, Reason,
+    Reply, SetupRequest, StartRequest, StateMessage, StopRequest, check_command, check_source, check_supported,
+    valid_modes, valid_sources, valid_state,
 };
 use crate::entries::{Entries, Entry};
 use crate::logs::{Log, Logs, PluginStatus, WITHHELD, clean};
@@ -29,7 +30,6 @@ const MAX_ENTRY_DATA: usize = 64 * 1024;
 const MAX_BUFFERED: usize = 4096;
 const MAX_DEVICES: usize = 1024;
 const MAX_ENTITIES: usize = 256;
-const MAX_TEXT: usize = 256;
 const MAX_LOG_PAYLOAD: usize = 6 * 1024;
 const RESERVED_PLUGINS: [&str; 7] = ["core", "state", "device", "command", "plugin", "user", "discovery"];
 
@@ -919,6 +919,7 @@ impl Actor {
                     e.name.len() <= MAX_TEXT
                         && e.unit.as_ref().is_none_or(|u| u.len() <= 32)
                         && valid_modes(e.kind, e.modes.as_deref())
+                        && valid_sources(e.kind, e.sources.as_deref())
                 });
             if info.key.is_empty() || info.key.len() > 128 || !text_ok {
                 tracing::warn!(plugin, "invalid device, devices rejected");
@@ -957,6 +958,7 @@ impl Actor {
                     state: Value::Null,
                     unit: e.unit,
                     modes: e.modes,
+                    sources: e.sources,
                     available: false,
                 })
                 .collect();
@@ -1282,21 +1284,22 @@ impl Actor {
             return;
         }
         let target = self.hub.read(|s| {
-            s.entities.get(&entity).and_then(|e| {
-                s.devices
-                    .get(&e.device)
-                    .map(|d| (e.kind, e.key.clone(), e.modes.clone(), d.clone()))
-            })
+            let e = s.entities.get(&entity).ok_or("unknown entity")?;
+            let device = s.devices.get(&e.device).ok_or("unknown device")?;
+            check_command(e.kind, &name, &data)?;
+            check_supported(e.modes.as_deref(), &name, &data)?;
+            if name == "play" {
+                check_source(e.sources.as_deref().unwrap_or_default(), &data)?;
+            }
+            Ok((e.key.clone(), device.clone()))
         });
-        let Some((kind, key, modes, device)) = target else {
-            let _ = reply.send(Err(RequestError::Invalid("unknown entity".into())));
-            return;
+        let (key, device) = match target {
+            Ok(target) => target,
+            Err(error) => {
+                let _ = reply.send(Err(RequestError::Invalid(error)));
+                return;
+            }
         };
-        if let Err(e) = check_command(kind, &name, &data).and_then(|()| check_supported(modes.as_deref(), &name, &data))
-        {
-            let _ = reply.send(Err(RequestError::Invalid(e)));
-            return;
-        }
         let ready = self.plugin_up(&device.plugin)
             && self
                 .entries
@@ -1854,6 +1857,33 @@ mod tests {
             .command(relay, "press".into(), json!({}), "user:1".into(), None, 0)
             .await;
         assert!(matches!(bad, Err(RequestError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn radio_commands_use_the_latest_saved_stations() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        let id = entity_id(&device_id(&entry.id, "aa"), "radio");
+        for sources in [vec!["Jazz"], vec!["News"], vec![]] {
+            f.send(
+                "hub/plugins/esp/devices",
+                json!({"entry": entry.id, "devices": [{"key":"aa","name":"Clock","entities":[
+                    {"key":"radio","kind":"media_player","name":"Radio","sources":sources}]}]}),
+            )
+            .await;
+            f.settle().await;
+            assert_eq!(f.hub.read(|s| s.entities[&id].sources.clone().unwrap()), sources);
+            let data = match sources.first() {
+                Some(&"Jazz") => json!({"source":"Jazz FM"}),
+                Some(_) => json!({"source":"Jazz"}),
+                None => json!({}),
+            };
+            let refused = f
+                .plugins
+                .command(id.clone(), "play".into(), data, "user:1".into(), None, 0)
+                .await;
+            assert!(matches!(refused, Err(RequestError::Invalid(_))));
+        }
     }
 
     #[tokio::test]

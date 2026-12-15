@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [esphome, resideo, tapo, discovery]
+        plugin: [esphome, mcp, resideo, tapo, discovery]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -134,6 +134,7 @@ jobs:
           persist-credentials: false
       - run: docker build -t casona-core -f core/Dockerfile .
       - run: docker build -t casona-plugin-esphome -f plugins/esphome/Dockerfile plugins
+      - run: docker build -t casona-plugin-mcp -f plugins/mcp/Dockerfile plugins
       - run: docker build -t casona-plugin-resideo -f plugins/resideo/Dockerfile plugins
       - run: docker build -t casona-discovery -f plugins/discovery/Dockerfile plugins
       - run: docker build -t casona-plugin-mysa -f plugins/mysa/Dockerfile plugins

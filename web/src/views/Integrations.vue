@@ -21,7 +21,7 @@ const { plugins, loaded, pluginHealth } = useInventory()
     <div v-if="loaded && plugins.length === 0" class="empty" role="img" :aria-label="t('integrations.empty')"><Icon name="plug" /></div>
     <div class="grid">
       <RouterLink v-for="p in plugins" :key="p.id" class="card row" :to="{ name: 'integration', params: { id: p.id } }">
-        <span :class="['mono', p.id]" aria-hidden="true">{{ p.id.charAt(0).toUpperCase() }}</span>
+        <span :class="['mono', p.id]" aria-hidden="true">{{ pluginTitle(p.id).charAt(0) }}</span>
         <span class="name">{{ pluginTitle(p.id) }}</span>
         <StatusDot :health="pluginHealth(p)" />
         <span class="chev"><Icon name="next" /></span>

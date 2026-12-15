@@ -15,6 +15,7 @@ updates:
       - /plugins
       - /plugins/sdk-python
       - /plugins/esphome
+      - /plugins/mcp
       - /plugins/resideo
       - /plugins/tapo
       - /plugins/discovery
@@ -62,6 +63,7 @@ updates:
     directories:
       - /core
       - /plugins/esphome
+      - /plugins/mcp
       - /plugins/resideo
       - /plugins/tapo
       - /plugins/discovery

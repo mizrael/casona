@@ -474,6 +474,7 @@ mod tests {
             state: json!(20),
             unit: Some("°C".into()),
             modes: None,
+            sources: None,
             available: true,
         };
         (device, entity)

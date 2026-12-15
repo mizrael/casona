@@ -30,7 +30,7 @@ function icon(entry: string) {
     <header class="top">
       <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1>
-        <span :class="['mono', id]" aria-hidden="true">{{ id.charAt(0).toUpperCase() }}</span>{{ pluginTitle(id) }}
+        <span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>{{ pluginTitle(id) }}
         <StatusDot v-if="plugin" :health="pluginHealth(plugin)" />
       </h1>
     </header>

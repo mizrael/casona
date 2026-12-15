@@ -15,6 +15,13 @@ export interface Thermostat {
   unit: string
 }
 
+export interface MediaPlayer {
+  status: 'playing' | 'idle'
+  volume: number
+  source?: string
+  title?: string
+}
+
 export type Setpoint = 'heat' | 'cool'
 
 export function setpointsFor(mode: Mode): Setpoint[] {
@@ -55,6 +62,8 @@ export function entityIcon(e: Entity): IconName {
       return 'video'
     case 'button':
       return 'hand'
+    case 'media_player':
+      return 'music'
   }
 }
 
@@ -83,12 +92,17 @@ export function formatState(e: Entity): string {
       const t = e.state as Thermostat | null
       return t ? `${number(t.current)}°` : '–'
     }
+    case 'media_player': {
+      const player = e.state as MediaPlayer | null
+      if (!player) return '–'
+      return player.status === 'playing' ? (player.source ?? t('radio.playing')) : t('radio.idle')
+    }
     default:
       return ''
   }
 }
 
-const PRIMARY: Kind[] = ['thermostat', 'switch', 'camera', 'button']
+const PRIMARY: Kind[] = ['thermostat', 'switch', 'camera', 'button', 'media_player']
 
 function rank(e: Entity): number {
   const i = PRIMARY.indexOf(e.kind)
