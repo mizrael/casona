@@ -1,0 +1,10 @@
+import asyncio
+import logging
+
+from casona_plugin import run
+
+from casona_mcp.plugin import McpPlugin
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    asyncio.run(run(McpPlugin(), "mcp"))

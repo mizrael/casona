@@ -50,6 +50,7 @@ class Entity:
     name: str
     unit: str | None = None
     modes: list[str] | None = None
+    sources: list[str] | None = None
 
 
 @dataclass

@@ -15,7 +15,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | `stop` | c→p req | `{id, expires, entry}` → `ok` \| `error` |
 | `command` | c→p req | `{id, expires, entry, device, entity, name, data}` → `ok` \| `error` |
 | `entry/update` | p→c req | `{id, expires, entry, data}` → `ok` after the SQLite commit |
-| `devices` | p→c | `{entry, request?, devices: [{key, name, model?, manufacturer?, secrets?, entities: [{key, kind, name, unit?, modes?}]}]}` |
+| `devices` | p→c | `{entry, request?, devices: [{key, name, model?, manufacturer?, secrets?, entities: [{key, kind, name, unit?, modes?, sources?}]}]}` |
 | `state` | p→c | `{entry, device, entity, state, available, request?}` (`device`, `entity` are keys) |
 | `event` | p→c | `{entry, device?, entity?, name, data}` (keys); fired as `<plugin>.<name>`, core adds `device`/`entity` ids to `data` |
 | `log` | p→c | `{level: info\|warning\|error, entry?, device?, message, reason?, code?, details?}`; at most 6 KiB, `entry` must be the plugin's, `device` is a key (see logs.md) |
@@ -37,6 +37,14 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | thermostat | `{current, heat_setpoint?, cool_setpoint?, mode, unit}` | `set_setpoints {heat?, cool?}`, `set_mode {mode}` |
 | camera | null | - |
 | button | null | `press {}` |
+| media_player | `{status: playing \| idle, volume: 0–100, source?, title?}` or null | `play {source?}`, `stop {}`, `set_volume {volume: 0–100}` |
+
+## Neon Clock (`mcp`)
+
+- `sources` is required only for players: 0–8 unique nonblank strings, ≤256 bytes each. Core rejects unlisted stations and play with no stations.
+- The certificate SHA-256 is the device key because the clock's MCP tools don't report a MAC. Compare its first eight digits before pairing. `aiohttp.Fingerprint` checks the full pin on each new HTTPS connection; the plugin never exchanges the physical code.
+- One socket per entry. Poll `list_stations` and `get_status` every 3 s; publish changed metadata before state. `play_radio` takes a decimal index string after rechecking the list, or no argument to resume. The two requests are not atomic.
+- `get_status` names a station only while playing. Retain the last observed source while idle unless the list changes. No source for ambiguous duplicate names. Guard `stop_audio` against casts. `set_volume` rounds to shared levels 1–10; 0 is not mute.
 
 ## Core decisions
 

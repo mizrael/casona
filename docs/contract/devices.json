@@ -98,6 +98,18 @@
           "maxItems": 4,
           "default": null,
           "uniqueItems": true
+        },
+        "sources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "default": null,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -114,7 +126,8 @@
         "switch",
         "thermostat",
         "camera",
-        "button"
+        "button",
+        "media_player"
       ]
     },
     "ThermostatMode": {

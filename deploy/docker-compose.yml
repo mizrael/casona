@@ -79,6 +79,23 @@ services:
     networks: [bus]
     depends_on: [mosquitto]
 
+  mcp:
+    <<: *hardened
+    image: ghcr.io/mizrael/casona-plugin-mcp
+    pull_policy: build
+    build:
+      context: ../plugins
+      dockerfile: mcp/Dockerfile
+    restart: unless-stopped
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: mcp
+    secrets:
+      - source: mqtt_mcp_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
   mysa:
     <<: *hardened
     image: ghcr.io/mizrael/casona-plugin-mysa
@@ -141,6 +158,8 @@ secrets:
     file: ./secrets/mqtt_discovery_password
   mqtt_esphome_password:
     file: ./secrets/mqtt_esphome_password
+  mqtt_mcp_password:
+    file: ./secrets/mqtt_mcp_password
   mqtt_mysa_password:
     file: ./secrets/mqtt_mysa_password
   mqtt_resideo_password:

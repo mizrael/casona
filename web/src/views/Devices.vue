@@ -20,7 +20,7 @@ function icon(entry: string) {
     <div v-if="loaded && entries.length === 0" class="empty" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
     <div class="grid">
       <RouterLink v-for="e in entries" :key="e.id" class="card row" :to="{ name: 'device-group', params: { entry: e.id } }">
-        <span :class="['mono', e.plugin]" aria-hidden="true">{{ e.plugin.charAt(0).toUpperCase() }}</span>
+        <span :class="['mono', e.plugin]" aria-hidden="true">{{ pluginTitle(e.plugin).charAt(0) }}</span>
         <span class="name">{{ e.title }}<small>{{ pluginTitle(e.plugin) }}</small></span>
         <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>
         <StatusDot :health="health(e)" />

@@ -15,6 +15,8 @@ Open https://localhost:8443 and create the admin, or restore a settings backup, 
 
 The built-in plugins and the `discovery` container start with the stack. Found devices show on the Plugins screen; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`. Mysa thermostats are added from the Plugins screen with the Mysa app's email and password. After upgrading, run `./init.sh` again to create users for new built-in plugins, then `docker compose kill -s HUP mosquitto`.
 
+**Neon Clock:** Integrations → Neon Clock → Add. Enter the clock IP and compare the eight fingerprint digits with Settings → TLS on the clock. If they match, open the HTTPS `/agent` link, check the browser certificate against the clock before entering the one-time code from its TLS lock, then paste the agent token into Casona and choose a room. The device page controls saved stations and speaker volume (also used for alarms). If the certificate changes, remove the old entry and pair again.
+
 Approve any other plugin by creating its MQTT user, then start it with its profile:
 
 ```sh

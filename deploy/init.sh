@@ -8,7 +8,7 @@ chmod 700 secrets
 chmod 644 secrets/master_key
 [ -s secrets/go2rtc_password ] || openssl rand -hex 32 > secrets/go2rtc_password
 chmod 644 secrets/go2rtc_password
-for user in core discovery esphome mysa resideo tapo; do
+for user in core discovery esphome mcp mysa resideo tapo; do
   ./mqtt-user.sh "$user"
 done
 case "$(uname -s)" in

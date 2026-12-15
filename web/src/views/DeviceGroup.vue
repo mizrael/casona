@@ -6,6 +6,7 @@ import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { t } from '../i18n'
+import { pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 import { deviceEntities, entityIcon } from '../kinds'
 import { layout } from '../layout'
@@ -46,7 +47,7 @@ async function remove() {
     <header class="top">
       <RouterLink class="icon-btn" :to="{ name: 'devices' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1 v-if="entry">
-        <span :class="['mono', entry.plugin]" aria-hidden="true">{{ entry.plugin.charAt(0).toUpperCase() }}</span>{{ entry.title }}
+        <span :class="['mono', entry.plugin]" aria-hidden="true">{{ pluginTitle(entry.plugin).charAt(0) }}</span>{{ entry.title }}
       </h1>
     </header>
     <RouterLink v-if="problem && entry" class="errbox" role="alert" :to="{ name: 'logs', query: { plugin: entry.plugin } }">

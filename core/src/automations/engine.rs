@@ -453,6 +453,7 @@ mod tests {
             state: json!(20),
             unit: None,
             modes: None,
+            sources: None,
             available: true,
         };
         f.hub

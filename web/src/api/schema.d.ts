@@ -789,6 +789,7 @@ export interface components {
             kind: components["schemas"]["Kind"];
             modes?: components["schemas"]["ThermostatMode"][] | null;
             name: string;
+            sources?: string[] | null;
             state: unknown;
             unit?: string | null;
         };
@@ -861,7 +862,7 @@ export interface components {
             version: string;
         };
         /** @enum {string} */
-        Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button";
+        Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button" | "media_player";
         /** @enum {string} */
         Lang: "en" | "it";
         LastExport: {

@@ -358,6 +358,7 @@ mod tests {
                     state: json!(null),
                     unit: None,
                     modes: None,
+                    sources: None,
                     available: true,
                 },
             );

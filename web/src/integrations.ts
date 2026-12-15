@@ -10,6 +10,7 @@ export const LEVEL_ICON: Record<LogLevel, IconName> = { info: 'info', warning: '
 
 export function pluginTitle(id: string): string {
   if (id === 'esphome') return 'ESPHome'
+  if (id === 'mcp') return 'Neon Clock'
   return id.charAt(0).toUpperCase() + id.slice(1)
 }
 
@@ -27,6 +28,7 @@ export function pluginHealth(plugin: PluginInfo, entries: Health[]): Health {
 export function groupIcon(entities: Entity[]): IconName {
   if (entities.some((e) => e.kind === 'thermostat')) return 'flame'
   if (entities.some((e) => e.kind === 'camera')) return 'video'
+  if (entities.some((e) => e.kind === 'media_player')) return 'music'
   return 'cpu'
 }
 
