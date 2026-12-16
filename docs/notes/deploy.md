@@ -26,7 +26,7 @@
 ## Distribution
 
 - Protect `v*` tags against creation by untrusted actors, updates and deletion. Require approval on the `release` environment and restrict it to protected release tags. Set its `RELEASE_SIGNING_KEY` to a PEM RSA private key. Verify source and notice obligations for redistribution before approving.
-- Choose the version in `core/Cargo.toml` and update `core/Cargo.lock` on main. Release only from a matching protected `vX.Y.Z` tag on main history. PRs, main and nightly CI build and scan without publishing.
+- Choose the version in `core/Cargo.toml` and update `core/Cargo.lock` on main. Release only from a matching protected `vX.Y.Z` tag on main history. Nightly CI, and PRs changing a Dockerfile, `.dockerignore`, `deploy/images`, `ci.yml` or the Grype allowlist, build and scan images without publishing. Main pushes don't build images; a failed or non-merge PR diff builds them.
 - Tag CI skips only the two image build jobs. Approving `release` authorizes both build and publication: one runner builds all nine images once, scans them before GHCR login, then pushes the checked IDs and pins the registry digests. No second approval.
 - The check log records local IDs, detected packages, licenses and FFmpeg build flags. These are evidence, not redistribution clearance. Resolve source and notice requirements before approval.
 - All nine GHCR packages must allow anonymous reads and grant the repository Actions write access. New packages default to private. The anonymous install gate must pass before a GitHub release is published.
