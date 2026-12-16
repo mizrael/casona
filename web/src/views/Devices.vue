@@ -1,31 +1,54 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import DeviceTree from '../components/DeviceTree.vue'
 import Icon from '../components/Icon.vue'
-import StatusDot from '../components/StatusDot.vue'
-import { groupIcon, pluginTitle } from '../integrations'
+import { deviceRows, deviceTree } from '../deviceTree'
 import { t } from '../i18n'
-import { useInventory } from '../inventory'
+import { layout } from '../layout'
 import { live } from '../live'
 
-const { entries, loaded, devicesOf, health } = useInventory()
+const route = useRoute()
+const router = useRouter()
+const rows = computed(() => deviceRows([...live.devices.values()], live.entities.values(), layout.rooms))
+const types = computed(() => [...new Set(rows.value.map((r) => r.type))]
+  .map((value) => ({ value, label: t(value) }))
+  .sort((a, b) => a.label.localeCompare(b.label)))
+const rooms = computed(() => [
+  ...layout.rooms.map((r) => ({ value: String(r.id), label: r.name })),
+  { value: 'none', label: t('rooms.none') },
+])
+const type = computed(() => types.value.find((o) => o.value === route.query.type))
+const room = computed(() => rooms.value.find((o) => o.value === route.query.room))
+const filters = computed(() => [
+  { key: 'type', icon: 'devices', all: t('devices.types'), options: types.value, selected: type.value },
+  { key: 'room', icon: 'house', all: t('devices.rooms'), options: rooms.value, selected: room.value },
+] as const)
+const tree = computed(() => deviceTree(rows.value, type.value?.value, room.value?.value))
 
-function icon(entry: string) {
-  const devices = new Set(devicesOf(entry).map((d) => d.id))
-  return groupIcon([...live.entities.values()].filter((e) => devices.has(e.device)))
+function change(key: string, event: Event) {
+  if (event.target instanceof HTMLSelectElement) {
+    router.replace({ query: { ...route.query, [key]: event.target.value || undefined } })
+  }
 }
 </script>
 
 <template>
-  <main class="app">
-    <header class="top"><h1>{{ t('nav.devices') }}</h1></header>
-    <div v-if="loaded && entries.length === 0" class="empty" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
-    <div class="grid">
-      <RouterLink v-for="e in entries" :key="e.id" class="card row" :to="{ name: 'device-group', params: { entry: e.id } }">
-        <span :class="['mono', e.plugin]" aria-hidden="true">{{ pluginTitle(e.plugin).charAt(0) }}</span>
-        <span class="name">{{ e.title }}<small>{{ pluginTitle(e.plugin) }}</small></span>
-        <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>
-        <StatusDot :health="health(e)" />
-        <span class="chev"><Icon name="next" /></span>
-      </RouterLink>
+  <main class="app narrow">
+    <header class="top">
+      <h1>{{ t('nav.devices') }}<span v-if="type || room" class="pill" aria-live="polite">{{ tree.count }}</span></h1>
+      <button v-if="type || room" class="icon-btn" :aria-label="t('devices.reset')" @click="router.replace({ query: {} })"><Icon name="x" /></button>
+    </header>
+    <div class="device-filters">
+      <label v-for="f in filters" :key="f.key" :class="{ active: f.selected }">
+        <Icon :name="f.icon" /><span>{{ f.selected?.label ?? f.all }}</span><Icon name="down" />
+        <select :aria-label="f.all" :value="f.selected?.value ?? ''" @change="change(f.key, $event)">
+          <option value="">{{ f.all }}</option>
+          <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+      </label>
     </div>
+    <section v-if="tree.count" class="card device-list"><DeviceTree :branches="tree.branches" details /></section>
+    <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="search" /></div>
   </main>
 </template>

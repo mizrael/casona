@@ -20,6 +20,7 @@ export interface Device {
   entities: Entity[]
   model?: string
   manufacturer?: string
+  parent?: string
   secrets?: JsonObject
 }
 

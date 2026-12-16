@@ -25,13 +25,29 @@ const KIND_LABELS: Record<Kind, Key> = {
   media_player: 'device.player',
 }
 
-export function displayType(type: Device['display_type'], first?: Entity): string {
-  return type ? t(DISPLAY_TYPES[type]) : first ? t(KIND_LABELS[first.kind]) : ''
+type Appearance = Partial<Pick<Device, 'display_type' | 'icon' | 'plugin' | 'model'>>
+
+export function deviceType(device: Appearance, first?: Entity): Key | undefined {
+  if (device.display_type) return DISPLAY_TYPES[device.display_type]
+  if (device.plugin === 'tapo') {
+    const model = device.model?.split('(')[0].trim().toUpperCase().replace(/^TAPO /, '')
+    if (model === 'H100' || model === 'H200') return 'device.hub'
+    if (model === 'D230' || model === 'D230S1') return 'device.doorbell'
+  }
+  return first && KIND_LABELS[first.kind]
 }
 
-export function deviceIcon(device: Pick<Device, 'display_type' | 'icon'>, first?: Entity): IconName {
+export function displayType(device: Appearance, first?: Entity): string {
+  const label = deviceType(device, first)
+  return label ? t(label) : ''
+}
+
+export function deviceIcon(device: Appearance, first?: Entity): IconName {
   if (device.icon) return device.icon
   if (device.display_type) return device.display_type === 'lamp' ? 'bulb' : 'plug'
+  const type = deviceType(device, first)
+  if (type === 'device.hub') return 'router'
+  if (type === 'device.doorbell') return 'bell'
   return first ? entityIcon(first) : 'cpu'
 }
 

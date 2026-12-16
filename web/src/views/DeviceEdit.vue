@@ -16,7 +16,8 @@ const router = useRouter()
 const id = computed(() => String(route.params.id))
 const device = computed(() => live.devices.get(id.value))
 const first = computed(() => deviceEntities(id.value, live.entities.values())[0])
-const autoType = computed(() => displayType(null, first.value))
+const autoType = computed(() => displayType({ ...device.value, display_type: null }, first.value))
+const appearance = computed(() => ({ ...device.value, ...draft.value }))
 const draft = ref<ReturnType<typeof deviceDraft>>()
 let initial: Device | undefined
 const adding = ref(false)
@@ -74,7 +75,7 @@ async function save() {
     <header class="top">
       <button class="icon-btn" type="button" :disabled="busy" :aria-label="t('common.close')" @click="adding ? adding = false : close()"><Icon name="x" /></button>
       <h1>{{ t(adding ? 'title.newRoom' : 'title.editDevice') }}</h1>
-      <span v-if="draft && device && !adding" class="ico on device-preview"><Icon :name="deviceIcon(draft, first)" /></span>
+      <span v-if="draft && device && !adding" class="ico on device-preview"><Icon :name="deviceIcon(appearance, first)" /></span>
     </header>
     <RoomForm v-if="adding" @saved="added" />
     <form v-else-if="device && draft" @submit.prevent="save">
@@ -97,7 +98,7 @@ async function save() {
         <span class="field-label"><Icon name="star" />{{ t('common.icon') }}</span>
         <div class="icongrid device-icons" role="group" :aria-label="t('common.icon')">
           <button type="button" :aria-pressed="draft.icon === null" @click="draft.icon = null">
-            <Icon :name="deviceIcon({ display_type: draft.display_type }, first)" size="lg" />{{ t('modes.auto') }}
+            <Icon :name="deviceIcon({ ...appearance, icon: null }, first)" size="lg" />{{ t('modes.auto') }}
           </button>
           <button v-for="(label, icon) in DEVICE_ICONS" :key="icon" type="button" :aria-label="t(label)" :aria-pressed="draft.icon === icon" @click="draft.icon = icon">
             <Icon :name="icon" size="lg" />

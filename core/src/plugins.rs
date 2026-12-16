@@ -1001,6 +1001,21 @@ impl Actor {
             tracing::warn!(plugin, "too many devices, devices rejected");
             return;
         }
+        let roots: HashSet<_> = msg
+            .devices
+            .iter()
+            .filter(|d| d.parent.is_none())
+            .map(|d| d.key.as_str())
+            .collect();
+        if msg
+            .devices
+            .iter()
+            .filter_map(|d| d.parent.as_deref())
+            .any(|key| !roots.contains(key))
+        {
+            tracing::warn!(plugin, "invalid device parent, devices rejected");
+            return;
+        }
         for info in msg.devices {
             let text_ok = info.name.len() <= MAX_TEXT
                 && info.model.as_ref().is_none_or(|m| m.len() <= MAX_TEXT)
@@ -1077,6 +1092,7 @@ impl Actor {
                     icon: None,
                     model: info.model,
                     manufacturer: info.manufacturer,
+                    parent: info.parent.map(|key| device_id(&msg.entry, &key)),
                     available: true,
                 },
                 entities,
@@ -1986,6 +2002,26 @@ mod tests {
                 .command(id.clone(), "play".into(), data, "user:1".into(), None, 0)
                 .await;
             assert!(matches!(refused, Err(RequestError::Invalid(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn device_parents_must_be_roots_in_the_same_inventory() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        let child = device_id(&entry.id, "child");
+        let root = device_id(&entry.id, "root");
+        for parent in ["root", "missing", "child"] {
+            f.send(
+                "hub/plugins/esp/devices",
+                json!({"entry": entry.id, "devices": [
+                    {"key": "child", "name": "Child", "parent": parent, "entities": []},
+                    {"key": "root", "name": "Hub", "entities": []}
+                ]}),
+            )
+            .await;
+            f.settle().await;
+            assert!(f.hub.read(|s| s.devices[&child].parent.as_ref() == Some(&root)));
         }
     }
 

@@ -132,6 +132,8 @@ pub struct DeviceInfo {
     #[serde(default)]
     pub manufacturer: Option<String>,
     #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
     pub secrets: Option<Value>,
     pub entities: Vec<EntityInfo>,
 }

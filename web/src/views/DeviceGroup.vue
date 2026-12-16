@@ -5,15 +5,14 @@ import { api, errorText } from '../api/client'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
-import { deviceIcon } from '../devices'
+import { deviceRows } from '../deviceTree'
 import { t } from '../i18n'
 import { pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
-import { deviceEntities } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { useLogs } from '../logs'
-import { byName, roomIcon, roomOf } from '../rooms'
+import { roomIcon } from '../rooms'
 import { usePageTitle } from '../title'
 
 const route = useRoute()
@@ -21,14 +20,12 @@ const router = useRouter()
 const id = computed(() => String(route.params.entry))
 const { entries, loaded, devicesOf, health } = useInventory()
 const entry = computed(() => entries.value.find((e) => e.id === id.value))
+const connections = computed(() => entry.value
+  ? { name: 'integration', params: { id: entry.value.plugin }, query: { connections: '1' } }
+  : { name: 'integrations' })
 usePageTitle(() => entry.value?.title)
 const state = computed(() => (entry.value ? health(entry.value) : 'idle'))
-const rows = computed(() =>
-  byName(devicesOf(id.value)).map((d) => {
-    const first = deviceEntities(d.id, live.entities.values())[0]
-    return { device: d, icon: deviceIcon(d, first), room: roomOf(layout.rooms, d) }
-  }),
-)
+const rows = computed(() => deviceRows(devicesOf(id.value), live.entities.values(), layout.rooms))
 const { logs } = useLogs(() => ({ entry: id.value, level: 'error', limit: 1 }))
 const problem = computed(() => (state.value === 'bad' ? logs.value[0] : undefined))
 const error = ref('')
@@ -39,14 +36,14 @@ async function remove() {
     error.value = errorText(e)
     return
   }
-  await router.push({ name: 'devices' })
+  await router.replace(connections.value)
 }
 </script>
 
 <template>
   <main class="app narrow">
     <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'devices' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
+      <RouterLink class="icon-btn" :to="connections" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1 v-if="entry">
         <span :class="['mono', entry.plugin]" aria-hidden="true">{{ pluginTitle(entry.plugin).charAt(0) }}</span>{{ entry.title }}
       </h1>

@@ -315,6 +315,7 @@ mod tests {
                     icon: None,
                     model: None,
                     manufacturer: None,
+                    parent: None,
                     available: true,
                 },
             );

@@ -120,6 +120,7 @@ async fn add_device(hub: &Hub) -> Entity {
         icon: None,
         model: None,
         manufacturer: None,
+        parent: None,
         available: true,
     };
     let entity = Entity {
@@ -2003,6 +2004,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 icon: None,
                 model: None,
                 manufacturer: None,
+                parent: None,
                 available: true,
             },
             entities: vec![Entity {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Device, Entity, Room } from './api/client'
 import { deviceDraft, deviceIcon, devicePatch, displayType } from './devices'
+import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
 import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
@@ -57,8 +58,35 @@ describe('device labels', () => {
     draft.room = null
     expect(devicePatch(original, draft)).toEqual({ display_type: null, room: null, icon: null })
     expect(deviceIcon(draft, dimmer)).toBe('bulb')
-    expect(displayType(draft.display_type, dimmer)).toBe('Dimmer')
+    expect(displayType(draft, dimmer)).toBe('Dimmer')
     expect(deviceIcon(draft)).toBe('cpu')
+  })
+})
+
+describe('device tree', () => {
+  const hub = { ...device('hub', 1), plugin: 'tapo', model: 'H200(EU)' }
+  const bell = { ...device('bell', 2), plugin: 'tapo', parent: hub.id, model: 'D230' }
+  const lamp = { ...device('lamp', null), plugin: 'tapo', display_type: 'lamp', icon: 'moon' } as const
+  const rows = deviceRows([bell, lamp, hub], [
+    entity('hub', 'siren', 'switch', false),
+    entity('bell', 'battery', 'sensor', 75, '%'),
+    entity('lamp', 'power', 'switch', false),
+  ], rooms)
+
+  it('keeps unrelated devices in one account separate and counts only matching children', () => {
+    expect(deviceTree(rows).branches.map((b) => b.root.device.id)).toEqual(['hub', 'lamp'])
+    const result = deviceTree(rows, 'device.doorbell', '2')
+    expect(result.count).toBe(1)
+    expect(result.branches).toMatchObject([{ context: true, root: { icon: 'router' }, children: [{ icon: 'bell' }] }])
+    expect(deviceTree(rows, 'device.doorbell', '1').branches).toEqual([])
+    expect(deviceTree(rows, 'device.hub').branches[0].children).toEqual([])
+    expect(deviceTree(rows, 'device.lamp', 'none').branches[0].root.icon).toBe('moon')
+  })
+
+  it('shows missing or foreign parents as separate roots during live refreshes', () => {
+    const orphan = deviceRows([bell, { ...hub, entry: 'another' }], [], [])
+    expect(deviceTree(orphan).branches).toHaveLength(2)
+    expect(deviceTree(orphan.slice(0, 1)).branches[0].root.device.id).toBe('bell')
   })
 })
 

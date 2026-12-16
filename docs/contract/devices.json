@@ -50,6 +50,13 @@
           ],
           "default": null
         },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "secrets": {
           "default": null
         },

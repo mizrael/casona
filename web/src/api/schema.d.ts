@@ -848,6 +848,7 @@ export interface components {
             manufacturer?: string | null;
             model?: string | null;
             name: string;
+            parent?: string | null;
             plugin: string;
             /** Format: int64 */
             room?: number | null;
