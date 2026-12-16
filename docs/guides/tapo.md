@@ -3,7 +3,8 @@
 Connects TP-Link devices on your network:
 
 - Kasa HS220: power and brightness.
-- Cameras: live view, motion and person events, the privacy switch.
+- Kasa HS103: power only on legacy local models.
+- Compatible cameras such as C100: live view, motion events, person events when available and the privacy switch. [C410 and D230 do not support the local stream](https://www.tp-link.com/us/support/faq/4465/) required for direct setup.
 - Smart plugs and power strips (P100, P105, P110, P110M, P115, P300 and similar): on/off per outlet; power and energy today on models that measure them.
 - Hubs H100 and H200 with their sensors: T310/T315 temperature and humidity, T110 contact, T100 motion, S200B button.
 
@@ -11,27 +12,31 @@ Connects TP-Link devices on your network:
 
 Give each network device a fixed IP address with a DHCP reservation in your router. Casona stores devices by IP.
 
-### Kasa HS220
+### Kasa HS220 and HS103
 
-Use **Tapo** for Kasa too. Older local models need no credentials; keep them on a trusted LAN. If prompted on newer models, use your TP-Link account. Enable Third-Party Compatibility in the app only if your firmware requires it.
+Use **Tapo** for Kasa too. Legacy HS103 and HS220 devices need no credentials; keep them on a trusted LAN. Authenticated HS220 devices use your TP-Link ID.
 
 ### Cameras
 
 Do these in the Tapo app on your phone:
 
-1. Open the camera, then its settings: **Advanced Settings > Camera Account**. Create a camera account (username and password). This is not your TP-Link cloud login.
-2. On newer firmware, turn on **Me > Tapo Lab > Third-Party Compatibility**. Without it the camera may refuse the camera account. Older firmware doesn't have this switch and doesn't need it. Menu names can change between app versions.
+1. In **Home**, tap the camera. In **Live View**, tap the gear at the top right, then **Advanced Settings > Camera Account**.
+2. [Create a camera username and password](https://www.tp-link.com/us/support/faq/2790/). These are separate from your TP-Link ID.
+
 ### Plugs and hubs
 
-Have your TP-Link account email and password at hand (the ones you use in the Tapo app). Pair the hub's sensors in the Tapo app first; Casona picks up sensors you pair later on its own.
+Use the TP-Link ID of the account that added the device. Pair the hub's sensors in the Tapo app first; Casona picks up sensors you pair later on its own.
+
+### Third-Party Compatibility
+
+Some firmware refuses local sign-in unless this is enabled. In Tapo, check **Me > Third-Party Services > Third-Party Compatibility**. In Kasa, check **Me > Settings > Third-Party Compatibility**. [Read TP-Link's security warning](https://www.tp-link.com/us/support/faq/4416/) before enabling it.
 
 ## Add it in Casona
 
 1. If the device shows on the found card at the top of **Integrations**, tap it; its IP is already known. Otherwise go to **Integrations > Tapo > Add**.
-2. **IP address**: the device's IP address, such as `192.168.1.20`, not a name. Tap **Next**. Casona asks the device what it is.
+2. Enter only the **IP address**, such as `192.168.1.20`, and tap **Next**. Casona identifies the device before asking for credentials. No device type is needed.
 3. For a camera:
-   - **Camera account**: the username from the camera steps above.
-   - **Password**: the camera account's password.
+   - **Camera username** and **Camera password**: the local account from the camera steps above.
    - Tap **Next**. Casona checks the camera over ONVIF, asks for its video stream and signs in.
    - Some firmware won't accept the camera account for the privacy switch. Casona then asks for **Tapo cloud password**: enter your TP-Link cloud password and tap **Next**.
 4. For a plug, hub or dimmer that asks for an account: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on firmware whose sign-in needs them.
@@ -92,18 +97,18 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
 |---|---|
 | `Enter the device's IP address, such as 192.168.1.20` | Use the IP address, not a name. |
 | `Camera IP, account and password are required` | Fill in the camera account and password. |
-| `Cannot reach the camera over ONVIF` | Check the IP and that the camera is on the same network as Casona. Turn on Third-Party Compatibility if your firmware has it. |
-| `Sign-in refused: wrong camera account or password` | Use the camera account from **Advanced Settings > Camera Account**, not your TP-Link login. |
+| `Device not identified` | Confirm the IP in the Tapo app and check the device is on Casona's network, then retry. No credentials are needed for this check. |
+| `Cannot reach the camera over ONVIF` | Check the IP and network, then check [Third-Party Compatibility](#third-party-compatibility). |
+| `Camera sign-in refused` | Check the local Camera Account, not the TP-Link ID, for both camera and stream access. |
 | `Cannot reach the camera stream` | The video stream didn't answer. Check the camera is on, then try again. |
-| `Sign-in refused: the stream rejected the camera account` | Check the camera account; if it's right, re-create it in the Tapo app and try again. |
 | `The camera did not report its MAC address` / `The camera has no ONVIF motion events` | This camera model or firmware isn't supported. Update the firmware and try again. |
 | `Cannot sign in to the camera` | The Tapo sign-in (used for the privacy switch) failed for a reason other than a wrong password. Try again. |
 | `No answer` | The checks took longer than 30 seconds. Check the camera is reachable and try again. |
-| `Sign-in refused: wrong Tapo cloud password` | Enter the password of your TP-Link cloud account. |
+| `Tapo cloud sign-in refused` | Check your TP-Link ID password and [Third-Party Compatibility](#third-party-compatibility). |
 | `Cannot reach the camera` (log) | The camera is offline or changed IP. Casona keeps retrying. If the IP changed, set a DHCP reservation and [set it up again](README.md#setting-an-account-up-again). |
 | `Sign-in refused: set the camera up again` (log) | The camera account or cloud password changed. [Set the camera up again](README.md#setting-an-account-up-again). |
 | `The camera rejected the command` | The privacy switch didn't change. Try again; check the camera is online. |
-| `Sign-in refused: wrong TP-Link email or password` | Use the email and password of your TP-Link account (the Tapo app login). |
+| `Hub sign-in refused` / `TP-Link sign-in refused` | Check the owner's email (including capitalization) and [Third-Party Compatibility](#third-party-compatibility). A refusal doesn't prove the password is wrong. |
 | `TP-Link email and password are required` | Fill in both. |
 | `Casona does not support this TP-Link device` | Check the supported models above. The HS220 must report writable brightness. |
 | `Cannot reach the device` | The plug or hub didn't answer. Check it's on and on the same network as Casona. Casona keeps retrying in the background. |

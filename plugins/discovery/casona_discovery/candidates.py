@@ -99,7 +99,7 @@ def from_tplink(address: str, port: int, response: dict[str, Any]) -> dict[str, 
         if not isinstance(result, dict) or result.get("mic_type", result.get("type")) != "IOT.SMARTPLUGSWITCH":
             return None
         model = result.get("model")
-        if not isinstance(model, str) or model.partition("(")[0] != "HS220":
+        if not isinstance(model, str) or model.partition("(")[0] not in ("HS103", "HS220"):
             return None
         return candidate(
             "tplink", address, model, result.get("mac") or result.get("mic_mac"), model=model, vendor="TP-Link"

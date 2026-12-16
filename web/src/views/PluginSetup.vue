@@ -13,6 +13,7 @@ import { deviceEntities, entityIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { byName } from '../rooms'
+import { tapoGuide } from '../tapoSetup'
 import type { IconName } from '../icons'
 
 const PER_SCREEN = 5
@@ -23,6 +24,7 @@ const plugin = computed(() => String(route.params.id))
 const foundId = computed(() => (typeof route.query.found === 'string' ? Number(route.query.found) : null))
 const found = ref<FoundItem | null>(null)
 const schema = ref<Record<string, unknown> | null>(null)
+let initialSchema: Record<string, unknown> | null = null
 const portal = ref<string | null>(null)
 const signIn = ref<string | null>(null)
 const copied = ref(false)
@@ -37,6 +39,11 @@ const error = ref('')
 const title = computed(() => pluginTitle(plugin.value))
 const clock = computed(() => plugin.value === 'mcp')
 const host = ref('')
+const guide = computed(() => plugin.value === 'tapo' && schema.value && !done.value ? tapoGuide(schema.value, error.value) : null)
+const deviceTitle = computed(() => {
+  if (guide.value?.blocked) return 'Tapo C410'
+  return guide.value && typeof schema.value?.title === 'string' ? schema.value.title : title.value
+})
 const token = ref('')
 const fingerprint = ref('')
 const different = ref(false)
@@ -81,7 +88,8 @@ onMounted(async () => {
   const setup = info?.setup ?? null
   portal.value = info?.oauth_portal ?? null
   found.value = list?.data?.find((f) => f.id === foundId.value && f.plugin === plugin.value) ?? null
-  schema.value = setup && found.value ? foundForm(setup, found.value.prefill) : setup
+  initialSchema = setup && found.value ? foundForm(setup, found.value.prefill) : setup
+  schema.value = initialSchema
   if (returned) await submit({})
 })
 
@@ -108,6 +116,7 @@ function clockBack() {
 }
 
 async function submit(data: Record<string, unknown>) {
+  if (guide.value && !flow.value) host.value = found.value?.address ?? String(data.host ?? '')
   busy.value = true
   error.value = ''
   signIn.value = null
@@ -135,7 +144,14 @@ async function submit(data: Record<string, unknown>) {
       tokenStep.value = false
       different.value = true
     }
-    if (result.response.status === 404) flow.value = null
+    if (result.response.status === 404) {
+      if (guide.value && flow.value) {
+        schema.value = initialSchema
+        host.value = ''
+        error.value = t('common.retry')
+      }
+      flow.value = null
+    }
     return
   }
   if (result.data.type === 'redirect') {
@@ -188,7 +204,11 @@ async function finish() {
       <RouterLink v-else-if="!done" class="icon-btn" :to="found ? { name: 'found' } : { name: 'integration', params: { id: plugin } }" :aria-label="t('common.back')">
         <Icon name="back" />
       </RouterLink>
-      <h1><span v-if="done || clock" :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>{{ title }}</h1>
+      <h1 v-if="guide">
+        <span class="mono tapo" aria-hidden="true">{{ deviceTitle.charAt(0) }}</span>
+        <span>{{ deviceTitle }}<small v-if="host && (flow || guide.blocked)" class="setup-host">{{ host }}</small></span>
+      </h1>
+      <h1 v-else><span v-if="done || clock" :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>{{ title }}</h1>
     </header>
     <nav v-if="portal || done || clock" class="steps" :aria-label="t('common.steps')">
       <span v-for="(icon, i) in stepIcons" :key="i" :class="{ now: step === i + 1, done: step > i + 1, bad: clock && (different || error) }" :aria-current="step === i + 1 ? 'step' : undefined">
@@ -235,19 +255,29 @@ async function finish() {
         </div>
         <a class="btn secondary" :href="portal" target="_blank" rel="noopener noreferrer"><Icon name="ext" />{{ t('setup.portal', { name: title }) }}</a>
       </div>
-      <section v-if="found" class="card found-head">
+      <section v-if="found && (!guide || !flow)" class="card found-head">
         <div class="row">
           <span :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>
           <span class="name">{{ found.name }}<small>{{ found.address }}</small></span>
           <span class="pill ok" role="img" :aria-label="t('setup.found')"><Icon name="wifi" /></span>
         </div>
       </section>
-      <div v-else-if="!portal && !clock" class="center setup-mark"><span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span></div>
-      <div v-if="error || different" class="errbox" role="alert">
+      <div v-else-if="!portal && !clock && !guide" class="center setup-mark"><span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span></div>
+      <section v-if="guide && (!found || flow || error)" class="card setup-help" :role="guide.retry || guide.blocked ? 'alert' : 'status'">
+        <h2 :class="{ error: guide.retry }"><Icon :name="guide.retry ? 'warn' : guide.icon" />{{ guide.heading }}</h2>
+        <p>{{ guide.body }}</p>
+        <p v-if="guide.path" class="setup-path">{{ guide.path }}</p>
+        <p v-if="guide.hint">{{ guide.hint }}</p>
+        <a v-if="guide.link" :href="guide.link.href" target="_blank" rel="noopener noreferrer">{{ guide.link.label }}<Icon name="ext" /></a>
+      </section>
+      <div v-if="(error && !guide?.retry && !guide?.blocked) || different" class="errbox" role="alert">
         <Icon name="err" />{{ different ? t('clock.mismatch') : error }}
         <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
       </div>
-      <SchemaForm v-if="!clock" :key="flow ?? 'first'" :schema="schema" :busy="busy" @submit="submit" />
+      <div v-if="guide?.blocked" class="actions">
+        <RouterLink class="btn block" :to="{ name: 'integrations' }">{{ t('tapo.back') }}</RouterLink>
+      </div>
+      <SchemaForm v-else-if="!clock" :key="flow ?? 'first'" :schema="schema" :busy="busy" :labels="guide?.labels" :retry="guide?.retry" @submit="submit" />
       <form v-else-if="!fingerprint" @submit.prevent="submit({ host })">
         <div class="field">
           <label for="ip"><Icon name="wifi" />{{ t('clock.ip') }}</label>

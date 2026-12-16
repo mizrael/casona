@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any
 
+from aiohttp import ClientError
 from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, polls
 from onvif import ONVIFCamera
-from onvif.exceptions import ONVIFAuthError
+from onvif.exceptions import ONVIFAuthError, ONVIFError
 from onvif.util import is_auth_error
 from pytapo import Tapo
+from zeep.exceptions import Error as ZeepError
 
 from casona_tapo import rtsp, tplink
 from casona_tapo.events import MOTION_TOPIC, PEOPLE_TOPIC, Detector, parse
@@ -39,6 +41,7 @@ MANIFEST = {
     "version": version("casona-tapo"),
     "setup": {
         "type": "object",
+        "x-tapo": "host",
         "properties": {"host": {"type": "string", "title": "IP address", "minLength": 1, "maxLength": 64}},
         "required": ["host"],
     },
@@ -51,8 +54,14 @@ MANIFEST = {
 CAMERA_FORM = {
     "type": "object",
     "properties": {
-        "account": {"type": "string", "title": "Camera account", "minLength": 1, "maxLength": 64},
-        "password": {"type": "string", "title": "Password", "format": "password", "minLength": 1, "maxLength": 64},
+        "account": {"type": "string", "title": "Camera username", "minLength": 1, "maxLength": 64},
+        "password": {
+            "type": "string",
+            "title": "Camera password",
+            "format": "password",
+            "minLength": 1,
+            "maxLength": 64,
+        },
     },
     "required": ["account", "password"],
 }
@@ -61,13 +70,20 @@ TPLINK_FORM = {
     "type": "object",
     "properties": {
         "email": {"type": "string", "title": "TP-Link email", "minLength": 3, "maxLength": 128},
-        "password": {"type": "string", "title": "Password", "format": "password", "minLength": 1, "maxLength": 128},
+        "password": {
+            "type": "string",
+            "title": "TP-Link password",
+            "format": "password",
+            "minLength": 1,
+            "maxLength": 128,
+        },
     },
     "required": ["email", "password"],
 }
 
 CLOUD_FORM = {
     "type": "object",
+    "x-tapo": "cloud",
     "properties": {
         "cloud_password": {
             "type": "string",
@@ -117,6 +133,20 @@ def _camera(data: dict[str, Any]) -> ONVIFCamera:
     return ONVIFCamera(data["host"], ONVIF_PORT, data["account"], data["password"], no_cache=True)
 
 
+async def identifies_as_camera(host: str) -> bool:
+    camera = ONVIFCamera(host, ONVIF_PORT, None, None, no_cache=True)
+    try:
+        async with asyncio.timeout(tplink.DISCOVERY_TIMEOUT):
+            service = await camera.create_devicemgmt_service()
+            clock = await service.authless_GetSystemDateAndTime()
+            return getattr(clock, "DateTimeType", None) in ("Manual", "NTP")
+    except (OSError, ClientError, ONVIFError, ZeepError) as error:
+        log.info("setup: ONVIF identification failed (%s)", type(error).__name__)
+        return False
+    finally:
+        await camera.close()
+
+
 async def probe(data: dict[str, Any], subscribe: bool) -> Info:
     camera = _camera(data)
     try:
@@ -124,6 +154,8 @@ async def probe(data: dict[str, Any], subscribe: bool) -> Info:
             await camera.update_xaddrs()
             device = await camera.create_devicemgmt_service()
             info = await device.GetDeviceInformation()
+            if subscribe:
+                tplink.direct_model(getattr(info, "Model", None))
             interfaces = await device.GetNetworkInterfaces()
             events = await camera.create_events_service()
             topics = _topics(await events.GetEventProperties())
@@ -191,7 +223,10 @@ def clean_link(data: Any) -> dict[str, Any]:
         not isinstance(data, dict)
         or data.get("kind") not in ("plug", "hub", "dimmer")
         or not isinstance(data.get("config"), dict)
-        or not (data["config"].get("credentials_hash") or (data["kind"] == "dimmer" and tplink.legacy(data["config"])))
+        or not (
+            data["config"].get("credentials_hash")
+            or (data["kind"] in tplink.LEGACY_MODELS.values() and tplink.legacy(data["config"]))
+        )
     ):
         raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
     return {"kind": data["kind"], "host": clean_host(data), "config": data["config"]}
@@ -377,14 +412,19 @@ class TapoPlugin(Plugin):
         step = context.get("step") if isinstance(context, dict) else None
         if step is None:
             host = clean_host(data)
-            kind = await tplink.detect(host)
-            if kind in (None, "camera"):
-                return Form(schema=CAMERA_FORM, context={"step": "camera", "host": host})
+            kind, model = await tplink.detect(host)
+            if kind is None:
+                if not await identifies_as_camera(host):
+                    raise PluginError("Device not identified", code="unidentified", details={"host": host})
+                kind = "camera"
             if kind == "legacy":
                 return await self._sign_in(host, None)
-            if kind not in ("plug", "hub", "dimmer"):
-                raise PluginError(tplink.UNSUPPORTED, reason="unsupported", code=kind[:31], details={"host": host})
-            return Form(schema=TPLINK_FORM, context={"step": "tplink", "host": host})
+            schema = CAMERA_FORM if kind == "camera" else TPLINK_FORM
+            title = "Kasa" if kind == "dimmer" else "Tapo"
+            return Form(
+                schema={**schema, "x-tapo": kind, "title": f"{title} {model}".strip()},
+                context={"step": "camera" if kind == "camera" else "tplink", "host": host},
+            )
         if step == "tplink":
             return await self._sign_in(context["host"], data)
         if step == "cloud":
@@ -400,7 +440,7 @@ class TapoPlugin(Plugin):
             await login(data)
         except AuthError as error:
             if "cloud_password" in data:
-                raise PluginError("Sign-in refused: wrong Tapo cloud password", **_failure(error, data)) from None
+                raise PluginError("Tapo cloud sign-in refused", **_failure(error, data)) from None
             return Form(schema=CLOUD_FORM, context={**data, "model": model, "step": "cloud"})
         except Exception as error:  # noqa: BLE001
             log.info("setup: camera login failed (%s)", type(error).__name__)
@@ -419,7 +459,7 @@ class TapoPlugin(Plugin):
             log.info("setup: TP-Link sign-in failed (%s)", type(error).__name__)
             failure = tplink.failure(error, host)
             if failure["reason"] == "wrong_credentials":
-                raise PluginError("Sign-in refused: wrong TP-Link email or password", **failure) from None
+                raise PluginError("TP-Link sign-in refused", code=failure["code"], details={"host": host}) from None
             if failure["reason"] == "unsupported":
                 raise PluginError(tplink.UNSUPPORTED, **failure) from None
             raise PluginError("Cannot reach the device", **failure) from None
@@ -433,9 +473,7 @@ class TapoPlugin(Plugin):
         except Exception as error:  # noqa: BLE001
             log.info("setup: ONVIF check failed (%s)", type(error).__name__)
             if refused(error):
-                raise PluginError(
-                    "Sign-in refused: wrong camera account or password", **_failure(error, data)
-                ) from None
+                raise PluginError("Camera sign-in refused", **_failure(error, data)) from None
             raise PluginError("Cannot reach the camera over ONVIF", **_failure(error, data)) from None
         try:
             ok = await rtsp.check(data["host"], data["account"], data["password"])
@@ -444,7 +482,7 @@ class TapoPlugin(Plugin):
             raise PluginError("Cannot reach the camera stream", **_failure(error, data)) from None
         if not ok:
             raise PluginError(
-                "Sign-in refused: the stream rejected the camera account",
+                "Camera sign-in refused",
                 reason="wrong_credentials",
                 code="rtsp_refused",
                 details={"host": data["host"]},
