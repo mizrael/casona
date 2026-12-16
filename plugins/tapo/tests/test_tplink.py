@@ -178,26 +178,28 @@ def plugin():
 
 
 async def test_setup_signs_in_plugs_and_hubs_and_keeps_only_the_hash(plugin, monkeypatch):
-    kinds = {"10.0.0.5": "hub", "10.0.0.6": "SMART.TAPOBULB"}
-
-    async def detect(host):
-        return kinds.get(host)
+    async def discover(host, *, on_discovered_raw, **kwargs):
+        family = "SMART.TAPOHUB" if host == HOST else "SMART.TAPOBULB"
+        result = {"device_type": family, "device_model": "H200(EU)" if host == HOST else "L530"}
+        on_discovered_raw({"discovery_response": {"result": result}})
 
     async def sign_in(host, email, password):
         if password != "right":
             raise AuthenticationError("refused")
-        return "hub", "Tapo H100", {"credentials_hash": "aGFzaA=="}
+        return "hub", "Tapo H200", {"credentials_hash": "aGFzaA=="}
 
-    monkeypatch.setattr(plugin_module.tplink, "detect", detect)
+    monkeypatch.setattr(tplink.Discover, "discover_single", discover)
     monkeypatch.setattr(plugin_module.tplink, "sign_in", sign_in)
     form = await plugin.setup({"host": HOST}, None, "")
-    assert isinstance(form, Form) and form.schema == TPLINK_FORM and "password" not in json.dumps(form.context)
+    assert isinstance(form, Form) and "password" not in json.dumps(form.context)
+    assert form.schema == {**TPLINK_FORM, "x-tapo": "hub", "title": "Tapo H200"}
     with pytest.raises(PluginError) as error:
         await plugin.setup({"email": "me@example.com", "password": "wrong"}, form.context, "")
-    assert str(error.value) == "Sign-in refused: wrong TP-Link email or password"
+    assert str(error.value) == "TP-Link sign-in refused"
+    assert error.value.reason is None and error.value.code == "AuthenticationError"
     done = await plugin.setup({"email": "me@example.com", "password": "right"}, form.context, "")
     assert done == Done(
-        title="Tapo H100", data={"kind": "hub", "host": HOST, "config": {"credentials_hash": "aGFzaA=="}}
+        title="Tapo H200", data={"kind": "hub", "host": HOST, "config": {"credentials_hash": "aGFzaA=="}}
     )
     with pytest.raises(PluginError) as error:
         await plugin.setup({"host": "10.0.0.6"}, None, "")
@@ -237,7 +239,7 @@ async def test_smart_dimmer_power_and_brightness_are_independent(monkeypatch):
 
     monkeypatch.setattr(tplink.Discover, "discover_single", discover)
     form = await plugin.setup({"host": HOST}, None, "")
-    assert form.schema == TPLINK_FORM
+    assert form.schema == {**TPLINK_FORM, "x-tapo": "dimmer", "title": "Kasa HS220"}
     done = await plugin.setup({"email": "test@example.com", "password": "pw"}, form.context, "")
     assert done.data["kind"] == "dimmer" and done.data["config"]["credentials_hash"]
     await plugin.start("e1", done.data, "s1")
@@ -261,7 +263,8 @@ async def test_smart_dimmer_power_and_brightness_are_independent(monkeypatch):
     await plugin.stop("e1")
 
 
-async def test_legacy_dimmer_reconnects_without_credentials(plugin, monkeypatch):
+@pytest.fixture
+def legacy_device(monkeypatch):
     info = {
         "mic_type": "IOT.SMARTPLUGSWITCH",
         "model": "HS220(US)",
@@ -282,6 +285,9 @@ async def test_legacy_dimmer_reconnects_without_credentials(plugin, monkeypatch)
         commands = json.loads(request)
         response = {module: {"err_code": -1} for module in commands}
         if "system" in commands:
+            if "set_relay_state" in commands["system"]:
+                info["relay_state"] = commands["system"]["set_relay_state"]["state"]
+                return {"system": {"set_relay_state": {"err_code": 0}}}
             response["system"] = {"get_sysinfo": dict(info)}
         if "smartlife.iot.dimmer" in commands and "set_dimmer_transition" in commands["smartlife.iot.dimmer"]:
             info["brightness"] = commands["smartlife.iot.dimmer"]["set_dimmer_transition"]["brightness"]
@@ -290,6 +296,10 @@ async def test_legacy_dimmer_reconnects_without_credentials(plugin, monkeypatch)
 
     monkeypatch.setattr(tplink.Discover, "discover_single", discover)
     monkeypatch.setattr(XorTransport, "send", send)
+    return info
+
+
+async def test_legacy_dimmer_reconnects_without_credentials(plugin, legacy_device):
     done = await plugin.setup({"host": HOST}, None, "")
     assert done.title == "Dining lights" and "credentials_hash" not in done.data["config"]
     await plugin.start("e1", done.data, "s1")
@@ -301,3 +311,29 @@ async def test_legacy_dimmer_reconnects_without_credentials(plugin, monkeypatch)
     done.data["config"]["connection_type"]["encryption_type"] = "KLAP"
     with pytest.raises(PluginError, match="set it up again"):
         await plugin.start("e1", done.data, "s3")
+
+
+async def test_hs103_has_only_power_and_checks_model_on_reconnect(plugin, legacy_device):
+    legacy_device.pop("brightness")
+    legacy_device.update(model="HS103(US)", dev_name="Smart Wi-Fi Plug Mini", alias="", relay_state=0)
+    done = await plugin.setup({"host": HOST}, None, "")
+    assert done.title == "Kasa HS103" and done.data["kind"] == "plug"
+    assert "credentials_hash" not in done.data["config"]
+    await plugin.start("e1", done.data, "s1")
+    mac = "aabbccddeeff"
+    assert entities(plugin) == {mac: [("power", "switch", None)]}
+    assert sent(plugin, "state")[-1]["state"] is False
+    with pytest.raises(PluginError, match="Invalid brightness"):
+        await plugin.command("e1", mac, "power", "set_brightness", {"brightness": 60}, "dim")
+    await plugin.command("e1", mac, "power", "turn_on", {}, "c1")
+    assert sent(plugin, "state")[-1]["state"] is True
+    await plugin.stop("e1")
+    await plugin.start("e1", done.data, "s2")
+    assert sent(plugin, "state")[-1]["state"] is True
+    await plugin.command("e1", mac, "power", "turn_off", {}, "c2")
+    assert sent(plugin, "state")[-1]["state"] is False
+    await plugin.stop("e1")
+    legacy_device["model"] = "HS105(US)"
+    with pytest.raises(PluginError) as error:
+        await plugin.start("e1", done.data, "s3")
+    assert error.value.reason == "unsupported"

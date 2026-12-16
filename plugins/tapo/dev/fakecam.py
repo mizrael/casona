@@ -93,7 +93,11 @@ async def onvif(request: web.Request) -> web.Response:
         return fault()
     action = body[0].tag.rsplit("}", 1)[-1]
     if action == "GetSystemDateAndTime":
-        return envelope("<tds:GetSystemDateAndTimeResponse/>")
+        return envelope(
+            "<tds:GetSystemDateAndTimeResponse><tds:SystemDateAndTime>"
+            "<tt:DateTimeType>Manual</tt:DateTimeType><tt:DaylightSavings>false</tt:DaylightSavings>"
+            "</tds:SystemDateAndTime></tds:GetSystemDateAndTimeResponse>"
+        )
     if not authorized(root):
         return fault()
     match action:

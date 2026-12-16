@@ -1,9 +1,11 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from casona_plugin import Done, Form, Hub, PluginError
+from onvif.client import AsyncTransportProtocolErrorHandler
 from onvif.exceptions import ONVIFAuthError
 
 import casona_tapo.plugin as plugin_module
@@ -103,7 +105,7 @@ def fakes(monkeypatch):
     monkeypatch.setattr(plugin_module, "_camera", lambda data: FakeCamera(state))
 
     async def detect(host):
-        return None
+        return "camera", "C200"
 
     monkeypatch.setattr(plugin_module.tplink, "detect", detect)
     return state
@@ -119,7 +121,7 @@ def plugin():
 
 async def setup_camera(plugin, data):
     form = await plugin.setup({"host": data["host"]}, None, "")
-    assert form.schema == CAMERA_FORM
+    assert form.schema == {**CAMERA_FORM, "x-tapo": "camera", "title": "Tapo C200"}
     return await plugin.setup({"account": data["account"], "password": data["password"]}, form.context, "")
 
 
@@ -132,7 +134,7 @@ async def test_setup_asks_for_the_cloud_password_only_when_the_account_login_is_
     fakes.cloud = "cloudpw"
     form = await setup_camera(plugin, DATA)
     assert isinstance(form, Form) and form.schema == CLOUD_FORM
-    with pytest.raises(PluginError, match="Sign-in refused: wrong Tapo cloud password"):
+    with pytest.raises(PluginError, match="Tapo cloud sign-in refused"):
         await plugin.setup({"cloud_password": "nope"}, form.context, "")
     done = await plugin.setup({"cloud_password": "cloudpw"}, form.context, "")
     assert done == Done(title="Tapo C200", data={**DATA, "cloud_password": "cloudpw"})
@@ -145,7 +147,7 @@ async def test_setup_refuses_bad_ip_account_or_stream(plugin, fakes):
         await plugin.setup({"host": " 192.168.1.40"}, None, "")
     with pytest.raises(PluginError) as error:
         await setup_camera(plugin, {**DATA, "password": "bad"})
-    assert str(error.value) == "Sign-in refused: wrong camera account or password"
+    assert str(error.value) == "Camera sign-in refused"
     assert error.value.reason == "wrong_credentials"
     fakes.down = True
     with pytest.raises(PluginError) as error:
@@ -153,8 +155,61 @@ async def test_setup_refuses_bad_ip_account_or_stream(plugin, fakes):
     assert str(error.value) == "Cannot reach the camera over ONVIF"
     fakes.down = False
     fakes.rtsp = False
-    with pytest.raises(PluginError, match="stream"):
+    with pytest.raises(PluginError, match="Camera sign-in refused") as error:
         await setup_camera(plugin, DATA)
+    assert error.value.code == "rtsp_refused"
+
+
+async def test_ip_alone_never_selects_camera_without_onvif_evidence(plugin, monkeypatch):
+    discover = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(plugin_module.tplink.Discover, "discover_single", discover)
+    response = SimpleNamespace(status_code=200, headers={"Content-Type": "application/soap+xml"})
+    response.content = (
+        b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+        b'xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">'
+        b"<s:Body><tds:GetSystemDateAndTimeResponse><tds:SystemDateAndTime>"
+        b"<tt:DateTimeType>Manual</tt:DateTimeType><tt:DaylightSavings>false</tt:DaylightSavings>"
+        b"</tds:SystemDateAndTime></tds:GetSystemDateAndTimeResponse></s:Body></s:Envelope>"
+    )
+    post = AsyncMock(side_effect=[TimeoutError, SimpleNamespace(status_code=202, content=b""), response])
+    monkeypatch.setattr(AsyncTransportProtocolErrorHandler, "post_xml", post)
+    for _ in range(2):
+        with pytest.raises(PluginError, match="Device not identified"):
+            await plugin.setup({"host": DATA["host"]}, None, "")
+    form = await plugin.setup({"host": DATA["host"]}, None, "")
+    assert form.schema == {**CAMERA_FORM, "x-tapo": "camera", "title": "Tapo"}
+    assert all("UsernameToken" not in str(node.tag) for node in post.await_args.args[1].iter())
+
+
+@pytest.mark.parametrize("family", ["IOT.IPCAMERA", "SMART.IPCAMERA"])
+async def test_identifies_camera_before_asking_for_credentials(plugin, monkeypatch, family):
+    def discovery(model):
+        if family == "IOT.IPCAMERA":
+            return {"system": {"get_sysinfo": {"type": family, "model": model}}}
+        return {"result": {"device_type": family, "device_model": model}}
+
+    async def discover(host, *, on_discovered_raw, **kwargs):
+        on_discovered_raw({"discovery_response": discovery(model)})
+
+    monkeypatch.setattr(plugin_module.tplink.Discover, "discover_single", discover)
+    model = "C100(US)"
+    form = await plugin.setup({"host": DATA["host"]}, None, "")
+    assert form.schema == {**CAMERA_FORM, "x-tapo": "camera", "title": "Tapo C100"}
+    model = "C410(EU)"
+    with pytest.raises(PluginError, match="Direct setup is unavailable for Tapo C410"):
+        await plugin.setup({"host": DATA["host"]}, None, "")
+
+
+async def test_onvif_model_rejects_battery_camera_before_stream_check(plugin, monkeypatch):
+    camera = AsyncMock()
+    camera.create_devicemgmt_service.return_value.GetDeviceInformation.return_value = SimpleNamespace(
+        Model="Tapo C410(US)"
+    )
+    monkeypatch.setattr(plugin_module, "_camera", lambda data: camera)
+    with pytest.raises(PluginError, match="Direct setup is unavailable for Tapo C410"):
+        await plugin.setup(DATA, {"step": "camera", "host": DATA["host"]}, "")
+    camera.create_events_service.assert_not_awaited()
+    camera.close.assert_awaited_once()
 
 
 async def settle():

@@ -50,6 +50,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 ## Core decisions
 
 - Kasa HS220 uses `tapo` with a `dimmer` entry. Only legacy XOR skips credentials. Check power before changing brightness because the legacy transition turns the light on. Confirm writes by readback; poll every 10 s.
+- Tapo setup uses `x-tapo` and `title` on form schemas for localized guidance. Web owns the fixed TP-Link links and matches the plugin's refusal messages because the API returns only the message. A failed local handshake doesn't prove a bad password.
 
 - One actor task (`plugins.rs`) owns plugin, entry and pending-request state; the MQTT glue (`mqtt.rs`) only moves bytes, so the contract is tested without a broker.
 - While a `start` is pending, only `devices`/`state` tagged with that start's id are buffered (max 4096, else the start fails) and applied after its `ok`; in `Idle` they are dropped. Failed or timed-out starts take the entry down and retry after 30 s (start is idempotent).

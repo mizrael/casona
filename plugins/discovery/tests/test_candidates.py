@@ -69,6 +69,16 @@ def test_kasa_dimmer_discovery_matches_both_protocols_without_claiming_other_mod
     assert from_tplink("10.0.0.9", 9999, {"system": []}) is None
 
 
+def test_hs103_is_only_announced_as_a_legacy_plug():
+    info = {"type": "IOT.SMARTPLUGSWITCH", "model": "HS103(US)", "mac": "AA:BB:CC:DD:EE:FF"}
+    response = {"system": {"get_sysinfo": info}}
+    assert from_tplink("10.0.0.9", 9999, response)["id"] == info["mac"]
+    info["model"] = "HS1030"
+    assert from_tplink("10.0.0.9", 9999, response) is None
+    smart = {"device_type": "SMART.KASASWITCH", "device_model": "HS103", "mac": info["mac"]}
+    assert from_tplink("10.0.0.9", 20002, {"result": smart}) is None
+
+
 def test_announcer_skips_repeats_and_bounds_memory():
     a = Announcer()
     c = {"source": "esphome", "address": "10.0.0.1", "name": "n", "id": "1"}

@@ -8,7 +8,7 @@ from typing import Any
 from casona_plugin import Device as HubDevice
 from casona_plugin import Entity, Hub, PluginError, Problem, PublishError, polls
 from kasa import Credentials, Device, DeviceConfig, DeviceType, Discover, Module
-from kasa.exceptions import AuthenticationError, UnsupportedDeviceError
+from kasa.exceptions import AuthenticationError, KasaException, UnsupportedDeviceError
 
 log = logging.getLogger("casona_tapo")
 
@@ -20,6 +20,7 @@ HUB_POLL = 2.0
 RETRY_MIN = 5.0
 RETRY_MAX = 60.0
 KINDS = {"SMART.TAPOPLUG": "plug", "SMART.TAPOHUB": "hub"}
+LEGACY_MODELS = {"HS103": "plug", "HS220": "dimmer"}
 DEVICE_TYPES = {DeviceType.Plug: "plug", DeviceType.Strip: "plug", DeviceType.Hub: "hub"}
 SIGN_IN_REFUSED = "Sign-in refused: set the device up again"
 CANNOT_REACH = "Cannot reach the device"
@@ -115,7 +116,18 @@ def failure(error: BaseException, host: str) -> dict[str, Any]:
     return {"reason": reason, "code": type(error).__name__[:31], "details": {"host": host}}
 
 
-async def detect(host: str) -> str | None:
+def direct_model(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    model = value.partition("(")[0].strip().upper().removeprefix("TAPO ")
+    if model == "C410":
+        raise PluginError("Direct setup is unavailable for Tapo C410", reason="unsupported", code=model)
+    if model in ("D230", "D230S1"):
+        raise PluginError(UNSUPPORTED, reason="unsupported", code=model)
+    return model if re.fullmatch(r"[A-Z0-9-]{1,24}", model) else ""
+
+
+async def detect(host: str) -> tuple[str | None, str]:
     seen: dict[str, Any] = {}
 
     def raw(found: Any) -> None:
@@ -123,30 +135,34 @@ async def detect(host: str) -> str | None:
         if isinstance(response, dict):
             seen.update(response)
 
-    with suppress(Exception):
+    try:
         await Discover.discover_single(
             host, discovery_timeout=DISCOVERY_TIMEOUT, on_discovered_raw=raw, on_unsupported=_ignore
         )
+    except (KasaException, OSError) as error:
+        log.info("setup: TP-Link discovery failed (%s)", type(error).__name__)
     system = seen.get("system")
     info = system.get("get_sysinfo") if isinstance(system, dict) else None
-    if isinstance(info, dict) and not seen.get("result"):
-        if (
-            info.get("mic_type", info.get("type")) == "IOT.SMARTPLUGSWITCH"
-            and str(info.get("model")).partition("(")[0] == "HS220"
-        ):
-            return "legacy"
-        if "IPCAMERA" in str(info.get("type", info.get("mic_type"))):
-            return "camera"
-        return "unsupported"
     result = seen.get("result")
-    kind = str(result.get("device_type", "")) if isinstance(result, dict) else ""
-    if kind == "SMART.KASASWITCH" and str(result.get("device_model")).partition("(")[0] == "HS220":
-        return "dimmer"
-    if not kind:
-        return None
-    if "IPCAMERA" in kind:
-        return "camera"
-    return KINDS.get(kind, kind)
+    if isinstance(result, dict) and result:
+        family = result.get("device_type")
+        model = direct_model(result.get("device_model"))
+    elif isinstance(info, dict):
+        family = info.get("mic_type") or info.get("type")
+        model = direct_model(info.get("model"))
+    else:
+        return None, ""
+    if family == "IOT.SMARTPLUGSWITCH" and model in LEGACY_MODELS:
+        return "legacy", model
+    if family == "SMART.KASASWITCH" and model == "HS220":
+        return "dimmer", model
+    if family in ("SMART.IPCAMERA", "IOT.IPCAMERA"):
+        return "camera", model
+    if not isinstance(family, str) or not family:
+        return None, ""
+    if family not in KINDS:
+        raise PluginError(UNSUPPORTED, reason="unsupported", code=family[:31], details={"host": host})
+    return KINDS[family], model
 
 
 async def _ignore(_: Any) -> None:
@@ -162,9 +178,13 @@ def legacy(config: dict[str, Any]) -> bool:
     )
 
 
-def supported_kind(device: Device) -> str | None:
-    if device.device_type == DeviceType.Dimmer and device.model == "HS220" and specs(device):
-        return "dimmer"
+def supported_kind(device: Device, config: dict[str, Any]) -> str | None:
+    if device.device_type == DeviceType.Dimmer:
+        return "dimmer" if device.model == "HS220" and specs(device) else None
+    if legacy(config):
+        if device.device_type == DeviceType.Plug and device.model == "HS103" and "state" in device.features:
+            return "plug"
+        return None
     return DEVICE_TYPES.get(device.device_type)
 
 
@@ -182,9 +202,9 @@ async def sign_in(host: str, email: str = "", password: str = "") -> tuple[str, 
         if email:
             async with asyncio.timeout(TIMEOUT):
                 await device.update()
-        kind = supported_kind(device)
         config = stored(device)
-        if kind is None or (not email and not (kind == "dimmer" and legacy(config))):
+        kind = supported_kind(device, config)
+        if kind is None or (not email and not legacy(config)):
             raise PluginError(
                 UNSUPPORTED, reason="unsupported", code=device.device_type.name[:31], details={"model": device.model}
             )
@@ -345,7 +365,9 @@ class Link:
             async with asyncio.timeout(TIMEOUT):
                 if self.device is None:
                     self.device = await self.connect(self.host, self.data["config"])
-                    if self.data["kind"] == "dimmer" and supported_kind(self.device) != "dimmer":
+                    kind = self.data["kind"]
+                    config = self.data["config"]
+                    if (legacy(config) or kind == "dimmer") and supported_kind(self.device, config) != kind:
                         await self._close()
                         raise UnsupportedDeviceError(UNSUPPORTED)
                 else:

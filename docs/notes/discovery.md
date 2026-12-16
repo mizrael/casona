@@ -3,7 +3,7 @@
 - `discovery` uses `network_mode: host`: mDNS and WS-Discovery are multicast and don't cross bridge networks. On Docker Desktop the "host" is the Linux VM: it sees the compose bridges but not the Mac's LAN.
 - It reaches Mosquitto at `127.0.0.1:1884`. That listener has its own `passwd-discovery` and `acl-discovery` (`per_listener_settings true`, deprecated in Mosquitto 2.1 but still the only way to give one listener its own password file and ACL with the bundled options), `max_connections 2`. `mqtt-user.sh discovery` writes `passwd-discovery`.
 - It uses aiomqtt directly, like the SDK, not the SDK's plugin runner: it has no manifest, status or requests.
-- TP-Link discovery uses python-kasa's credential-free `on_discovered_raw`. Announce `SMART.IPCAMERA`, `SMART.TAPOPLUG`, `SMART.TAPOHUB` and HS220 (`SMART.KASASWITCH` or legacy `IOT.SMARTPLUGSWITCH` on 9999). The plugin verifies capabilities during setup.
+- TP-Link discovery uses python-kasa's credential-free `on_discovered_raw`. Announce `SMART.IPCAMERA`, `SMART.TAPOPLUG`, `SMART.TAPOHUB`, HS220 `SMART.KASASWITCH` and legacy HS220/HS103 `IOT.SMARTPLUGSWITCH` on 9999. The plugin checks capabilities at setup and legacy models on reconnect.
 - WS-Discovery replies are parsed with defusedxml (no entities, no DTD tricks); the address is the UDP sender, not the advertised `XAddrs`.
 - It re-announces every 5 minutes and on reconnect, but only mDNS services still advertised and scan results seen in the last 15 minutes; it remembers at most 256 sightings and caps concurrent mDNS lookups at 32.
 - Core: `found.rs` validates and stores; the MQTT loop `try_send`s into a 256-slot channel, so a flood never stalls plugin traffic. A token bucket (burst 50, 5/s) runs before parsing.
