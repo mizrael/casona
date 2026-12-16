@@ -5,6 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "casona-mcp"
 version = "0.1.0"
+license = "GPL-3.0-or-later"
 description = "Casona plugin for the Neon Clock radio over pinned HTTPS MCP"
 requires-python = ">=3.15"
 dependencies = ["casona-plugin", "aiohttp>=3.14.5,<4"]

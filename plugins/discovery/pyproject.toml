@@ -5,6 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "casona-discovery"
 version = "0.1.0"
+license = "GPL-3.0-or-later"
 description = "Finds devices on the LAN and announces them to Casona core"
 requires-python = ">=3.15"
 dependencies = ["aiomqtt>=2.5.1,<3", "zeroconf>=0.154.1,<1", "python-kasa>=0.13.0,<1", "defusedxml>=0.7.1,<1"]
