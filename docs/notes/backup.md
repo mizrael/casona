@@ -1,5 +1,6 @@
 # Backup
 
+- Format 6 adds optional system metric sources to Value widgets. Restore validates their shape without requiring a live plugin. Readings are never exported.
 - Format 5 adds optional device `display_type` and `icon` overrides. Older files restore both as Auto.
 - File: `CASONA-BACKUP\n`, u16 header length, header JSON (`format`, `casona`, `created`, `kdf`, `nonce`), AES-256-GCM ciphertext, SHA-256 of everything before it. The AAD is magic + length + header. Max 5 MiB; export fails above it.
 - Key: Argon2id m=64 MiB, t=3, p=1, 16-byte salt, recorded in the header. Import accepts only the exact profile of its `format`, so a file can't make core spend more memory or time.

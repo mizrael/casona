@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Entity, Widget } from '../api/client'
+import type { Metrics } from '../metrics'
+import { isAdmin } from '../session'
+import { pluginTitle } from '../integrations'
+import MetricValue from './MetricValue.vue'
 import { command } from '../commands'
 import { deviceIcon } from '../devices'
 import { t } from '../i18n'
@@ -15,9 +19,9 @@ import Icon from './Icon.vue'
 import Thermostat from './Thermostat.vue'
 import Toggle from './Toggle.vue'
 
-const props = defineProps<{ widget: Widget; preview?: boolean }>()
+const props = defineProps<{ widget: Widget; preview?: boolean; metrics?: Metrics }>()
 const r = computed(() => resolve(props.widget, { devices: live.devices, entities: live.entities, rooms: layout.rooms }))
-const title = computed(() => widgetTitle(props.widget, r.value))
+const title = computed(() => props.widget.metric ? props.widget.title || pluginTitle(props.widget.metric.plugin) : widgetTitle(props.widget, r.value))
 const icon = computed(() => widgetIcon(props.widget, r.value))
 const first = computed(() => r.value?.entities[0])
 const link = computed(() =>
@@ -55,9 +59,10 @@ async function run(name: string) {
 </script>
 
 <template>
-  <section :class="['w', { wide }]" :aria-label="title || t('common.unavailable')" :inert="preview">
+  <section v-if="!widget.metric || isAdmin()" :class="['w', { wide }]" :aria-label="title || t('common.unavailable')" :inert="preview">
     <slot />
-    <template v-if="!r">
+    <MetricValue v-if="widget.metric" :source="widget.metric" :title="widget.title" :snapshot="metrics" />
+    <template v-else-if="!r">
       <h2><Icon :name="icon" />{{ title }}</h2>
       <div class="empty" role="img" :aria-label="t('common.unavailable')"><Icon name="warn" /></div>
     </template>

@@ -9,7 +9,7 @@ use utoipa_axum::routes;
 use super::devices::{required, text};
 use super::rooms::{Order, reorder};
 use crate::app::AppState;
-use crate::auth::{Admin, AuthUser};
+use crate::auth::{Admin, AuthUser, Role};
 use crate::error::{ApiError, ApiResult};
 use crate::model::Kind;
 use crate::state::Snapshot;
@@ -40,9 +40,25 @@ pub enum WidgetType {
     Group,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricKey {
+    CpuCores,
+    MemoryBytes,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MetricSource {
+    pub plugin: String,
+    pub key: MetricKey,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sources {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metric: Option<MetricSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entities: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +97,7 @@ pub struct NewWidget {
     #[serde(rename = "type")]
     #[schema(rename = "type")]
     pub kind: WidgetType,
+    pub metric: Option<MetricSource>,
     #[serde(default)]
     pub entities: Vec<String>,
     pub device: Option<String>,
@@ -99,6 +116,17 @@ fn allowed(kind: WidgetType) -> (&'static [Kind], usize) {
 }
 
 pub fn check_shape(kind: WidgetType, sources: &Sources) -> Result<(), String> {
+    if let Some(metric) = &sources.metric {
+        if kind != WidgetType::Value
+            || !sources.entities.is_empty()
+            || sources.device.is_some()
+            || sources.room.is_some()
+            || !(metric.plugin == "core" || crate::plugins::valid_plugin_id(&metric.plugin))
+        {
+            return Err("metric: expected one system value source".into());
+        }
+        return Ok(());
+    }
     if kind == WidgetType::Group {
         return match (&sources.device, sources.room, sources.entities.is_empty()) {
             (Some(_), None, true) | (None, Some(_), true) => Ok(()),
@@ -140,7 +168,7 @@ pub fn check_sources(kind: WidgetType, sources: &Sources, hub: &Snapshot) -> Res
 }
 
 #[utoipa::path(get, path = "/dashboards", tag = "dashboards", responses((status = 200, body = Vec<Dashboard>)))]
-async fn list_dashboards(_: AuthUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Dashboard>>> {
+async fn list_dashboards(user: AuthUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Dashboard>>> {
     let dashboards: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dashboards ORDER BY id")
         .fetch_all(&state.pool)
         .await?;
@@ -160,10 +188,17 @@ async fn list_dashboards(_: AuthUser, State(state): State<AppState>) -> ApiResul
         let Some(d) = out.iter_mut().find(|d| d.id == dashboard) else {
             continue;
         };
+        let Ok(sources) = serde_json::from_str::<Sources>(&sources) else {
+            tracing::warn!(widget = id, "invalid widget sources");
+            continue;
+        };
+        if sources.metric.is_some() && user.user.role != Role::Admin {
+            continue;
+        }
         d.widgets.push(Widget {
             id,
             kind,
-            sources: serde_json::from_str(&sources).unwrap_or_default(),
+            sources,
             title,
         });
     }
@@ -233,6 +268,7 @@ async fn add_widget(
         .transpose()?
         .flatten();
     let sources = Sources {
+        metric: body.metric,
         entities: body.entities,
         device: body.device,
         room: body.room,
@@ -241,6 +277,11 @@ async fn add_widget(
         .hub
         .read(|s| check_sources(body.kind, &sources, s))
         .map_err(ApiError::BadRequest)?;
+    if let Some(metric) = &sources.metric
+        && !state.hub.metrics.known(&metric.plugin)
+    {
+        return Err(ApiError::BadRequest("metric: unknown service".into()));
+    }
     let _serial = state.layout.lock().await;
     if let Some(room) = sources.room {
         let known: Option<i64> = sqlx::query_scalar("SELECT id FROM rooms WHERE id = ?")

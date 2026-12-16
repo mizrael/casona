@@ -71,6 +71,15 @@ function make(options = {}) {
 }
 
 describe('hub', () => {
+  it('rotates publication counters without losing state suppression', async () => {
+    const { hub } = make()
+    await hub.publishState('e', 'd', 'x', true, true)
+    assert.ok(hub.takeCounters().sent_bytes > 0)
+    await hub.publishState('e', 'd', 'x', true, true)
+    assert.deepEqual(hub.takeCounters(), { sent_bytes: 0, suppressed: 1, peak: 1 })
+    assert.deepEqual(hub.takeCounters(), { sent_bytes: 0, suppressed: 0, peak: 0 })
+  })
+
   it('waits for refresh completion, backs off on failure and cancels the next tick', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     let calls = 0

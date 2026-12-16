@@ -10,8 +10,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::bucket::Bucket;
 use crate::found;
+use crate::metrics::Metrics;
 use crate::plugins::{Input, Outgoing, valid_plugin_id};
-use crate::state::{Envelope, Subscriber};
+use crate::state::Envelope;
 
 pub struct Config {
     pub host: String,
@@ -47,6 +48,7 @@ impl Budget {
 }
 
 struct Ingress {
+    reports: Bucket,
     data: Budget,
     control: Budget,
     lifecycle: Budget,
@@ -57,6 +59,7 @@ struct Ingress {
 impl Default for Ingress {
     fn default() -> Self {
         Self {
+            reports: Bucket::new(1.0, 1.0 / 15.0),
             data: Budget::new(4608.0, 256.0, 256),
             control: Budget::new(256.0, 64.0, 64),
             lifecycle: Budget::new(12.0, 1.0, 12),
@@ -102,6 +105,7 @@ fn filters() -> Vec<Filter> {
     let mut replies = Filter::new("hub/plugins/+/reply/+", QoS::AtLeastOnce);
     replies.nolocal = true;
     filters.push(replies);
+    filters.push(Filter::new("hub/plugins/+/metrics", QoS::AtMostOnce));
     filters.push(Filter::new(found::TOPIC, QoS::AtLeastOnce));
     filters
 }
@@ -111,7 +115,9 @@ pub fn spawn(
     inputs: mpsc::Sender<Input>,
     found: mpsc::Sender<Vec<u8>>,
     mut out: mpsc::Receiver<Outgoing>,
-) -> Subscriber {
+    mut rx: mpsc::Receiver<Arc<Envelope>>,
+    metrics: Arc<Metrics>,
+) {
     let mut options = MqttOptions::new(
         format!("casona-core-{}", uuid::Uuid::now_v7().simple()),
         config.host,
@@ -160,6 +166,12 @@ pub fn spawn(
                         continue;
                     }
                     let limit = limits.entry(plugin.to_owned()).or_default();
+                    if suffix == "metrics" {
+                        if !p.retain && p.payload.len() <= 1024 && limit.reports.take(Instant::now()) {
+                            metrics.report(plugin, &p.payload);
+                        }
+                        continue;
+                    }
                     if let Some(permit) = limit.admit(suffix, p.payload.len() + topic.len(), inputs.capacity())
                         && inputs
                             .try_send(Input::Inbound {
@@ -172,6 +184,7 @@ pub fn spawn(
                         continue;
                     }
                     limit.dropped += 1;
+                    metrics.dropped(plugin);
                     if limit.dropped.is_power_of_two() {
                         tracing::warn!(plugin, dropped = limit.dropped, "plugin input limited");
                     }
@@ -209,7 +222,6 @@ pub fn spawn(
         }
     });
 
-    let (events, mut rx) = mpsc::channel::<Arc<Envelope>>(1024);
     tokio::spawn(async move {
         let mut dropped: u64 = 0;
         while let Some(envelope) = rx.recv().await {
@@ -238,7 +250,6 @@ pub fn spawn(
             }
         }
     });
-    events
 }
 
 #[cfg(test)]

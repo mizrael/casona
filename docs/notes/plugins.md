@@ -19,6 +19,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | `state` | p→c | `{entry, device, entity, state, available, request?}` (`device`, `entity` are keys) |
 | `event` | p→c | `{entry, device?, entity?, name, data}` (keys); fired as `<plugin>.<name>`, core adds `device`/`entity` ids to `data` |
 | `log` | p→c | `{level: info\|warning\|error, entry?, device?, message, reason?, code?, details?}`; at most 6 KiB, `entry` must be the plugin's, `device` is a key (see logs.md) |
+| `metrics` | p→c | Optional QoS 0, not retained, 30 s expiry, ≤1 KiB: `{interval_ms, sent_bytes, suppressed, peak, cpu_cores?, cpu_limit?, memory_bytes?, memory_limit?}`. No device or identity fields. |
 | `reply/<request id>` | both | `{type: "ok"}`, `{type: "error", message, reason?, code?, details?}`, or the setup replies above |
 
 - Requests set MQTT 5 response topic `hub/plugins/<id>/reply/<request id>`, correlation data = request id, and message expiry. `expires` is unix ms. Both sides subscribe to `reply/+` with no-local.
@@ -73,6 +74,9 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - `hub/events/<type>` is best-effort: the hub `try_send`s to the publisher and the publisher drops while disconnected; both log drop counts.
 
 ## SDK performance
+
+- Every 30 s, rotate successful data payload bytes, suppressed states and peak queued publications; include private cgroup v2 usage where available. Counters describe the last interval, not network traffic or per-device cost.
+- Core accepts bounded reports from online plugins on their own topic, outside the command queue. Missing reports expire after 60 s. Core counts validated state and event deliveries (including possible repeats), enqueued commands and ingress drops separately.
 
 - Subscribe first. Use Python `polls` or Node `watch` for recurring reads, one loop per account or endpoint. Wait for each refresh to settle, back off failures with jitter, and keep protocol heartbeats and event subscriptions independent. Bundled-plugin checks reject direct MQTT clients and common timer loops.
 - Both Hubs serialize per entry and suppress only consecutive equal background states including availability, after successful publish. Metadata clears the entry cache. Tagged snapshots and command confirmations always pass. Live changes during snapshot publication wait for the start reply; `fire` is never deduplicated.

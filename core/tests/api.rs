@@ -771,6 +771,97 @@ async fn rooms_are_admin_only_bounded_and_deleting_one_clears_its_devices() {
 }
 
 #[tokio::test]
+async fn metrics_history_changes_require_admin_and_confirmation_and_leave_hub_data_alone() {
+    let mut t = setup().await;
+    t.state.metric_store = Some(casona::metric_history::MetricStore::open(t._dir.path()).await.unwrap());
+    let router = api::router(t.state.clone(), false, None);
+    let admin = login(&router, "admin", "admin-password-1").await;
+    let bob = login(&router, "bob", "bob-password-12").await;
+    let entity = add_device(&t.state.hub).await;
+    let storage = "/api/v1/system/metrics/storage";
+    let purge = "/api/v1/system/metrics/purge";
+    assert_eq!(
+        call(&router, "GET", storage, Some(&bob), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (method, url) in [("PUT", storage), ("POST", purge)] {
+        let body = |confirm: bool| {
+            if method == "PUT" {
+                json!({"days":1,"confirm":confirm})
+            } else {
+                json!({"confirm":confirm})
+            }
+        };
+        assert_eq!(
+            call(&router, method, url, Some(&bob), Some(body(true))).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(&router, method, url, Some(&admin), Some(body(false))).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let (status, usage, _) = call(&router, method, url, Some(&admin), Some(body(true))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(usage["days"], 1);
+    }
+    assert!(t.state.hub.read(|s| s.entities.contains_key(&entity.id)));
+    assert_eq!(
+        call(&router, "GET", "/api/v1/dashboards", Some(&bob), None).await.1[0]["name"],
+        "Home"
+    );
+    let (_, data, _) = call(&router, "GET", "/api/v1/system/metrics?range=600", Some(&admin), None).await;
+    assert_eq!(data["history"]["step_ms"], 30_000);
+    assert_eq!(data["history"]["series"], json!([]));
+    assert_eq!(
+        call(&router, "GET", "/api/v1/system/metrics?range=42", Some(&admin), None)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn system_metrics_and_widget_sources_are_private() {
+    let t = setup().await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let metrics = "/api/v1/system/metrics";
+    assert_eq!(
+        call(&t.router, "GET", metrics, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&t.router, "GET", metrics, Some(&bob), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, snapshot, _) = call(&t.router, "GET", metrics, Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(snapshot["core"].is_object());
+    let widgets = "/api/v1/dashboards/1/widgets";
+    let source = json!({"plugin":"core","key":"cpu_cores"});
+    for invalid in [
+        json!({"type":"chart","metric":source}),
+        json!({"type":"value","metric":source,"room":1}),
+        json!({"type":"value","metric":{"plugin":"unknown","key":"cpu_cores"}}),
+    ] {
+        assert_eq!(
+            call(&t.router, "POST", widgets, Some(&admin), Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let body = json!({"type":"value","metric":source,"title":"Private"});
+    assert_eq!(
+        call(&t.router, "POST", widgets, Some(&admin), Some(body)).await.0,
+        StatusCode::CREATED
+    );
+    let dashboards = "/api/v1/dashboards";
+    let (_, list, _) = call(&t.router, "GET", dashboards, Some(&admin), None).await;
+    assert_eq!(list[0]["widgets"][0]["metric"], source);
+    let (_, list, _) = call(&t.router, "GET", dashboards, Some(&bob), None).await;
+    assert_eq!(list[0]["widgets"], json!([]));
+}
+
+#[tokio::test]
 async fn dashboards_are_admin_only_bounded_and_validated() {
     let t = setup().await;
     let bob = login(&t.router, "bob", "bob-password-12").await;

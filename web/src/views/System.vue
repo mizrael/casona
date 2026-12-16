@@ -3,11 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, type AddressStatus, type Schemas } from '../api/client'
 import { SUFFIX } from '../address'
 import Icon from '../components/Icon.vue'
+import ResourcePair from '../components/ResourcePair.vue'
 import SettingsHeader from '../components/SettingsHeader.vue'
 import { locale, t } from '../i18n'
+import { localTime, resolution } from '../metricHistory'
+import { useMetrics } from '../metrics'
 import { useRecognition } from '../recognition'
 
 const backup = ref<Schemas['BackupStatus']>()
+const { snapshot, error: metricsError } = useMetrics(() => true, () => ({ range: 600, plugin: 'linux' }))
+const history = computed(() => snapshot.value?.history)
 const address = ref<AddressStatus | null>(null)
 const { status, refresh, error } = useRecognition()
 const configured = computed(() => status.value?.managed || !!status.value?.settings.origin)
@@ -34,6 +39,20 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 <template>
   <main class="app narrow">
     <SettingsHeader />
+    <RouterLink class="card summary" :to="{ name: 'resources' }">
+      <div class="row">
+        <span class="ico on"><Icon name="gauge" /></span>
+        <span class="name">{{ t('title.resources') }}<small>{{ metricsError || t('metrics.linux') }}</small></span>
+        <span class="chev"><Icon name="next" /></span>
+      </div>
+      <ResourcePair :host="snapshot" :history="history" linked />
+      <div v-if="history" class="axis">
+        <span>{{ localTime(history.start, false) }}</span>
+        <span>10 min · {{ resolution(history) }}</span>
+        <span>{{ localTime(history.end, false) }}</span>
+      </div>
+      <small v-else-if="snapshot">{{ t('metrics.historyUnavailable') }}</small>
+    </RouterLink>
     <RouterLink class="card row" :to="{ name: 'recognition' }">
       <span :class="['ico', { on: status?.online, bad: configured && !status?.online }]"><Icon name="wave" /></span>
       <span class="name">{{ t('title.recognition') }}<small v-if="error || status">{{ error || subtitle }}</small></span>
@@ -61,6 +80,9 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 </template>
 
 <style scoped>
+.summary { display: block; margin-bottom: 12px; }
+.summary .row { padding: 0; min-height: 44px; }
+.summary > small { display: block; margin-top: 10px; color: var(--muted); }
 .ico.bad { background: #fbecea; color: #a3251a; }
 footer { margin-top: 16px; text-align: center; color: var(--muted); font-size: 14px; font-weight: 500; }
 </style>

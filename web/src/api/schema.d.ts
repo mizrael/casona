@@ -692,6 +692,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["system_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/metrics/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["purge_metrics"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/metrics/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["metric_storage"];
+        put: operations["set_metric_retention"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tokens": {
         parameters: {
             query?: never;
@@ -776,6 +824,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Activity: {
+            /** Format: int32 */
+            commands: number;
+            /** Format: int32 */
+            events: number;
+            /** Format: int32 */
+            states: number;
+        };
         AddressCheck: {
             name: string;
             token: string;
@@ -852,6 +908,10 @@ export interface components {
             plugin: string;
             /** Format: int64 */
             room?: number | null;
+        };
+        DeviceActivity: {
+            counts?: components["schemas"]["Activity"] | null;
+            id: string;
         };
         /** @enum {string} */
         DeviceIcon: "bulb" | "plug" | "moon" | "sun" | "desk" | "star" | "leaf";
@@ -998,6 +1058,75 @@ export interface components {
             name: string;
             password: string;
         };
+        MetricBar: {
+            /** Format: int64 */
+            covered_ms: number;
+            /** Format: int32 */
+            index: number;
+            /** Format: double */
+            peak: number;
+            /** Format: double */
+            value: number;
+        };
+        MetricHistory: {
+            /** Format: int32 */
+            days: number;
+            /** Format: int64 */
+            end: number;
+            /** Format: int64 */
+            oldest?: number | null;
+            series: components["schemas"]["MetricSeries"][];
+            /** Format: int64 */
+            start: number;
+            /** Format: int64 */
+            step_ms: number;
+        };
+        /** @enum {string} */
+        MetricKey: "cpu_cores" | "memory_bytes";
+        MetricPurge: {
+            confirm: boolean;
+        };
+        MetricRetention: {
+            confirm: boolean;
+            /** Format: int32 */
+            days: number;
+        };
+        MetricSeries: {
+            key: string;
+            points: components["schemas"]["MetricBar"][];
+            source: string;
+        };
+        MetricSource: {
+            key: components["schemas"]["MetricKey"];
+            plugin: string;
+        };
+        MetricStorage: {
+            /** Format: int64 */
+            allocated_bytes: number;
+            /** Format: int32 */
+            days: number;
+            /** Format: int64 */
+            oldest?: number | null;
+            /** Format: int64 */
+            reusable_bytes: number;
+            /** Format: int64 */
+            wal_bytes: number;
+        };
+        MetricsSnapshot: {
+            /** Format: int64 */
+            age_ms?: number | null;
+            core: components["schemas"]["ResourceSample"];
+            /** Format: double */
+            cpu_percent?: number | null;
+            devices: components["schemas"]["DeviceActivity"][];
+            history?: components["schemas"]["MetricHistory"] | null;
+            services: components["schemas"]["ServiceMetrics"][];
+            /** Format: int64 */
+            total_bytes?: number | null;
+            truncated: boolean;
+            /** Format: int64 */
+            used_bytes?: number | null;
+        };
         NewAdmin: {
             name: string;
             password: string;
@@ -1020,6 +1149,7 @@ export interface components {
         NewWidget: {
             device?: string | null;
             entities?: string[];
+            metric?: components["schemas"]["MetricSource"] | null;
             /** Format: int64 */
             room?: number | null;
             title?: string | null;
@@ -1048,6 +1178,24 @@ export interface components {
             language?: components["schemas"]["Lang"] | null;
             origin: string;
         };
+        ResourceSample: {
+            /** Format: double */
+            cpu_cores?: number | null;
+            /** Format: double */
+            cpu_limit?: number | null;
+            /** Format: int64 */
+            interval_ms: number;
+            /** Format: int64 */
+            memory_bytes?: number | null;
+            /** Format: int64 */
+            memory_limit?: number | null;
+            /** Format: int32 */
+            peak?: number | null;
+            /** Format: int64 */
+            sent_bytes?: number | null;
+            /** Format: int64 */
+            suppressed?: number | null;
+        };
         RestoreRequest: {
             /** Format: byte */
             file: string;
@@ -1069,6 +1217,15 @@ export interface components {
             icon?: components["schemas"]["RoomIcon"] | null;
             name?: string | null;
         };
+        ServiceMetrics: {
+            /** Format: int64 */
+            age_ms?: number | null;
+            /** Format: int64 */
+            dropped?: number | null;
+            online: boolean;
+            plugin: string;
+            sample?: components["schemas"]["ResourceSample"] | null;
+        };
         SetupInput: {
             data: Record<string, unknown>;
         };
@@ -1089,6 +1246,7 @@ export interface components {
         Sources: {
             device?: string | null;
             entities?: string[];
+            metric?: components["schemas"]["MetricSource"] | null;
             /** Format: int64 */
             room?: number | null;
         };
@@ -3007,6 +3165,156 @@ export interface operations {
                 content?: never;
             };
             504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    system_metrics: {
+        parameters: {
+            query?: {
+                devices?: string;
+                plugin?: string;
+                range?: number;
+                since?: number;
+                until?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsSnapshot"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    purge_metrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricPurge"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricStorage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    metric_storage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricStorage"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_metric_retention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetricRetention"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricStorage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

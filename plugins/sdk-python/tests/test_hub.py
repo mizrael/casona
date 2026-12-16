@@ -5,6 +5,7 @@ import pytest
 
 from casona_plugin import Done, Hub, Plugin, PluginError, Problem, PublishError, Redirect, polls
 from casona_plugin import hub as hub_module
+from casona_plugin.metrics import sample
 
 PREFIX = "hub/plugins/demo/"
 
@@ -61,6 +62,27 @@ def setup():
     recorder = Recorder()
     plugin = DemoPlugin()
     return Hub("demo", plugin, recorder), plugin, recorder
+
+
+def test_private_cgroup_only_and_unlimited_memory(tmp_path):
+    membership = tmp_path / "membership"
+    membership.write_text("0::/other")
+    (tmp_path / "cpu.stat").write_text("usage_usec 300000\nuser_usec 100000\n")
+    (tmp_path / "cpu.max").write_text("50000 100000")
+    (tmp_path / "memory.current").write_text("1024")
+    (tmp_path / "memory.max").write_text("max")
+    assert sample(tmp_path, membership) == {}
+    membership.write_text("0::/\n")
+    assert sample(tmp_path, membership) == {"usage": 300000, "cpu_limit": 0.5, "memory_bytes": 1024}
+
+
+async def test_metrics_rotate_without_resetting_state_cache(setup):
+    hub, _, _ = setup
+    await hub.publish_state("e", "d", "x", True, True)
+    assert hub.take_counters()["sent_bytes"] > 0
+    await hub.publish_state("e", "d", "x", True, True)
+    assert hub.take_counters() == {"sent_bytes": 0, "suppressed": 1, "peak": 1}
+    assert hub.take_counters() == {"sent_bytes": 0, "suppressed": 0, "peak": 0}
 
 
 async def test_expired_request_is_ignored(setup):

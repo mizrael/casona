@@ -120,6 +120,10 @@ a.row:hover, .row > a:hover { background: var(--bg); }
 .power[aria-checked="false"] { background: #e3dbd0; color: var(--ink); box-shadow: none; }
 .chart { width: 100%; height: 150px; display: block; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 3; }
+.resource-pair progress, .w progress { display: block; width: 100%; height: 9px; appearance: none; border: 0; border-radius: 10px; overflow: hidden; background: var(--bg); }
+progress::-webkit-progress-bar { background: var(--bg); }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 10px; }
+progress::-moz-progress-bar { background: var(--accent); border-radius: 10px; }
 .chart .area { fill: var(--accent-soft); }
 .chart .goal { stroke: var(--heat); stroke-dasharray: 6 6; stroke-width: 2; }
 .chart text { fill: var(--muted); font-size: 12px; font-weight: 600; }
