@@ -26,7 +26,11 @@ export function setLang(lang: Lang | null | undefined): void {
 
 setLang(null)
 
+export function inLanguage(key: Key, lang?: Lang | null): string {
+  return dictionaries[lang ?? locale.value][key]
+}
+
 export function t(key: Key, params?: Record<string, string | number>): string {
-  const text = dictionaries[locale.value][key]
+  const text = inLanguage(key)
   return params ? text.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match)) : text
 }

@@ -73,6 +73,8 @@ async def test_power_strip_outlets_become_devices():
 async def test_hub_children_states_events_and_membership():
     plugin, transport, data = make(hub_fixture(), "hub")
     await plugin.start("e1", data, "s1")
+    devices = sent(plugin, "devices")[-1]["devices"]
+    assert [e["key"] for d in devices for e in d["entities"] if e.get("risky")] == ["siren"]
     assert entities(plugin) == {
         "3c52a1000000": [("siren", "switch", None)],
         "aa01": [

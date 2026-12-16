@@ -71,7 +71,7 @@ def entity(device: Device, spec: Spec) -> Entity:
     unit = spec.unit
     if spec.feature == "temperature":
         unit = UNITS.get(str(device.features["temperature"].unit), "°C")
-    return Entity(spec.key, spec.kind, spec.name, unit)
+    return Entity(spec.key, spec.kind, spec.name, unit, risky=True if spec.key == "siren" else None)
 
 
 def value(device: Device, spec: Spec) -> Any:

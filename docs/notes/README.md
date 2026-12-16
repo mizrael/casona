@@ -2,6 +2,7 @@
 
 - [state](state.md): state owner task, revisions, subscribers, WebSocket resync
 - [auth](auth.md): users, sessions, tokens, rate limiting, Origin checks (CSRF, WebSocket), first-run setup code, profile update
+- [assistant](assistant.md): LAN connection to Whisper, direct commands, confirmation and privacy
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
 - [tls](tls.md): Secure address (DuckDNS + Let's Encrypt), SNI fallback and hot swap, renewal, reachability ping, Pebble test
 - [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, container image, backup, first admin and setup code

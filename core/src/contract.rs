@@ -150,6 +150,8 @@ pub struct EntityInfo {
     #[serde(default)]
     #[schemars(length(max = 8), extend("uniqueItems" = true))]
     pub sources: Option<Vec<String>>,
+    #[serde(default)]
+    pub risky: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -308,6 +308,7 @@ async fn replace(
         return Err(e);
     }
     state.epoch.send_modify(|e| *e += 1);
+    state.assistant.restored(opened.payload.assistant.clone()).await;
     state.automations.replace(opened.automations).await;
     if let Err(e) = state.hub.send(Update::ReplaceLabels(opened.payload.labels())).await {
         tracing::error!(error = %e, "restored labels not applied");

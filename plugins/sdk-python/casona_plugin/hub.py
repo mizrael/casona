@@ -51,6 +51,7 @@ class Entity:
     unit: str | None = None
     modes: list[str] | None = None
     sources: list[str] | None = None
+    risky: bool | None = None
 
 
 @dataclass

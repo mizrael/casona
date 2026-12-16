@@ -50,7 +50,20 @@ pub struct Entity {
     pub modes: Option<Vec<ThermostatMode>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub risky: bool,
     pub available: bool,
+}
+
+impl Entity {
+    pub fn check_command(&self, name: &str, data: &Value) -> Result<(), String> {
+        crate::contract::check_command(self.kind, name, data)?;
+        crate::contract::check_supported(self.modes.as_deref(), name, data)?;
+        if name == "play" {
+            crate::contract::check_source(self.sources.as_deref().unwrap_or_default(), data)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

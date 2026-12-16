@@ -5,6 +5,7 @@ import { api, errorText, type Widget } from '../api/client'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import DashboardChips from '../components/DashboardChips.vue'
 import Icon from '../components/Icon.vue'
+import Voice from '../components/Voice.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { commandError } from '../commands'
 import { t } from '../i18n'
@@ -119,5 +120,12 @@ async function signOut() {
     <div v-if="editing && dashboard && id !== HOME" class="center room-delete">
       <ConfirmButton big :label="t('common.delete')" :confirm="t('common.deleteName', { name: dashboard.name })" @confirm="removeDashboard" />
     </div>
+    <Voice v-if="!editing" />
   </main>
 </template>
+
+<style scoped>
+.app:not(.editing) { padding-bottom: 184px; }
+.app.solo { padding-bottom: 120px; }
+@media (min-width: 900px) { .app:not(.editing) { padding-bottom: 128px; } }
+</style>

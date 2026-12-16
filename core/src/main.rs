@@ -225,6 +225,7 @@ async fn serve(
         }
     };
     let state = state.with_data(data.clone()).with_address(address);
+    state.assistant.start(&pool, state.logs.clone()).await?;
     if !auth::has_users(&pool).await.map_err(|e| anyhow::anyhow!("{e}"))? {
         let code = state.setup_code.generate();
         tracing::warn!("no users yet; first-run setup code: {code}");

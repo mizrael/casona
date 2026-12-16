@@ -11,6 +11,8 @@
 - Undo a restore: `docker compose stop core && docker compose run --rm core rollback /data/snapshots/pre-restore-<ms>.db && docker compose start core`.
 - `deploy/init.sh` also writes the host's LAN IP to `deploy/.env` (`CASONA_HOST_IP`), the Secure address prefill; after the host's IP changes, rerun it and `docker compose up -d core` (a restart keeps the old environment).
 - MQTT: `deploy/init.sh` once; core reads `CASONA_MQTT_HOST` and the secrets `mqtt_core_password` and `master_key`. Without `CASONA_MQTT_HOST` plugins are disabled.
+- [Speech](assistant.md): deployment supplies `~/.config/casona/whisper/link.json` (0700 directory, atomic 0600 file): `version` 1, `origin`, `ip`, `ca_pem` and `token` (32 random bytes, unpadded base64url). No private key or system trust changes.
+- Normal deployment (`init.sh` then Compose up) stages a private copy under `secrets/voice` for core alone, checks UID 65532 can open it at `/run/casona/whisper/link.json`, and changes a nonsecret label so core reloads replacements. A missing link leaves the managed directory empty, disabling speech. Never-provisioned installs retain manual settings.
 - `TZ` (IANA name, default UTC) sets the zone for automation times.
 - Image builds from the repo root (`docker build -f core/Dockerfile .`): a node stage builds `web/` into `/web`.
 - Migration 0007 turns free-text device rooms into `rooms` rows (case-insensitive dedupe, icon `other`); an older image can't read the new `device_labels`, so take a backup before upgrading.
