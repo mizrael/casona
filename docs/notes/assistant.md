@@ -2,8 +2,9 @@
 
 - The browser talks only to Casona. Voice and status require sign-in; settings require an admin. Normal Origin checks apply regardless of browser IP or forwarding headers.
 - Casona runs on the home LAN. Keep Whisper on Homeserver's loopback. The separate LAN-only HTTPS proxy must allow only Casona to reach `GET /health` and `POST /v1/audio/transcriptions`. No public or forwarded access to those endpoints.
-- [Deployment](deploy.md) pairs core, not the microphone. The link pins a private IPv4 and one proxy issuer root for `https://speech.example.internal:9443`. Core verifies the name and chain without DNS, system roots or redirects, and sends the link bearer only to those two routes.
-- Managed recognition accepts only language changes (Auto EN/IT by default). Missing or invalid managed credentials leave speech offline, never on another server. Restore keeps the managed link; backups exclude it.
+- [Deployment](deploy.md) pairs core, not the microphone. Core saves the validated HTTPS origin and private IPv4 in SQLite's `whisper` row, separate from manual settings. The bearer and issuer root stay in the protected link.
+- Core checks the saved endpoint against the link at startup. A valid replacement updates the row. Missing or invalid links leave paired speech offline, even if a manual server was approved. Settings exports and restores omit the pairing.
+- Core connects directly to the pinned IP, verifies the TLS hostname with only the paired root and sends the bearer only to those two routes. No DNS or redirects. Admins can change only the language (Auto EN/IT by default).
 - Without provisioning, the existing admin HTTPS origin and private IPv4 settings use platform trust and require reapproval after restore. Neither mode changes microphone consent.
 - Signed-in users share a per-user limit of one active request and ten utterances per minute. `POST /api/v1/assistant/utterances` accepts 16 kHz mono PCM16 WAV (10 s, 512 KiB) or JSON `{"text":"accendi la radio"}` (1 KiB text). Typed input never contacts Whisper.
 - Core matches EN/IT phrases to entity capabilities, not brands. `risky` holds the entire action list for 30 s; POST or DELETE `/api/v1/assistant/confirmations/{id}` once with the original credential. Unknown outcomes are never retried.

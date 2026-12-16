@@ -166,9 +166,11 @@ async fn provisioned_speech_never_uses_or_approves_a_saved_endpoint() {
         ip: "10.0.0.15".into(),
         language: None,
     };
-    legacy.write(&mut pool.acquire().await.unwrap(), false).await.unwrap();
+    legacy.write(&mut pool.acquire().await.unwrap(), true).await.unwrap();
     let path = dir.path().join("whisper");
-    let manual = settings::Server::load(legacy.clone(), true, &path);
+    let manual = settings::Server::load(&mut pool.acquire().await.unwrap(), &path)
+        .await
+        .unwrap();
     assert!(manual.speech.is_some());
     let assistant = Assistant::default();
     std::fs::create_dir(&path).unwrap();
@@ -185,7 +187,10 @@ async fn provisioned_speech_never_uses_or_approves_a_saved_endpoint() {
         if let Some(contents) = contents {
             std::fs::write(path.join("link.json"), contents).unwrap();
         }
-        *assistant.server.write().await = settings::Server::load(legacy.clone(), true, &path);
+        legacy.write(&mut pool.acquire().await.unwrap(), false).await.unwrap();
+        *assistant.server.write().await = settings::Server::load(&mut pool.acquire().await.unwrap(), &path)
+            .await
+            .unwrap();
         let client = assistant.server.read().await.speech.clone();
         assert_eq!(client.is_some(), valid);
         let status = serde_json::to_value(assistant.settings().await).unwrap();
@@ -226,6 +231,76 @@ async fn provisioned_speech_never_uses_or_approves_a_saved_endpoint() {
             client.as_ref().map(Arc::as_ptr)
         );
     }
+}
+
+#[tokio::test]
+async fn managed_endpoint_survives_restart_and_only_valid_links_replace_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("voice.db");
+    let path = dir.path().join("whisper");
+    std::fs::create_dir(&path).unwrap();
+    let file = path.join("link.json");
+    let root = rcgen::generate_simple_self_signed(vec!["fixture.test".into()])
+        .unwrap()
+        .cert
+        .pem();
+    let mut link = speech::tests::link(&root);
+    std::fs::write(&file, link.to_string()).unwrap();
+    let pool = crate::db::open(&db).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let manual = Recognition {
+        origin: "https://manual.test".into(),
+        ip: "10.42.0.7".into(),
+        language: Some(Lang::It),
+    };
+    manual.write(&mut conn, true).await.unwrap();
+    let server = settings::Server::load(&mut conn, &path).await.unwrap();
+    assert!(server.speech.is_some());
+    let export = crate::backup::Payload::read(&mut conn, None).await.unwrap();
+    assert_eq!(export.assistant, manual);
+    let exported = serde_json::to_string(&export).unwrap();
+    for field in ["origin", "ip", "token", "ca_pem"] {
+        assert!(!exported.contains(&link[field].to_string()));
+    }
+    drop(conn);
+    pool.close().await;
+
+    let pool = crate::db::open(&db).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let read = async |conn: &mut sqlx::SqliteConnection| {
+        sqlx::query_as::<_, (String, String)>("SELECT origin, ip FROM whisper")
+            .fetch_one(conn)
+            .await
+            .unwrap()
+    };
+    let initial = read(&mut conn).await;
+    assert_eq!(initial, ("https://dictation.test:8743".into(), "10.23.45.67".into()));
+    sqlx::query("PRAGMA query_only = ON").execute(&mut *conn).await.unwrap();
+    let restarted = settings::Server::load(&mut conn, &path).await.unwrap();
+    assert!(restarted.speech.is_some());
+    assert_eq!(restarted.settings.language, Some(Lang::It));
+    sqlx::query("PRAGMA query_only = OFF")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    link["origin"] = json!("https://repaired.test");
+    link["ip"] = json!("10.42.0.8");
+    let mut invalid = link.clone();
+    invalid["token"] = json!("invalid");
+    std::fs::write(&file, invalid.to_string()).unwrap();
+    assert!(settings::Server::load(&mut conn, &path).await.unwrap().speech.is_none());
+    assert_eq!(read(&mut conn).await, initial);
+    std::fs::write(&file, link.to_string()).unwrap();
+    assert!(settings::Server::load(&mut conn, &path).await.unwrap().speech.is_some());
+    assert_eq!(
+        read(&mut conn).await,
+        ("https://repaired.test".into(), "10.42.0.8".into())
+    );
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(&path).unwrap();
+    let missing = settings::Server::load(&mut conn, &path).await.unwrap();
+    assert!(missing.speech.is_none());
+    assert!(missing.settings.origin.is_empty());
 }
 
 #[tokio::test]

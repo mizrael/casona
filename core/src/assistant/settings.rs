@@ -8,7 +8,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use url::{Host, Url};
 use utoipa::ToSchema;
 
-use super::speech::Speech;
+use super::speech::{Link, Speech};
 use super::{Assistant, Sample};
 use crate::address::parse_ip;
 use crate::auth::Lang;
@@ -24,33 +24,33 @@ pub struct Recognition {
     pub language: Option<Lang>,
 }
 
-impl Recognition {
-    fn endpoint(&self) -> Option<(String, Ipv4Addr)> {
-        let ip = parse_ip(&self.ip)?;
-        let url = Url::parse(&self.origin).ok()?;
-        if self.origin.len() > 512
-            || url.scheme() != "https"
-            || url.port() == Some(0)
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || self.origin.contains(['@', '\\'])
-            || self.origin.chars().any(char::is_whitespace)
-        {
-            return None;
-        }
-        match url.host()? {
-            Host::Ipv4(addr) if addr == ip => {}
-            Host::Domain(_) => {}
-            _ => return None,
-        }
-        Some((url.origin().ascii_serialization(), ip))
+pub(super) fn endpoint(origin: &str, ip: &str) -> Option<(String, Ipv4Addr)> {
+    let ip = parse_ip(ip)?;
+    let url = Url::parse(origin).ok()?;
+    if origin.len() > 512
+        || url.scheme() != "https"
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || origin.contains(['@', '\\'])
+        || origin.chars().any(char::is_whitespace)
+    {
+        return None;
     }
+    match url.host()? {
+        Host::Ipv4(addr) if addr == ip => {}
+        Host::Domain(_) => {}
+        _ => return None,
+    }
+    Some((url.origin().ascii_serialization(), ip))
+}
 
+impl Recognition {
     pub(crate) fn valid(&self) -> bool {
-        (self.origin.is_empty() && self.ip.is_empty()) || self.endpoint().is_some()
+        (self.origin.is_empty() && self.ip.is_empty()) || endpoint(&self.origin, &self.ip).is_some()
     }
 
     pub(crate) async fn read(conn: &mut SqliteConnection) -> sqlx::Result<Self> {
@@ -80,23 +80,28 @@ pub(super) struct Server {
 }
 
 impl Server {
-    pub(super) fn load(settings: Recognition, approved: bool, directory: &Path) -> Self {
-        if matches!(directory.try_exists(), Ok(false)) {
-            return Self::manual(settings.clone(), approved).unwrap_or_else(|e| {
+    pub(super) async fn load(conn: &mut SqliteConnection, directory: &Path) -> sqlx::Result<Self> {
+        let settings = Recognition::read(conn).await?;
+        let saved: Option<(String, String)> = sqlx::query_as("SELECT origin, ip FROM whisper WHERE id = 1")
+            .fetch_optional(&mut *conn)
+            .await?;
+        if saved.is_none() && matches!(directory.try_exists(), Ok(false)) {
+            let approved: bool = sqlx::query_scalar("SELECT approved FROM assistant WHERE id = 1")
+                .fetch_one(&mut *conn)
+                .await?;
+            return Ok(Self::manual(settings.clone(), approved).unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "speech disabled");
                 Self {
                     settings,
                     ..Self::default()
                 }
-            });
+            }));
         }
-        let speech = std::fs::read(directory.join("link.json"))
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| Speech::paired(&bytes));
+        let speech = Self::paired(conn, directory, saved).await;
         if speech.is_err() {
             tracing::warn!("managed speech link unavailable");
         }
-        Self {
+        Ok(Self {
             managed: true,
             speech: speech.ok().map(Arc::new),
             settings: Recognition {
@@ -104,7 +109,28 @@ impl Server {
                 ..Recognition::default()
             },
             online: false,
+        })
+    }
+
+    async fn paired(
+        conn: &mut SqliteConnection,
+        directory: &Path,
+        saved: Option<(String, String)>,
+    ) -> anyhow::Result<Speech> {
+        let link = Link::parse(&std::fs::read(directory.join("link.json"))?)?;
+        let (speech, changed) = Speech::paired(&link, saved)?;
+        if !changed {
+            return Ok(speech);
         }
+        sqlx::query(
+            "INSERT INTO whisper (id, origin, ip) VALUES (1, ?, ?) \
+             ON CONFLICT(id) DO UPDATE SET origin = excluded.origin, ip = excluded.ip",
+        )
+        .bind(&link.origin)
+        .bind(&link.ip)
+        .execute(conn)
+        .await?;
+        Ok(speech)
     }
 
     fn manual(settings: Recognition, approved: bool) -> ApiResult<Self> {
@@ -113,7 +139,7 @@ impl Server {
                 "expected a Whisper HTTPS origin and private IPv4 address".into(),
             ));
         }
-        let speech = if approved && let Some((origin, ip)) = settings.endpoint() {
+        let speech = if approved && let Some((origin, ip)) = endpoint(&settings.origin, &settings.ip) {
             Some(Arc::new(Speech::new(&origin, ip)?))
         } else {
             None
@@ -146,11 +172,8 @@ struct Latency {
 impl Assistant {
     pub async fn start(self: &Arc<Self>, pool: &SqlitePool, logs: Logs) -> anyhow::Result<()> {
         let mut conn = pool.acquire().await?;
-        let settings = Recognition::read(&mut conn).await?;
-        let approved: bool = sqlx::query_scalar("SELECT approved FROM assistant WHERE id = 1")
-            .fetch_one(&mut *conn)
-            .await?;
-        *self.server.write().await = Server::load(settings, approved, Path::new("/run/casona/whisper"));
+        let server = Server::load(&mut conn, Path::new("/run/casona/whisper")).await?;
+        *self.server.write().await = server;
         drop(conn);
         let assistant = self.clone();
         tokio::spawn(async move {
