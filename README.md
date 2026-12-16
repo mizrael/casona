@@ -19,6 +19,8 @@ The built-in plugins and the `discovery` container start with the stack. Found d
 
 **Direct commands:** hold the dashboard microphone to speak, or type when speech is offline. English and Italian recognition are independent of the interface language. A [provisioned LAN link to Homeserver](docs/notes/assistant.md) enables speech without entering an address or credentials.
 
+Admins can use **Settings → System → Recognition → Test speech** to see the transcript and language without triggering commands or saving the recording.
+
 Approve any other plugin by creating its MQTT user, then start it with its profile:
 
 ```sh

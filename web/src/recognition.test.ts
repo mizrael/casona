@@ -1,13 +1,36 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import createClient from 'openapi-fetch'
+import type { paths } from './api/schema'
 import { setLang } from './i18n'
 import { recognitionError, useRecognition } from './recognition'
+import { transcribe } from './speech'
 
-const { get, put } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
-vi.mock('./api/client', () => ({ api: { GET: get, PUT: put }, errorText: () => 'Failed' }))
+const { get, put, post } = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
+vi.mock('./api/client', () => ({ api: { GET: get, PUT: put, POST: post }, errorText: () => 'Failed' }))
 
 afterEach(() => {
   vi.resetAllMocks()
   setLang('en')
+})
+
+it('posts speech tests only to transcription, even when the result is a command', async () => {
+  setLang('it')
+  const reply = { language: 'en', text: 'turn the radio on' }
+  const fetch = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(Response.json(reply))
+  const client = createClient<paths>({ baseUrl: 'https://home.invalid/api/v1', fetch })
+  post.mockImplementation(client.POST)
+  const controller = new AbortController()
+  const { data } = await transcribe(new Blob(['RIFF'], { type: 'audio/wav' }), controller.signal)
+  expect(data).toEqual(reply)
+  expect(fetch).toHaveBeenCalledOnce()
+  const request = fetch.mock.calls[0][0]
+  expect(request.url).toBe('https://home.invalid/api/v1/assistant/transcribe')
+  expect(request.mode).toBe('same-origin')
+  expect(request.redirect).toBe('error')
+  expect(request.headers.get('Content-Type')).toBe('audio/wav')
+  expect(await request.text()).toBe('RIFF')
+  controller.abort()
+  expect(request.signal.aborted).toBe(true)
 })
 
 it('saves managed language immediately, serializes taps and rolls back to the last saved choice', async () => {

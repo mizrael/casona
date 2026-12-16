@@ -5,6 +5,7 @@ import { entityIcon } from './kinds'
 import { layout } from './layout'
 import { live } from './live'
 import { roomOf } from './rooms'
+import { statusError, wavRequest } from './speech'
 
 type Reply = Schemas['VoiceReply']
 
@@ -44,13 +45,7 @@ async function discard(id: string) {
 function send(input: string | Blob) {
   return typeof input === 'string'
     ? api.POST('/assistant/utterances', { body: { text: input } })
-    : api.POST('/assistant/utterances', {
-        headers: { 'Content-Type': 'audio/wav' },
-        redirect: 'error',
-        mode: 'same-origin',
-        body: [],
-        bodySerializer: () => input,
-      })
+    : api.POST('/assistant/utterances', wavRequest(input))
 }
 
 export function useAssistant() {
@@ -117,12 +112,10 @@ export function useAssistant() {
         return
       }
       if (!data) {
-        if (response.status === 404 && id) error.value = 'voice.expired'
-        else if (response.status === 429) error.value = 'logs.rateLimited'
-        else if (response.status === 503) {
-          online.value = false
-          error.value = 'voice.offline'
-        } else error.value = response.status === 400 || response.status === 403 ? 'voice.error' : 'voice.unknown'
+        const { status } = response
+        if (status === 503) online.value = false
+        if (status === 404 && id) error.value = 'voice.expired'
+        else error.value = statusError(status) ?? (status === 400 || status === 403 ? 'voice.error' : 'voice.unknown')
         return
       }
       reply.value = data

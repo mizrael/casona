@@ -8,13 +8,14 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::app::AppState;
 use crate::assistant::{Input, Recognition, VoiceReply, VoiceSettings};
-use crate::auth::{Admin, AuthUser};
+use crate::auth::{Admin, AuthUser, Lang};
 use crate::error::{ApiError, ApiResult};
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(voice_status))
         .routes(routes!(voice_settings, save_voice_settings))
+        .routes(routes!(transcribe))
         .routes(routes!(utterance))
         .routes(routes!(confirm_voice, cancel_voice))
 }
@@ -53,6 +54,36 @@ struct TypedCommand {
     text: String,
 }
 
+#[derive(Serialize, ToSchema)]
+struct Transcription {
+    language: Lang,
+    text: String,
+}
+
+#[utoipa::path(post, path = "/assistant/transcribe", tag = "assistant",
+    request_body(content = Vec<u8>, content_type = "audio/wav"),
+    responses((status = 200, body = Transcription), (status = 400), (status = 401), (status = 403), (status = 429), (status = 503)))]
+async fn transcribe(
+    Admin(user): Admin,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Transcription>> {
+    let (language, text) = state.assistant.test_speech(&user, recording(&headers, body)?).await?;
+    Ok(Json(Transcription { language, text }))
+}
+
+fn content_type(headers: &HeaderMap) -> Option<&str> {
+    headers.get(CONTENT_TYPE)?.to_str().ok()?.split(';').next()
+}
+
+fn recording(headers: &HeaderMap, body: Bytes) -> ApiResult<Bytes> {
+    if content_type(headers) != Some("audio/wav") || !valid_wav(&body) {
+        return Err(ApiError::BadRequest("expected a 16 kHz mono PCM WAV recording".into()));
+    }
+    Ok(body)
+}
+
 #[utoipa::path(post, path = "/assistant/utterances", tag = "assistant",
     request_body(content((TypedCommand = "application/json"), (Vec<u8> = "audio/wav"))),
     responses((status = 200, body = VoiceReply), (status = 400), (status = 403), (status = 429), (status = 503)))]
@@ -62,35 +93,27 @@ async fn utterance(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<VoiceReply>> {
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next());
-    let input = match content_type {
-        Some("application/json") => {
-            let command: TypedCommand =
-                serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid command".into()))?;
-            if command.text.trim().is_empty() || command.text.len() > 1024 {
-                return Err(ApiError::BadRequest("expected a command of up to 1024 bytes".into()));
-            }
-            Input::Text(command.text)
+    let input = if content_type(&headers) == Some("application/json") {
+        let command: TypedCommand =
+            serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest("invalid command".into()))?;
+        if command.text.trim().is_empty() || command.text.len() > 1024 {
+            return Err(ApiError::BadRequest("expected a command of up to 1024 bytes".into()));
         }
-        Some("audio/wav") => {
-            if !valid_wav(&body) {
-                return Err(ApiError::BadRequest("invalid WAV recording".into()));
-            }
-            Input::Audio(body)
-        }
-        _ => return Err(ApiError::BadRequest("expected JSON or 16 kHz mono PCM WAV".into())),
+        Input::Text(command.text)
+    } else {
+        Input::Audio(recording(&headers, body)?)
     };
     state.assistant.run(&state, &user, input).await.map(Json)
 }
+
+pub(super) const MAX_WAV_BYTES: usize = 44 + 320_000;
 
 fn valid_wav(body: &[u8]) -> bool {
     let Some((header, samples)) = body.split_at_checked(44) else {
         return false;
     };
-    (2..=320_000).contains(&samples.len())
+    body.len() <= MAX_WAV_BYTES
+        && !samples.is_empty()
         && samples.len().is_multiple_of(2)
         && &header[..4] == b"RIFF"
         && header[4..8] == ((body.len() - 8) as u32).to_le_bytes()
