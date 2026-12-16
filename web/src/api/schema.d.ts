@@ -68,6 +68,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/assistant/confirmations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm_voice"];
+        delete: operations["cancel_voice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["voice_settings"];
+        put: operations["save_voice_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["voice_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/utterances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["utterance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -791,6 +855,7 @@ export interface components {
             kind: components["schemas"]["Kind"];
             modes?: components["schemas"]["ThermostatMode"][] | null;
             name: string;
+            risky?: boolean;
             sources?: string[] | null;
             state: unknown;
             unit?: string | null;
@@ -864,13 +929,19 @@ export interface components {
             version: string;
         };
         /** @enum {string} */
-        Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button" | "media_player";
+        Kind: "sensor" | "binary" | "switch" | "dimmer" | "thermostat" | "camera" | "button" | "media_player";
         /** @enum {string} */
         Lang: "en" | "it";
         LastExport: {
             /** Format: int64 */
             at: number;
             version: string;
+        };
+        Latency: {
+            /** Format: int64 */
+            p50: number;
+            /** Format: int64 */
+            p95: number;
         };
         LogDetail: components["schemas"]["LogEntry"] & {
             related: components["schemas"]["LogEntry"][];
@@ -947,6 +1018,11 @@ export interface components {
         };
         /** @enum {string} */
         Reason: "normal_stop" | "crash" | "connection_lost" | "wrong_credentials" | "rate_limited" | "unsupported" | "timeout" | "other";
+        Recognition: {
+            ip: string;
+            language?: components["schemas"]["Lang"] | null;
+            origin: string;
+        };
         RestoreRequest: {
             /** Format: byte */
             file: string;
@@ -1013,12 +1089,43 @@ export interface components {
             id: number;
             name: string;
         };
+        TypedCommand: {
+            text: string;
+        };
         User: {
             /** Format: int64 */
             id: number;
             lang?: components["schemas"]["Lang"] | null;
             name: string;
             role: components["schemas"]["Role"];
+        };
+        VoiceAction: {
+            command: string;
+            data: Record<string, unknown>;
+            entity: string;
+        };
+        /** @enum {string} */
+        VoiceOutcome: "ok" | "confirm" | "unrecognized" | "unknown" | "error";
+        VoiceReply: {
+            actions: components["schemas"]["VoiceAction"][];
+            /** Format: int64 */
+            expires_in?: number | null;
+            id?: string | null;
+            language?: components["schemas"]["Lang"] | null;
+            outcome: components["schemas"]["VoiceOutcome"];
+            text: string;
+        };
+        VoiceSettings: {
+            approved: boolean;
+            managed: boolean;
+            online: boolean;
+            route?: components["schemas"]["Latency"] | null;
+            settings: components["schemas"]["Recognition"];
+            speech?: components["schemas"]["Latency"] | null;
+            validate?: components["schemas"]["Latency"] | null;
+        };
+        VoiceStatus: {
+            online: boolean;
         };
         When: {
             /** Format: double */
@@ -1195,6 +1302,189 @@ export interface operations {
             };
             /** @description A setup or renewal is running */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_voice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceReply"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancel_voice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    voice_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettings"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    save_voice_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Recognition"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    voice_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatus"];
+                };
+            };
+        };
+    };
+    utterance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TypedCommand"];
+                "audio/wav": number[];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceReply"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

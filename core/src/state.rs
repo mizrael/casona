@@ -475,6 +475,7 @@ mod tests {
             unit: Some("°C".into()),
             modes: None,
             sources: None,
+            risky: false,
             available: true,
         };
         (device, entity)

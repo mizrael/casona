@@ -4,6 +4,41 @@ cd "$(dirname "$0")"
 umask 077
 mkdir -p secrets
 chmod 700 secrets
+if [ -d secrets/voice ] && [ ! -w secrets/voice ]; then
+  rmdir secrets/voice
+fi
+mkdir -p secrets/voice
+chmod 711 secrets/voice
+source_dir=${HOME:+"$HOME/.config/casona/whisper"}
+target=secrets/voice/whisper
+revision=
+if [ -d "$source_dir" ] || [ -d "$target" ]; then
+  mkdir -p "$target"
+  chmod 711 "$target"
+  if [ -n "$source_dir" ] && [ -f "$source_dir/link.json" ]; then
+    tmp=$(mktemp "$target/.link.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    cat "$source_dir/link.json" > "$tmp"
+    digest=$(openssl dgst -sha256 -r "$tmp")
+    revision=${digest%% *}
+    image=$(docker compose -f docker-compose.yml config --images mosquitto)
+    helper() {
+      docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        --cpus 2 --memory 3g --entrypoint /bin/sh "$@"
+    }
+    helper --cap-add CHOWN -v "$PWD/$tmp:/link.json" "$image" -c 'chown 65532:65532 /link.json'
+    helper --user 65532:65532 -v "$PWD/secrets/voice:/run/casona:ro" -i "$image" -se "/run/casona/whisper/${tmp##*/}" <<'SH'
+test "$(stat -c %u:%g:%a "$1")" = 65532:65532:600
+exec 3< "$1"
+SH
+    mv -f "$tmp" "$target/link.json"
+    trap - EXIT
+  else
+    revision=missing
+    rm -f "$target/link.json"
+    echo "Whisper link missing; speech disabled" >&2
+  fi
+fi
 [ -s secrets/master_key ] || openssl rand -base64 32 | tr -d '\n' > secrets/master_key
 chmod 644 secrets/master_key
 [ -s secrets/go2rtc_password ] || openssl rand -hex 32 > secrets/go2rtc_password
@@ -17,8 +52,9 @@ case "$(uname -s)" in
 esac
 tmp=$(mktemp .env.XXXXXX)
 if [ -e .env ]; then
-  grep -v '^CASONA_HOST_IP=' .env > "$tmp" || [ $? -eq 1 ] || { rm -f "$tmp"; exit 1; }
+  grep -Ev '^CASONA_(HOST_IP|WHISPER_REVISION)=' .env > "$tmp" || [ $? -eq 1 ] || { rm -f "$tmp"; exit 1; }
 fi
+[ -z "$revision" ] || echo "CASONA_WHISPER_REVISION=$revision" >> "$tmp"
 [ -n "$ip" ] && echo "CASONA_HOST_IP=$ip" >> "$tmp"
 mv "$tmp" .env
 echo "Host LAN IP: ${ip:-not found}; apply with: docker compose up -d core"

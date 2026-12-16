@@ -15,7 +15,11 @@ services:
       args: [CASONA_REVISION]
     restart: unless-stopped
     ports: ["8443:8443"]
-    volumes: [core-data:/data]
+    volumes:
+      - core-data:/data
+      - ./secrets/voice:/run/casona:ro
+    labels:
+      casona.whisper-revision: "${CASONA_WHISPER_REVISION:-}"
     environment:
       CASONA_MQTT_HOST: mosquitto
       CASONA_GO2RTC: http://go2rtc:1984

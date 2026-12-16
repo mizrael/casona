@@ -7,14 +7,12 @@ import Icon from '../components/Icon.vue'
 import { commandError } from '../commands'
 import { clock, useHistory } from '../history'
 import { t } from '../i18n'
-import { deviceEntities, formatState, tileIcon } from '../kinds'
+import { PRIMARY, deviceEntities, formatState, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { roomIcon, roomOf } from '../rooms'
 import { isAdmin } from '../session'
 import { usePageTitle } from '../title'
-
-const CONTROLS = ['thermostat', 'switch', 'camera', 'button', 'media_player']
 
 const route = useRoute()
 const router = useRouter()
@@ -84,7 +82,7 @@ function back() {
       <EntityMain
         :key="selected.id"
         :entity="selected"
-        :control="CONTROLS.includes(selected.kind)"
+        :control="PRIMARY.includes(selected.kind)"
         :changes="history.changesOf(selected.id)"
         :events="history.eventsOf(selected.id)"
         :now="history.now.value"

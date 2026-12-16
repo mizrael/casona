@@ -1,19 +1,32 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, type AddressStatus, type Schemas } from '../api/client'
 import { SUFFIX } from '../address'
 import Icon from '../components/Icon.vue'
 import SettingsHeader from '../components/SettingsHeader.vue'
 import { locale, t } from '../i18n'
+import { useRecognition } from '../recognition'
 
 const backup = ref<Schemas['BackupStatus']>()
 const address = ref<AddressStatus | null>(null)
+const { status, refresh, error } = useRecognition()
+const configured = computed(() => status.value?.managed || !!status.value?.settings.origin)
+const subtitle = computed(() => {
+  if (!configured.value) return t('recognition.unset')
+  if (!status.value?.online) return t('common.offline')
+  const lang = status.value.settings.language
+  return lang === 'it' ? 'Italiano' : lang === 'en' ? 'English' : 'Auto · EN / IT'
+})
+let timer: ReturnType<typeof setInterval>
 
 onMounted(async () => {
+  void refresh()
+  timer = setInterval(refresh, 30000)
   const [result, secure] = await Promise.all([api.GET('/backup'), api.GET('/address')])
   backup.value = result.data
   address.value = secure.data ?? null
 })
+onBeforeUnmount(() => clearInterval(timer))
 
 const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
 </script>
@@ -21,6 +34,12 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 <template>
   <main class="app narrow">
     <SettingsHeader />
+    <RouterLink class="card row" :to="{ name: 'recognition' }">
+      <span :class="['ico', { on: status?.online, bad: configured && !status?.online }]"><Icon name="wave" /></span>
+      <span class="name">{{ t('title.recognition') }}<small v-if="error || status">{{ error || subtitle }}</small></span>
+      <span v-if="configured && !error" :class="['sdot', { bad: !status?.online }]" role="img" :aria-label="t(status?.online ? 'common.online' : 'common.offline')"></span>
+      <span class="chev"><Icon name="next" /></span>
+    </RouterLink>
     <RouterLink v-if="address" class="card row" :to="{ name: 'address' }">
       <span :class="['ico', { on: address.name }]"><Icon name="globe" /></span>
       <span class="name">
@@ -42,5 +61,6 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 </template>
 
 <style scoped>
+.ico.bad { background: #fbecea; color: #a3251a; }
 footer { margin-top: 16px; text-align: center; color: var(--muted); font-size: 14px; font-weight: 500; }
 </style>

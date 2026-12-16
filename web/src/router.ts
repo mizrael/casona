@@ -39,6 +39,7 @@ export const router = createRouter({
     { path: '/settings/rooms/:id(\\d+)', name: 'room-edit', component: () => import('./views/RoomEdit.vue'), meta: { title: 'title.room', admin: true } },
     { path: '/settings/logs', name: 'logs', component: () => import('./views/Logs.vue'), meta: { title: 'title.logs', admin: true } },
     { path: '/settings/system', name: 'system', component: () => import('./views/System.vue'), meta: { title: 'title.system', admin: true } },
+    { path: '/settings/system/recognition', name: 'recognition', component: () => import('./views/Recognition.vue'), meta: { title: 'title.recognition', admin: true } },
     { path: '/settings/system/backup', name: 'backup', component: () => import('./views/Backup.vue'), meta: { title: 'title.backup', admin: true } },
     { path: '/settings/system/backup/export', name: 'backup-export', component: () => import('./views/Export.vue'), meta: { title: 'title.export', admin: true } },
     { path: '/settings/system/backup/restore', name: 'backup-restore', component: () => import('./views/Restore.vue'), meta: { title: 'title.restore', admin: true } },

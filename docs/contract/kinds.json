@@ -46,6 +46,72 @@
       }
     }
   },
+  "dimmer": {
+    "state": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Nullable_DimmerState",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DimmerState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "$defs": {
+        "DimmerState": {
+          "type": "object",
+          "properties": {
+            "on": {
+              "type": "boolean"
+            },
+            "brightness": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "on",
+            "brightness"
+          ]
+        }
+      }
+    },
+    "commands": {
+      "turn_on": {
+        "type": "object",
+        "additionalProperties": false,
+        "title": "NoData",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "turn_off": {
+        "type": "object",
+        "additionalProperties": false,
+        "title": "NoData",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "set_brightness": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "brightness": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "brightness"
+        ],
+        "title": "SetBrightness",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      }
+    }
+  },
   "thermostat": {
     "state": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

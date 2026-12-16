@@ -123,6 +123,160 @@
         }
       }
     },
+    "/assistant/confirmations/{id}": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "confirm_voice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceReply"
+                }
+              }
+            }
+          },
+          "404": {},
+          "429": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "cancel_voice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {}
+        }
+      }
+    },
+    "/assistant/settings": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "voice_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettings"
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "save_voice_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Recognition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {},
+          "403": {}
+        }
+      }
+    },
+    "/assistant/status": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "voice_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assistant/utterances": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "utterance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TypedCommand"
+              }
+            },
+            "audio/wav": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceReply"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "429": {},
+          "503": {}
+        }
+      }
+    },
     "/auth/login": {
       "post": {
         "tags": [
@@ -2121,6 +2275,9 @@
           "name": {
             "type": "string"
           },
+          "risky": {
+            "type": "boolean"
+          },
           "sources": {
             "type": [
               "array",
@@ -2413,6 +2570,7 @@
           "sensor",
           "binary",
           "switch",
+          "dimmer",
           "thermostat",
           "camera",
           "button",
@@ -2439,6 +2597,25 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "Latency": {
+        "type": "object",
+        "required": [
+          "p50",
+          "p95"
+        ],
+        "properties": {
+          "p50": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "p95": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -2790,6 +2967,32 @@
           "other"
         ]
       },
+      "Recognition": {
+        "type": "object",
+        "required": [
+          "origin",
+          "ip"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "language": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Lang"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "RestoreRequest": {
         "type": "object",
         "required": [
@@ -3066,6 +3269,18 @@
           }
         }
       },
+      "TypedCommand": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "User": {
         "type": "object",
         "required": [
@@ -3093,6 +3308,145 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          }
+        }
+      },
+      "VoiceAction": {
+        "type": "object",
+        "required": [
+          "entity",
+          "command",
+          "data"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          },
+          "entity": {
+            "type": "string"
+          }
+        }
+      },
+      "VoiceOutcome": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "confirm",
+          "unrecognized",
+          "unknown",
+          "error"
+        ]
+      },
+      "VoiceReply": {
+        "type": "object",
+        "required": [
+          "text",
+          "outcome",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceAction"
+            }
+          },
+          "expires_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Lang"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/VoiceOutcome"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "VoiceSettings": {
+        "type": "object",
+        "required": [
+          "settings",
+          "managed",
+          "approved",
+          "online"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "route": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Latency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Recognition"
+          },
+          "speech": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Latency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Latency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "VoiceStatus": {
+        "type": "object",
+        "required": [
+          "online"
+        ],
+        "properties": {
+          "online": {
+            "type": "boolean"
           }
         }
       },

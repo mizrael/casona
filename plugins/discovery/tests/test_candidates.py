@@ -45,13 +45,28 @@ def test_onvif_probe_match_uses_sender_address():
     assert from_onvif("10.0.0.1", bomb) is None
 
 
-def test_tplink_reports_tapo_cameras_plugs_and_hubs_only():
+def test_tplink_reports_tapo_cameras_plugs_and_hubs():
     for kind, model in (("SMART.IPCAMERA", "C200"), ("SMART.TAPOPLUG", "P110"), ("SMART.TAPOHUB", "H100")):
         found = {"result": {"device_type": kind, "device_model": model, "mac": "AA-BB-CC-DD-EE-FF"}}
         assert from_tplink("10.0.0.9", 20002, found)["id"] == "AA-BB-CC-DD-EE-FF"
     bulb = {"result": {"device_type": "SMART.TAPOBULB", "device_model": "L530", "mac": "AA-BB-CC-DD-EE-00"}}
     assert from_tplink("10.0.0.9", 20002, bulb) is None
     assert from_tplink("10.0.0.9", 20002, {"result": "x"}) is None
+
+
+def test_kasa_dimmer_discovery_matches_both_protocols_without_claiming_other_models():
+    mac = "AA-BB-CC-DD-EE-FF"
+    for model in ("HS220(US)", "HS220", "HS2200"):
+        legacy = {"mic_type": "IOT.SMARTPLUGSWITCH", "model": model, "mic_mac": mac}
+        smart = {"device_type": "SMART.KASASWITCH", "device_model": model, "mac": mac}
+        old = from_tplink("10.0.0.9", 9999, {"system": {"get_sysinfo": legacy}})
+        new = from_tplink("10.0.0.9", 20002, {"result": smart})
+        assert old == new
+        if model == "HS2200":
+            assert old is None
+        else:
+            assert old["id"] == mac and old["model"] == model
+    assert from_tplink("10.0.0.9", 9999, {"system": []}) is None
 
 
 def test_announcer_skips_repeats_and_bounds_memory():

@@ -17,6 +17,8 @@ The built-in plugins and the `discovery` container start with the stack. Found d
 
 **Neon Clock:** Integrations → Neon Clock → Add. Enter the clock IP and compare the eight fingerprint digits with Settings → TLS on the clock. If they match, open the HTTPS `/agent` link, check the browser certificate against the clock before entering the one-time code from its TLS lock, then paste the agent token into Casona and choose a room. The device page controls saved stations and speaker volume (also used for alarms). If the certificate changes, remove the old entry and pair again.
 
+**Direct commands:** hold the dashboard microphone to speak, or type when speech is offline. English and Italian recognition are independent of the interface language. A [provisioned LAN link to Homeserver](docs/notes/assistant.md) enables speech without entering an address or credentials.
+
 Approve any other plugin by creating its MQTT user, then start it with its profile:
 
 ```sh
