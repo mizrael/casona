@@ -15,7 +15,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | `stop` | c→p req | `{id, expires, entry}` → `ok` \| `error` |
 | `command` | c→p req | `{id, expires, entry, device, entity, name, data}` → `ok` \| `error` |
 | `entry/update` | p→c req | `{id, expires, entry, data}` → `ok` after the SQLite commit |
-| `devices` | p→c | `{entry, request?, devices: [{key, name, model?, manufacturer?, secrets?, entities: [{key, kind, name, unit?, modes?, sources?}]}]}` |
+| `devices` | p→c | `{entry, request?, devices: [{key, name, model?, manufacturer?, secrets?, entities: [{key, kind, name, unit?, modes?, sources?, risky?}]}]}` |
 | `state` | p→c | `{entry, device, entity, state, available, request?}` (`device`, `entity` are keys) |
 | `event` | p→c | `{entry, device?, entity?, name, data}` (keys); fired as `<plugin>.<name>`, core adds `device`/`entity` ids to `data` |
 | `log` | p→c | `{level: info\|warning\|error, entry?, device?, message, reason?, code?, details?}`; at most 6 KiB, `entry` must be the plugin's, `device` is a key (see logs.md) |
@@ -34,6 +34,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | sensor | number or null | - |
 | binary | bool or null | - |
 | switch | bool or null | `turn_on {}`, `turn_off {}` |
+| dimmer | `{on: bool, brightness: 1–100}` or null | `turn_on {}`, `turn_off {}`, `set_brightness {brightness: 1–100}` |
 | thermostat | `{current, heat_setpoint?, cool_setpoint?, mode, unit}` | `set_setpoints {heat?, cool?}`, `set_mode {mode}` |
 | camera | null | - |
 | button | null | `press {}` |
@@ -48,13 +49,16 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 
 ## Core decisions
 
+- Kasa HS220 uses `tapo` with a `dimmer` entry. Only legacy XOR skips credentials. Check power before changing brightness because the legacy transition turns the light on. Confirm writes by readback; poll every 10 s.
+
 - One actor task (`plugins.rs`) owns plugin, entry and pending-request state; the MQTT glue (`mqtt.rs`) only moves bytes, so the contract is tested without a broker.
 - While a `start` is pending, only `devices`/`state` tagged with that start's id are buffered (max 4096, else the start fails) and applied after its `ok`; in `Idle` they are dropped. Failed or timed-out starts take the entry down and retry after 30 s (start is idempotent).
 - Messages or events for an entry core doesn't know get a `stop` (one in flight per entry), so entries deleted while the plugin was offline are stopped when it speaks again.
 - Device `available` is derived: true when any of its entities is available.
 - Thermostat `modes` is declared on the entity in `devices` (optional, thermostats only, 1-4 unique), not in `state`, so it survives a `null` state while the device is offline. Core refuses `set_mode` to an unlisted mode and setpoints the modes can't use (`heat` needs heat or auto, `cool` needs cool or auto) before the command reaches the plugin. mysa declares `off, heat`; resideo maps `allowedModes` (`EmergencyHeat` counts as heat, and `set_mode heat` uses it when plain `Heat` isn't allowed); esphome maps no climate entities yet.
 - Limits: 256 KiB MQTT packets (Mosquitto `max_packet_size`, advertised by core), 1024 devices x 256 entities per entry, 64 KiB entry data, request ids `[A-Za-z0-9_-]{1,64}`, `entry/update` expiry at most 1 h ahead. Plugin schemas compile with the linear-time `regex` engine.
-- Plugin ids `core`, `state`, `device`, `command`, `plugin`, `user`, `discovery` are reserved so plugin events can't impersonate core event types.
+- Plugin ids `core`, `state`, `device`, `command`, `plugin`, `user`, `discovery`, `assistant` are reserved so plugins can't impersonate core events or logs.
+- Set `risky: true` on an entity to require confirmation of spoken or typed assistant actions (e.g. the Tapo hub siren). No plugin-specific phrases.
 - Mosquitto `use_username_as_clientid` stops one account evicting another's session.
 - Every retained `online` restarts the plugin's entries; `offline`, an empty status or losing the broker marks them down.
 - A command's request id is its `command.sent` event id; `state` carrying it gets that id as `cause` for 60 s.

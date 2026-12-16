@@ -10,6 +10,7 @@ export interface Entity {
   unit?: string
   modes?: string[]
   sources?: string[]
+  risky?: boolean
 }
 
 export interface Device {

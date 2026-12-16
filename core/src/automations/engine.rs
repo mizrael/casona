@@ -454,6 +454,7 @@ mod tests {
             unit: None,
             modes: None,
             sources: None,
+            risky: false,
             available: true,
         };
         f.hub

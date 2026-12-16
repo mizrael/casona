@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -88,6 +88,8 @@ pub struct Payload {
     pub entries: Vec<StoredEntry>,
     #[serde(default)]
     pub address: Option<crate::address::Saved>,
+    #[serde(default)]
+    pub assistant: crate::assistant::Recognition,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -352,7 +354,7 @@ impl Payload {
                 && serde_json::to_vec(&e.data).is_ok_and(|d| d.len() <= MAX_ENTRY_DATA)
         }) && unique(self.entries.iter().map(|e| &e.id));
         let address_ok = self.address.as_ref().is_none_or(crate::address::Saved::valid);
-        if !(users_ok && rooms_ok && labels_ok && dashboards_ok && entries_ok && address_ok)
+        if !(users_ok && rooms_ok && labels_ok && dashboards_ok && entries_ok && address_ok && self.assistant.valid())
             || self.automations.len() > MAX_AUTOMATIONS
             || !unique(self.automations.iter().map(|a| &a.id))
         {
@@ -480,10 +482,12 @@ impl Payload {
             automations,
             entries,
             address: None,
+            assistant: crate::assistant::Recognition::read(conn).await?,
         })
     }
 
     pub async fn write(&self, conn: &mut SqliteConnection, entries: Option<&Entries>) -> anyhow::Result<()> {
+        self.assistant.write(conn, false).await?;
         for table in [
             "DELETE FROM users",
             "DELETE FROM dashboards",
@@ -693,6 +697,7 @@ mod tests {
                 created_at: 4,
                 data: json!({"refresh_token": "s3cret"}),
             }],
+            assistant: crate::assistant::Recognition::default(),
             address: Some(crate::address::Saved {
                 name: "demo".into(),
                 ip: "192.168.1.20".into(),
@@ -778,10 +783,12 @@ mod tests {
     fn format_1_files_open_without_an_address_and_bad_addresses_are_damaged() {
         let mut raw = serde_json::to_value(sample()).unwrap();
         raw.as_object_mut().unwrap().remove("address");
+        raw.as_object_mut().unwrap().remove("assistant");
         raw["users"][0].as_object_mut().unwrap().remove("lang");
         let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
         let opened = open(&old, PASS).unwrap().payload;
         assert_eq!((opened.address, opened.users[0].lang), (None, None));
+        assert_eq!(opened.assistant, crate::assistant::Recognition::default());
         for (field, value) in [("ip", "8.8.8.8"), ("name", "Bad Name"), ("token", "nope")] {
             let mut raw = serde_json::to_value(sample()).unwrap();
             raw["address"][field] = json!(value);

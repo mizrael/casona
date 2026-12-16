@@ -10,8 +10,7 @@ use utoipa::ToSchema;
 use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
     CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, MAX_TEXT, Manifest, Reason,
-    Reply, SetupRequest, StartRequest, StateMessage, StopRequest, check_command, check_source, check_supported,
-    valid_modes, valid_sources, valid_state,
+    Reply, SetupRequest, StartRequest, StateMessage, StopRequest, valid_modes, valid_sources, valid_state,
 };
 use crate::entries::{Entries, Entry};
 use crate::logs::{Log, Logs, PluginStatus, WITHHELD, clean};
@@ -31,7 +30,16 @@ const MAX_BUFFERED: usize = 4096;
 const MAX_DEVICES: usize = 1024;
 const MAX_ENTITIES: usize = 256;
 const MAX_LOG_PAYLOAD: usize = 6 * 1024;
-const RESERVED_PLUGINS: [&str; 7] = ["core", "state", "device", "command", "plugin", "user", "discovery"];
+const RESERVED_PLUGINS: [&str; 8] = [
+    "core",
+    "state",
+    "device",
+    "command",
+    "plugin",
+    "user",
+    "discovery",
+    "assistant",
+];
 
 pub fn valid_plugin_id(id: &str) -> bool {
     valid_key(id) && !RESERVED_PLUGINS.contains(&id)
@@ -101,6 +109,7 @@ pub enum Input {
         entity: String,
         name: String,
         data: Value,
+        voice_confirmed: Option<bool>,
         source: String,
         cause: Option<String>,
         depth: u32,
@@ -198,9 +207,29 @@ impl Plugins {
             entity,
             name,
             data,
+            voice_confirmed: None,
             source,
             cause,
             depth,
+            reply,
+        })
+        .await
+    }
+
+    pub(crate) async fn voice_command(
+        &self,
+        action: &crate::assistant::VoiceAction,
+        source: String,
+        confirmed: bool,
+    ) -> Result<Reply, RequestError> {
+        self.ask(|reply| Input::Command {
+            entity: action.entity.clone(),
+            name: action.command.clone(),
+            data: action.data.clone(),
+            voice_confirmed: Some(confirmed),
+            source,
+            cause: None,
+            depth: 0,
             reply,
         })
         .await
@@ -363,11 +392,15 @@ impl Actor {
                 entity,
                 name,
                 data,
+                voice_confirmed,
                 source,
                 cause,
                 depth,
                 reply,
-            } => self.command(entity, name, data, source, cause, depth, reply).await,
+            } => {
+                self.command(entity, name, data, source, cause, depth, voice_confirmed, reply)
+                    .await
+            }
             Input::Setup(input, reply) => self.setup(input, reply),
             Input::EntryAdded(entry) => {
                 let plugin = entry.plugin.clone();
@@ -959,6 +992,7 @@ impl Actor {
                     unit: e.unit,
                     modes: e.modes,
                     sources: e.sources,
+                    risky: e.risky,
                     available: false,
                 })
                 .collect();
@@ -1216,7 +1250,12 @@ impl Actor {
                             .correlation(id)
                             .details(Some(details)),
                         );
-                        Reply::error(message)
+                        Reply::Error {
+                            message,
+                            reason: reason.filter(|r| *r == Reason::Timeout),
+                            code: None,
+                            details: None,
+                        }
                     }
                     other => other,
                 };
@@ -1278,6 +1317,7 @@ impl Actor {
         source: String,
         cause: Option<String>,
         depth: u32,
+        voice_confirmed: Option<bool>,
         reply: ReplyTx,
     ) {
         if reply.is_closed() {
@@ -1286,10 +1326,9 @@ impl Actor {
         let target = self.hub.read(|s| {
             let e = s.entities.get(&entity).ok_or("unknown entity")?;
             let device = s.devices.get(&e.device).ok_or("unknown device")?;
-            check_command(e.kind, &name, &data)?;
-            check_supported(e.modes.as_deref(), &name, &data)?;
-            if name == "play" {
-                check_source(e.sources.as_deref().unwrap_or_default(), &data)?;
+            e.check_command(&name, &data)?;
+            if voice_confirmed.is_some_and(|confirmed| !e.available || (e.risky && !confirmed)) {
+                return Err("voice action no longer permitted".to_owned());
             }
             Ok((e.key.clone(), device.clone()))
         });
