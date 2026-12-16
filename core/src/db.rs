@@ -154,10 +154,11 @@ mod tests {
             .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
-        let selected: RoomIcon = sqlx::query_scalar("SELECT icon FROM rooms JOIN device_labels ON room = rooms.id")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let selected: RoomIcon =
+            sqlx::query_scalar("SELECT rooms.icon FROM rooms JOIN device_labels ON room = rooms.id")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(selected, RoomIcon::Living);
         let icon: RoomIcon = sqlx::query_scalar("UPDATE rooms SET icon = ? WHERE id = 42 RETURNING icon")
             .bind(RoomIcon::FrontYard)
