@@ -144,7 +144,9 @@ async fn settings_gate(State(state): State<AppState>, req: Request, next: Next) 
     if path.ends_with("/backup/restore") || path.ends_with("/backup/inspect") {
         return next.run(req).await;
     }
-    let limit = if path.ends_with("/assistant/utterances") {
+    let limit = if path.ends_with("/assistant/transcribe") {
+        assistant::MAX_WAV_BYTES
+    } else if path.ends_with("/assistant/utterances") {
         512 * 1024
     } else {
         MAX_BODY

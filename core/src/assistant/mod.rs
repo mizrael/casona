@@ -124,6 +124,23 @@ struct Pending {
 }
 
 impl Assistant {
+    async fn transcribe(&self, wav: Bytes) -> ApiResult<(Lang, String)> {
+        let offline = || ApiError::Unavailable("speech unavailable".into());
+        let (client, language) = {
+            let server = self.server.read().await;
+            if !server.online {
+                return Err(offline());
+            }
+            (server.speech.clone().ok_or_else(offline)?, server.settings.language)
+        };
+        client.transcribe(wav, language).await.map_err(|_| offline())
+    }
+
+    pub(crate) async fn test_speech(&self, user: &AuthUser, wav: Bytes) -> ApiResult<(Lang, String)> {
+        let _permit = self.permit(user.user.id, true)?;
+        self.transcribe(wav).await
+    }
+
     fn permit(&self, user: i64, new: bool) -> ApiResult<Permit<'_>> {
         let mut users = self.users.lock().unwrap();
         let now = Instant::now();
@@ -161,22 +178,16 @@ impl Assistant {
                 expires_in: None,
             },
         };
-        let server = self.server.read().await;
-        let fixed = server.settings.language;
-        let speech = server.online.then(|| server.speech.clone()).flatten();
-        drop(server);
         let reply = &mut audit.reply;
         let speech_ms = match input {
             Input::Text(text) => {
                 reply.text = text;
-                reply.language = fixed;
+                reply.language = self.server.read().await.settings.language;
                 None
             }
             Input::Audio(wav) => {
-                let offline = || ApiError::Unavailable("speech unavailable".into());
-                let client = speech.ok_or_else(offline)?;
                 let start = Instant::now();
-                let (lang, text) = client.transcribe(wav, fixed).await.map_err(|_| offline())?;
+                let (lang, text) = self.transcribe(wav).await?;
                 reply.text = text;
                 reply.language = Some(lang);
                 Some(start.elapsed().as_millis() as u64)

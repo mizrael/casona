@@ -1,5 +1,5 @@
 const RATE = 16000
-const LIMIT = 10
+export const LIMIT = 10
 
 export function wav(samples: Float32Array, rate: number): Blob {
   const count = Math.floor(samples.length * RATE / rate)

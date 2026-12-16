@@ -234,6 +234,45 @@
         }
       }
     },
+    "/assistant/transcribe": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "transcribe",
+        "requestBody": {
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transcription"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "403": {},
+          "429": {},
+          "503": {}
+        }
+      }
+    },
     "/assistant/utterances": {
       "post": {
         "tags": [
@@ -3273,6 +3312,21 @@
             "format": "int64"
           },
           "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Transcription": {
+        "type": "object",
+        "required": [
+          "language",
+          "text"
+        ],
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/Lang"
+          },
+          "text": {
             "type": "string"
           }
         }

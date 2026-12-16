@@ -197,8 +197,8 @@ async fn voice_restricts_the_speech_destination_not_the_browser() {
             "{value}"
         );
     }
-    let audio = async |cookie: &str, origin: &str, bytes: Vec<u8>| {
-        let req = Request::post("/api/v1/assistant/utterances")
+    let audio = async |path: &str, cookie: &str, origin: &str, bytes: Vec<u8>| {
+        let req = Request::post(path)
             .header(header::HOST, HOST)
             .header(header::ORIGIN, origin)
             .header(header::COOKIE, cookie)
@@ -207,21 +207,37 @@ async fn voice_restricts_the_speech_destination_not_the_browser() {
             .unwrap();
         router.clone().oneshot(req).await.unwrap().status()
     };
-    assert_eq!(audio("", ORIGIN, wav(2)).await, StatusCode::UNAUTHORIZED);
+    let test = "/api/v1/assistant/transcribe";
+    assert_eq!(audio(test, &bob, ORIGIN, wav(2)).await, StatusCode::FORBIDDEN);
     assert_eq!(
-        audio(&bob, "https://other.invalid", wav(2)).await,
-        StatusCode::FORBIDDEN
-    );
-    let mut stereo = wav(4);
-    stereo[22] = 2;
-    for invalid in [vec![0; 32], stereo, wav(0), wav(3), wav(320_002)] {
-        assert_eq!(audio(&bob, ORIGIN, invalid).await, StatusCode::BAD_REQUEST);
-    }
-    assert_eq!(audio(&bob, ORIGIN, wav(320_000)).await, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        audio(&bob, ORIGIN, vec![0; 512 * 1024 + 1]).await,
+        call(&router, "POST", test, Some(&admin), Some(json!({"text":"play radio"})))
+            .await
+            .0,
         StatusCode::BAD_REQUEST
     );
+    for (route, caller) in [("/api/v1/assistant/utterances", &bob), (test, &admin)] {
+        assert_eq!(audio(route, "", ORIGIN, wav(2)).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            audio(route, caller, "https://other.invalid", wav(2)).await,
+            StatusCode::FORBIDDEN
+        );
+        let mut stereo = wav(4);
+        stereo[22] = 2;
+        for invalid in [
+            vec![0; 32],
+            stereo,
+            wav(0),
+            wav(3),
+            wav(320_002),
+            vec![0; 512 * 1024 + 1],
+        ] {
+            assert_eq!(audio(route, caller, ORIGIN, invalid).await, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(
+            audio(route, caller, ORIGIN, wav(320_000)).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
     assert_eq!(
         call(&router, "PUT", path, Some(&admin), Some(settings)).await.0,
         StatusCode::NO_CONTENT

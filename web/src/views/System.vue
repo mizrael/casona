@@ -15,7 +15,7 @@ const subtitle = computed(() => {
   if (!configured.value) return t('recognition.unset')
   if (!status.value?.online) return t('common.offline')
   const lang = status.value.settings.language
-  return lang === 'it' ? 'Italiano' : lang === 'en' ? 'English' : 'Auto · EN / IT'
+  return lang === 'it' ? 'Italiano' : lang === 'en' ? 'English' : t('recognition.autoLabel')
 })
 let timer: ReturnType<typeof setInterval>
 

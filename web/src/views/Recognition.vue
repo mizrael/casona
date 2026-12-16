@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
-import { t } from '../i18n'
+import SpeechTest from '../components/SpeechTest.vue'
+import { t, type Lang } from '../i18n'
 import { recognitionError, useRecognition } from '../recognition'
 
 const router = useRouter()
@@ -15,14 +16,18 @@ const languages = [
 ] as const
 const detect = ref(false)
 const restored = ref(false)
+const testing = ref(false)
+const locked = computed(() => !!busy.value || testing.value)
+const savedLanguage = ref<Lang | null>()
 
 onMounted(async () => {
   await refresh()
+  savedLanguage.value = status.value?.settings.language
   restored.value = !!status.value?.settings.origin && !status.value.approved
 })
 
 async function next() {
-  if (!status.value || status.value.managed || busy.value) return
+  if (!status.value || status.value.managed || locked.value) return
   const body = status.value.settings
   const problem = recognitionError(body)
   error.value = problem ? t(problem) : ''
@@ -47,7 +52,7 @@ async function next() {
         <div :class="['done-mark', { bad: !status.online }]"><Icon :name="status.online ? 'check' : 'err'" size="xl" /></div>
         <h2 role="status">{{ t(status.online ? 'common.online' : 'common.offline') }}</h2>
         <div class="actions">
-          <button type="button" class="btn" :class="{ secondary: status.online }" :disabled="!!busy" @click="refresh">
+          <button type="button" class="btn" :class="{ secondary: status.online }" :disabled="locked" @click="refresh">
             <Icon name="auto" :class="{ spin: busy === 'refresh' }" />{{ t(busy === 'refresh' ? 'recognition.refreshing' : 'recognition.refresh') }}
           </button>
           <RouterLink v-if="!status.online" class="icon-btn" :to="{ name: 'logs', query: { plugin: 'assistant' } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
@@ -60,9 +65,17 @@ async function next() {
         </nav>
         <div v-if="restored" class="note" role="status"><Icon name="shield" />{{ t('recognition.approve') }}</div>
       </template>
+      <SpeechTest
+        v-if="status.managed || status.online"
+        :key="status.settings.language ?? 'auto'"
+        :online="status.online"
+        :language="status.managed ? status.settings.language : savedLanguage"
+        :disabled="!!busy"
+        @busy="testing = $event"
+      />
       <div v-if="status.managed || detect" role="group" aria-labelledby="language">
         <h3 id="language"><Icon name="auto" />{{ t('recognition.language') }}</h3>
-        <button v-for="lang in languages" :key="lang.label" type="button" class="choice" :aria-pressed="(status.settings.language ?? null) === lang.value" :disabled="!!busy" @click="pick(lang.value)">
+        <button v-for="lang in languages" :key="lang.label" type="button" class="choice" :aria-pressed="(status.settings.language ?? null) === lang.value" :disabled="locked" @click="pick(lang.value)">
           <span class="ico"><Icon :name="lang.value ? 'lock' : 'auto'" /></span>
           <span>{{ t(lang.label) }}<small v-if="!lang.value">EN · IT</small></span>
           <Icon v-if="(status.settings.language ?? null) === lang.value" class="val" name="check" />
@@ -90,8 +103,8 @@ async function next() {
         </tbody>
       </table>
       <div v-if="!status.managed" class="actions">
-        <button v-if="detect" type="button" class="btn secondary" :aria-label="t('common.back')" :disabled="!!busy" @click="detect = false; error = ''"><Icon name="back" /></button>
-        <button class="btn block" :disabled="!!busy"><Icon :name="detect ? 'check' : 'arrow'" />{{ t(detect ? 'common.save' : 'common.next') }}</button>
+        <button v-if="detect" type="button" class="btn secondary" :aria-label="t('common.back')" :disabled="locked" @click="detect = false; error = ''"><Icon name="back" /></button>
+        <button class="btn block" :disabled="locked"><Icon :name="detect ? 'check' : 'arrow'" />{{ t(detect ? 'common.save' : 'common.next') }}</button>
       </div>
     </form>
     <p v-else class="error" role="alert">{{ error }}</p>

@@ -248,6 +248,77 @@ async fn signed_in_status_reports_online_without_peer_information() {
 }
 
 #[tokio::test]
+async fn testing_a_spoken_command_only_returns_the_transcript() {
+    let mut home = Home::new(false).await;
+    let state = &home.state;
+    let admin = auth::create_user(&state.pool, "admin", "test-password-2".into(), Role::Admin)
+        .await
+        .unwrap();
+    let (_, token) = auth::create_token(&state.pool, admin.id, "fixture").await.unwrap();
+    let app = axum::Router::new().route(
+        "/v1/audio/transcriptions",
+        axum::routing::post(|body: Bytes| async move {
+            let body = String::from_utf8_lossy(&body);
+            if body.contains("name=\"language\"\r\n\r\nauto\r\n") {
+                return r#"{"language":"en","text":"turn the radio on"}"#;
+            }
+            assert!(body.contains("name=\"language\"\r\n\r\nit\r\n"));
+            r#"{"text":"accendi la radio"}"#
+        }),
+    );
+    let speech = speech::tests::fake("homeserver.invalid", app).await;
+    let mut server = state.assistant.server.write().await;
+    server.speech = Some(Arc::new(speech));
+    server.online = true;
+    drop(server);
+    let router = crate::api::router(state.clone(), false, None);
+    let request = || {
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+        let request = axum::http::Request::post("/api/v1/assistant/transcribe")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "audio/wav")
+            .body(axum::body::Body::from(wav.as_slice()))
+            .unwrap();
+        router.clone().oneshot(request)
+    };
+    let permit = state.assistant.permit(admin.id, true).unwrap();
+    assert_eq!(request().await.unwrap().status(), 429);
+    drop(permit);
+    for (language, expected) in [
+        (None, json!({"language":"en","text":"turn the radio on"})),
+        (Some(Lang::It), json!({"language":"it","text":"accendi la radio"})),
+    ] {
+        state.assistant.server.write().await.settings.language = language;
+        let response = request().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+    }
+    assert!(home.out.try_recv().is_err());
+    assert!(state.assistant.pending.lock().unwrap().is_empty());
+    assert!(state.assistant.recent.lock().unwrap().is_empty());
+    assert_eq!(state.assistant.users.lock().unwrap()[&admin.id].requests.len(), 3);
+    let mut revision = state.logs.revision();
+    state.logs.write(Log::new("assistant", LogLevel::Info, "marker"));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            revision.changed().await.unwrap();
+            let messages: Vec<String> = sqlx::query_scalar("SELECT message FROM logs WHERE plugin = 'assistant'")
+                .fetch_all(&state.pool)
+                .await
+                .unwrap();
+            if messages.iter().any(|m| m == "marker") {
+                assert_eq!(messages, ["marker"]);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn audio_and_text_use_the_same_user_and_command_without_retry() {
     let mut home = Home::new(false).await;
     let app = axum::Router::new().route(
