@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from casona_plugin import Device as HubDevice
-from casona_plugin import Entity, Hub, PluginError, Problem, PublishError
+from casona_plugin import Entity, Hub, PluginError, Problem, PublishError, polls
 from kasa import Credentials, Device, DeviceConfig, DeviceType, Discover, Module
 from kasa.exceptions import AuthenticationError, UnsupportedDeviceError
 
@@ -352,9 +352,7 @@ class Link:
                     await self._poll()
 
     async def _run(self) -> None:
-        delay = RETRY_MIN
-        while True:
-            await asyncio.sleep(self.interval)
+        async for tick in polls(self.interval, retry_max=RETRY_MAX):
             try:
                 await self.cycle()
             except asyncio.CancelledError:
@@ -372,11 +370,9 @@ class Link:
                     await self.problem.report("error", SIGN_IN_REFUSED, **failure(error, self.host))
                 else:
                     await self.problem.report("warning", CANNOT_REACH, **failure(error, self.host))
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, RETRY_MAX)
+                tick.failed(RETRY_MIN)
                 continue
             await self.problem.clear()
-            delay = RETRY_MIN
 
     async def cycle(self) -> None:
         try:
@@ -413,8 +409,7 @@ class Link:
                 if relayout:
                     await self.hub.publish_devices(self.entry, devices, request)
                 for k, reading in readings.items():
-                    if relayout or before.get(k) != reading or request is not None:
-                        await self.hub.publish_state(self.entry, k[0], k[1], reading[0], reading[1], request)
+                    await self.hub.publish_state(self.entry, k[0], k[1], reading[0], reading[1], request)
         await self._skipped(skipped)
         low = {k[0] for k, (state, available) in readings.items() if k[1] == "battery_low" and available and state}
         new_low, self.low = low - self.low, low

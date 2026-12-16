@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type JsonObject = { [key: string]: Json }
@@ -96,6 +97,10 @@ const SECRET_KEYS = [
 ]
 const MAX_LIFETIME_MS = 3_600_000
 export const CACHE_SIZE = 1024
+const MAX_PUBLICATIONS = 256
+const MAX_QUEUED_BYTES = 4 * 1024 * 1024
+const MAX_STATES = 4096
+const MAX_HANDLERS = 64
 
 export const nowMs = (): number => Date.now()
 
@@ -123,6 +128,13 @@ interface Pending {
   resolve: (reply: Reply) => void
 }
 
+class Publications {
+  tail = Promise.resolve()
+  readonly sent = new Map<string, unknown>()
+  ready?: PromiseWithResolvers<void>
+  start?: string
+}
+
 export interface HubOptions {
   requestTimeoutMs?: number
   updateDeadlineMs?: number
@@ -139,6 +151,15 @@ export class Hub {
   private readonly warn: (message: string) => void
   private readonly replies = new Map<string, { expires: number; reply: Promise<Reply> }>()
   private readonly pending = new Map<string, Pending>()
+  private readonly entries = new Map<string, Publications>()
+  private queued = 0
+  private queuedBytes = 0
+  private suppressed = 0
+  private handlers = 0
+  private peak = 0
+  private sentBytes = 0
+  private reported = performance.now()
+  private commandMs = 0
 
   constructor(pluginId: string, plugin: Plugin, publish: Publish, options: HubOptions = {}) {
     this.pluginId = pluginId
@@ -151,7 +172,7 @@ export class Hub {
   }
 
   get subscriptions(): string[] {
-    return [...REQUESTS, 'reply/#'].map((name) => this.prefix + name)
+    return [...REQUESTS, 'reply/+'].map((name) => this.prefix + name)
   }
 
   get statusTopic(): string {
@@ -159,6 +180,8 @@ export class Hub {
   }
 
   async announce(): Promise<void> {
+    for (const stream of this.entries.values()) stream.ready?.resolve()
+    this.entries.clear()
     await this.publishRaw(this.prefix + 'manifest', encode(this.plugin.manifest), { retain: true })
     await this.publishRaw(this.statusTopic, Buffer.from('online'), { retain: true })
   }
@@ -192,19 +215,32 @@ export class Hub {
       this.warn(`dropping ${kind} request with an invalid expiry`)
       return
     }
+    const started = performance.now()
     const reply = await this.reply(kind, request, id, expires)
+    if (kind === 'command') this.commandMs = Math.round(performance.now() - started)
+    let sent = false
     try {
       await this.publishRaw(responseTopic ?? `${this.prefix}reply/${id}`, encode(reply), {
         correlation: correlation ?? Buffer.from(id),
       })
+      sent = true
     } catch (error) {
       this.warn(`reply to ${kind} request ${id} not sent: ${errorName(error)}`)
+    } finally {
+      if (kind === 'start' && typeof request.entry === 'string') {
+        const stream = this.entries.get(request.entry)
+        if (stream?.start === id) {
+          if (!sent || reply.type !== 'ok') this.entries.delete(request.entry)
+          stream.start = undefined
+          stream.ready?.resolve()
+        }
+      }
     }
   }
 
   async publishDevices(entry: string, devices: Device[], request?: string): Promise<void> {
     const list = devices.map((d) => withoutUndefined({ ...d, entities: d.entities.map((e) => withoutUndefined(e)) }))
-    await this.publish('devices', withoutUndefined({ entry, devices: list, request }))
+    await this.send(entry, 'devices', encode({ entry, devices: list, request }), undefined, request)
   }
 
   async publishState(
@@ -215,11 +251,56 @@ export class Hub {
     available: boolean,
     request?: string,
   ): Promise<void> {
-    await this.publish('state', withoutUndefined({ entry, device, entity, state: finite(state), available, request }))
+    const payload = encode({ entry, device, entity, state: finite(state), available, request })
+    await this.send(entry, 'state', payload, JSON.stringify([device, entity]), request)
   }
 
   async fire(entry: string, name: string, data: JsonObject, device?: string, entity?: string): Promise<void> {
-    await this.publish('event', withoutUndefined({ entry, device, entity, name, data }))
+    await this.send(entry, 'event', encode({ entry, device, entity, name, data }))
+  }
+
+  private async send(entry: string, topic: string, payload: Buffer, key?: string, request?: string): Promise<void> {
+    if (this.queued >= MAX_PUBLICATIONS || this.queuedBytes + payload.length > MAX_QUEUED_BYTES) {
+      throw new PublishError('Publication queue full')
+    }
+    const stream = this.entries.get(entry) ?? new Publications()
+    this.entries.set(entry, stream)
+    this.queued++
+    this.peak = Math.max(this.peak, this.queued)
+    this.queuedBytes += payload.length
+    if (stream.start !== undefined) {
+      if (request === stream.start) stream.ready ??= Promise.withResolvers<void>()
+      else if (stream.ready) await stream.ready.promise
+    }
+    const next = stream.tail.then(async () => {
+      if (this.entries.get(entry) !== stream) throw new PublishError('Entry restarted')
+      if (topic === 'devices') stream.sent.clear()
+      let value: unknown
+      if (key !== undefined) {
+        const { state, available } = JSON.parse(payload.toString('utf8'))
+        value = [state, available]
+        if (request === undefined && isDeepStrictEqual(stream.sent.get(key), value)) {
+          this.suppressed++
+          return
+        }
+        stream.sent.delete(key)
+      }
+      await this.publishRaw(this.prefix + topic, payload)
+      this.sentBytes += payload.length
+      if (key !== undefined && stream.sent.size < MAX_STATES) stream.sent.set(key, value)
+    })
+    stream.tail = next.catch(() => undefined)
+    try {
+      await next
+    } finally {
+      this.queued--
+      this.queuedBytes -= payload.length
+      if (performance.now() - this.reported >= 60_000) {
+        console.info(`plugin=${this.pluginId} suppressed=${this.suppressed} bytes=${this.sentBytes} peak=${this.peak} last_command_ms=${this.commandMs}`)
+        this.reported = performance.now()
+        this.suppressed = this.sentBytes = this.peak = 0
+      }
+    }
   }
 
   async log(level: LogLevel, message: string, entry?: string, failure: Failure & { device?: string } = {}): Promise<void> {
@@ -290,11 +371,14 @@ export class Hub {
     }
     const cached = this.replies.get(id)
     if (cached !== undefined) return cached.reply
-    if (this.replies.size >= CACHE_SIZE) {
-      this.warn(`reply cache full, rejecting ${kind} request ${id}`)
+    if (this.replies.size >= CACHE_SIZE || this.handlers >= MAX_HANDLERS) {
+      this.warn(`busy, rejecting ${kind} request`)
       return { type: 'error', message: 'Busy' }
     }
-    const reply = this.handle(kind, request, id)
+    this.handlers++
+    const reply = this.handle(kind, request, id).finally(() => {
+      this.handlers--
+    })
     this.replies.set(id, { expires, reply })
     return reply
   }
@@ -308,11 +392,19 @@ export class Hub {
           const callback = typeof request.callback === 'string' ? request.callback : ''
           return await this.plugin.setup(data, request.context ?? null, callback)
         }
-        case 'start':
-          await this.plugin.start(str(request.entry), data, id)
+        case 'start': {
+          const entry = str(request.entry)
+          this.entries.get(entry)?.ready?.resolve()
+          const stream = new Publications()
+          stream.start = id
+          this.entries.set(entry, stream)
+          await this.plugin.start(entry, data, id)
           break
+        }
         case 'stop':
           await this.plugin.stop(str(request.entry))
+          this.entries.get(str(request.entry))?.ready?.resolve()
+          this.entries.delete(str(request.entry))
           break
         case 'command':
           if (this.plugin.command === undefined) throw new PluginError('Unknown command')

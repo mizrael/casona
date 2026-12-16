@@ -6,6 +6,7 @@ import {
   PluginError,
   Problem,
   PublishError,
+  watch,
   type Json,
   type JsonObject,
   type Plugin,
@@ -70,6 +71,63 @@ function make(options = {}) {
 }
 
 describe('hub', () => {
+  it('waits for refresh completion, backs off on failure and cancels the next tick', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let calls = 0
+    const first = Promise.withResolvers<boolean>()
+    const stop = watch(100, async () => (++calls === 1 ? first.promise : true))
+    t.mock.timers.tick(1000)
+    assert.equal(calls, 1)
+    first.resolve(false)
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(170)
+    assert.equal(calls, 1)
+    t.mock.timers.tick(30)
+    assert.equal(calls, 2)
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(100)
+    assert.equal(calls, 3)
+    stop()
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(1000)
+    assert.equal(calls, 3)
+  })
+
+  it('filters only consecutive equal background states, never events, commands or snapshots', async () => {
+    const { hub, recorder } = make()
+    const value = { mode: 'heat', current: 20 }
+    await hub.publishState('e', 'd', 'x', value, true)
+    await hub.publishState('e', 'd', 'x', { current: 20, mode: 'heat' }, true)
+    value.current = 21
+    await hub.publishState('e', 'd', 'x', value, true)
+    value.current = 20
+    await hub.publishState('e', 'd', 'x', value, true)
+    await hub.publishState('e', 'd', 'x', value, false)
+    await hub.publishState('e', 'd', 'x', value, false, 'cmd')
+    await hub.publishState('other', 'd', 'x', value, false)
+    await hub.publishDevices('e', [])
+    await hub.publishState('e', 'd', 'x', value, false)
+    await hub.fire('e', 'press', {})
+    await hub.fire('e', 'press', {})
+    const states = recorder.on('state').map((m) => m.payload as { state: { current: number }; request?: string })
+    assert.deepEqual(states.map((m) => m.state.current), [20, 21, 20, 20, 20, 20, 20])
+    assert.equal(states[4]?.request, 'cmd')
+    assert.equal(recorder.on('event').length, 2)
+  })
+
+  it('retries after uncertain publication and clears state on reconnect', async () => {
+    const { hub, recorder } = make()
+    const send = () => hub.publishState('e', 'd', 'x', true, true)
+    await send()
+    recorder.failing = true
+    await assert.rejects(hub.publishState('e', 'd', 'x', false, true), PublishError)
+    recorder.failing = false
+    await Promise.all([send(), send(), send()])
+    await hub.announce()
+    await send()
+    assert.equal(recorder.on('state').length, 3)
+  })
+
   it('ignores expired and malformed requests', async () => {
     const { hub, plugin, recorder } = make()
     await hub.dispatch(PREFIX + 'start', request('r1', { entry: 'e' }, -1))
@@ -132,6 +190,27 @@ describe('hub', () => {
       state: 21.5,
       available: true,
       request: 's1',
+    })
+
+    it('holds live changes and events until after the snapshot reply', async () => {
+      const { hub, plugin, recorder } = make()
+      const snapshot = Promise.withResolvers<void>()
+      const finish = Promise.withResolvers<void>()
+      plugin.start = async (entry, _, id) => {
+        await hub.publishDevices(entry, [], id)
+        snapshot.resolve()
+        await finish.promise
+        await hub.publishState(entry, 'd', 'x', 1, true, id)
+      }
+      const start = hub.dispatch(PREFIX + 'start', request('s1', { entry: 'e' }))
+      await snapshot.promise
+      const live = hub.publishState('e', 'd', 'x', 2, true)
+      const press = hub.fire('e', 'press', {})
+      finish.resolve()
+      await Promise.all([start, live, press])
+      assert.deepEqual(recorder.messages.map((m) => m.topic.slice(PREFIX.length)), [
+        'devices', 'state', 'reply/s1', 'state', 'event',
+      ])
     })
   })
 

@@ -3,7 +3,7 @@ from collections import defaultdict
 from contextlib import suppress
 from typing import Any, ClassVar
 
-from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError
+from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, polls
 
 from casona_mcp import radio
 from casona_mcp.client import Client, address, probe
@@ -40,8 +40,7 @@ class Clock:
             await self.hub.publish_devices(self.entry, [device], request)
         elif state["status"] == "idle" and self.state and "source" in self.state:
             state["source"] = self.state["source"]
-        if start or state != self.state:
-            await self.hub.publish_state(self.entry, self.client.key, "radio", state, True, request)
+        await self.hub.publish_state(self.entry, self.client.key, "radio", state, True, request)
         self.saved, self.state = saved, state
         await self.problem.clear()
 
@@ -57,9 +56,7 @@ class Clock:
                 await self.problem.report("warning", "Cannot publish clock state")
 
     async def poll(self) -> None:
-        delay = 3
-        while not self.client.session.closed:
-            await asyncio.sleep(delay)
+        async for tick in polls(3, retry_max=60):
             async with self.lock:
                 if self.client.session.closed:
                     return
@@ -67,11 +64,9 @@ class Clock:
                     await self.refresh()
                 except PluginError as error:
                     await self.unavailable(error)
-                    delay = min(60, delay * 2)
+                    tick.failed()
                 except PublishError:
                     await self.problem.report("warning", "Cannot publish clock state")
-                else:
-                    delay = 3
 
     async def close(self) -> None:
         if self.task:

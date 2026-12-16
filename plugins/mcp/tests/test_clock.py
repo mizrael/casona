@@ -228,7 +228,9 @@ async def test_poll_recovers_after_bad_snapshot_and_failed_offline_publish(monke
 
     monkeypatch.setattr("casona_mcp.plugin.asyncio.sleep", wait)
     await clock.poll()
-    assert delays == [3, 6, 3]
+    assert 2.7 <= delays[0] <= 3
+    assert 5.4 <= delays[1] <= 6
+    assert delays[2:] == [3]
     offline, recovered = hub.publish_state.await_args_list
     assert offline.args[3:] == (None, False)
     assert recovered.args[3:] == ({"status": "idle", "volume": 30}, True, None)

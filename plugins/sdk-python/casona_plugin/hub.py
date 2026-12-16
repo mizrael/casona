@@ -14,6 +14,10 @@ log = logging.getLogger("casona_plugin")
 
 REQUESTS = ("setup", "start", "stop", "command")
 CACHE_SIZE = 1024
+MAX_PUBLICATIONS = 256
+MAX_QUEUED_BYTES = 4 * 1024 * 1024
+MAX_STATES = 4096
+MAX_HANDLERS = 64
 UPDATE_DEADLINE = 600.0
 LOG_LEVELS = ("info", "warning", "error")
 LOG_LENGTH = 256
@@ -184,6 +188,15 @@ def _setup_reply(result: Form | Redirect | Done) -> dict[str, Any]:
     return {"type": "done", "title": result.title, "data": result.data}
 
 
+class _Publications:
+    def __init__(self, start: str | None = None) -> None:
+        self.lock = asyncio.Lock()
+        self.sent: dict[tuple[str, str], str] = {}
+        self.start = start
+        self.ready = asyncio.Event()
+        self.ready.set()
+
+
 class Hub:
     def __init__(
         self,
@@ -201,17 +214,28 @@ class Hub:
         self._prefix = f"hub/plugins/{plugin_id}/"
         self._replies: dict[str, tuple[int, asyncio.Future[dict[str, Any]]]] = {}
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._entries: dict[str, _Publications] = {}
+        self._queued = 0
+        self._queued_bytes = 0
+        self._suppressed = 0
+        self._handlers = 0
+        self._peak = 0
+        self._sent_bytes = 0
+        self._reported = time.monotonic()
         plugin.hub = self
 
     @property
     def subscriptions(self) -> list[str]:
-        return [self._prefix + name for name in (*REQUESTS, "reply/#")]
+        return [self._prefix + name for name in (*REQUESTS, "reply/+")]
 
     @property
     def status_topic(self) -> str:
         return self._prefix + "status"
 
     async def announce(self) -> None:
+        for stream in self._entries.values():
+            stream.ready.set()
+        self._entries.clear()
         await self._publish(self._prefix + "manifest", encode(self.plugin.manifest), retain=True)
         await self._publish(self.status_topic, b"online", retain=True)
 
@@ -234,19 +258,36 @@ class Hub:
         if expires <= now_ms():
             log.info("dropping expired %s request %s", suffix, request_id)
             return
+        started = time.monotonic()
         reply = await self._reply(suffix, request, request_id, expires)
+        if suffix == "command":
+            log.debug("plugin=%s command_ms=%.1f", self.plugin_id, (time.monotonic() - started) * 1000)
+        sent = False
         try:
             await self._publish(
                 response_topic or f"{self._prefix}reply/{request_id}",
                 encode(reply),
                 correlation=correlation if correlation is not None else request_id.encode(),
             )
+            sent = True
         except PublishError as error:
             log.warning("reply to %s request %s not sent: %s", suffix, request_id, error)
+        finally:
+            if suffix == "start" and isinstance(entry := request.get("entry"), str):
+                stream = self._entries.get(entry)
+                if stream and stream.start == request_id:
+                    if not sent or reply["type"] != "ok":
+                        del self._entries[entry]
+                    stream.start = None
+                    stream.ready.set()
+
+    def _reset(self, entry: str) -> None:
+        if old := self._entries.pop(entry, None):
+            old.ready.set()
 
     async def publish_devices(self, entry: str, devices: list[Device], request: str | None = None) -> None:
         message = {"entry": entry, "devices": [_device(d) for d in devices], "request": request}
-        await self._publish(self._prefix + "devices", encode(_without_none(message)))
+        await self._send(entry, "devices", encode(_without_none(message)), request=request)
 
     async def publish_state(
         self, entry: str, device: str, entity: str, state: Any, available: bool, request: str | None = None
@@ -254,13 +295,65 @@ class Hub:
         message = {"entry": entry, "device": device, "entity": entity, "state": _finite(state), "available": available}
         if request is not None:
             message["request"] = request
-        await self._publish(self._prefix + "state", encode(message))
+        value = json.dumps([message["state"], available], sort_keys=True, separators=(",", ":"), allow_nan=False)
+        await self._send(entry, "state", encode(message), (device, entity), value, request)
 
     async def fire(
         self, entry: str, name: str, data: dict[str, Any], device: str | None = None, entity: str | None = None
     ) -> None:
         message = {"entry": entry, "device": device, "entity": entity, "name": name, "data": data}
-        await self._publish(self._prefix + "event", encode(_without_none(message)))
+        await self._send(entry, "event", encode(_without_none(message)))
+
+    async def _send(
+        self,
+        entry: str,
+        topic: str,
+        payload: bytes,
+        key: tuple[str, str] | None = None,
+        value: str = "",
+        request: str | None = None,
+    ) -> None:
+        if self._queued >= MAX_PUBLICATIONS or self._queued_bytes + len(payload) > MAX_QUEUED_BYTES:
+            raise PublishError("Publication queue full")
+        if entry not in self._entries:
+            self._entries[entry] = _Publications()
+        stream = self._entries[entry]
+        self._queued += 1
+        self._peak = max(self._peak, self._queued)
+        self._queued_bytes += len(payload)
+        try:
+            if stream.start is not None:
+                if request == stream.start:
+                    stream.ready.clear()
+                else:
+                    await stream.ready.wait()
+            async with stream.lock:
+                if self._entries.get(entry) is not stream:
+                    raise PublishError("Entry restarted")
+                if topic == "devices":
+                    stream.sent.clear()
+                if key is not None:
+                    if request is None and stream.sent.get(key) == value:
+                        self._suppressed += 1
+                        return
+                    stream.sent.pop(key, None)
+                await self._publish(self._prefix + topic, payload)
+                self._sent_bytes += len(payload)
+                if key is not None and len(stream.sent) < MAX_STATES:
+                    stream.sent[key] = value
+        finally:
+            self._queued -= 1
+            self._queued_bytes -= len(payload)
+            if time.monotonic() - self._reported >= 60:
+                log.info(
+                    "plugin=%s suppressed=%d bytes=%d peak=%d",
+                    self.plugin_id,
+                    self._suppressed,
+                    self._sent_bytes,
+                    self._peak,
+                )
+                self._reported = time.monotonic()
+                self._suppressed = self._sent_bytes = self._peak = 0
 
     async def log(
         self,
@@ -329,17 +422,20 @@ class Hub:
         now = now_ms()
         for expired in [k for k, (at, _) in self._replies.items() if at <= now]:
             del self._replies[expired]
-        if len(self._replies) >= CACHE_SIZE:
-            log.warning("reply cache full, rejecting %s request %s", kind, request_id)
+        if len(self._replies) >= CACHE_SIZE or self._handlers >= MAX_HANDLERS:
+            log.warning("busy, rejecting %s request", kind)
             return {"type": "error", "message": "Busy"}
         future = asyncio.get_running_loop().create_future()
         self._replies[request_id] = (expires, future)
+        self._handlers += 1
         try:
             reply = await self._handle(kind, request)
         except BaseException:
             future.cancel()
             self._replies.pop(request_id, None)
             raise
+        finally:
+            self._handlers -= 1
         future.set_result(reply)
         return reply
 
@@ -353,9 +449,12 @@ class Hub:
                     )
                     return _setup_reply(result)
                 case "start":
+                    self._reset(request["entry"])
+                    self._entries[request["entry"]] = _Publications(request_id)
                     await self.plugin.start(request["entry"], request.get("data") or {}, request_id)
                 case "stop":
                     await self.plugin.stop(request["entry"])
+                    self._reset(request["entry"])
                 case "command":
                     await self.plugin.command(
                         request["entry"],

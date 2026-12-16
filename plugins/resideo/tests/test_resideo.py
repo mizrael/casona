@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from casona_plugin import Done, PluginError, Redirect
+from casona_plugin import Done, Hub, PluginError, Redirect
 
 from casona_resideo import mapping
 from casona_resideo import plugin as plugin_module
@@ -143,6 +143,51 @@ async def test_start_persists_the_rotated_refresh_token_and_publishes(world):
         "s1",
     )
     assert hub.states["humidity"][0] == 41.0
+
+
+async def test_fifty_idle_thermostats_refresh_without_republishing(world, monkeypatch):
+    plugin, cloud = world
+    devices = [thermostat(deviceID=f"dev{i}") for i in range(50)]
+    reads = []
+    states = []
+    intervals = []
+    complete = asyncio.Event()
+
+    async def wait(delay):
+        if len(intervals) == 15:
+            complete.set()
+            await asyncio.Future()
+        intervals.append(delay)
+
+    def locations(request):
+        if request.url.path != "/v2/locations":
+            return cloud(request)
+        reads.append(request.url.path)
+        return httpx.Response(200, json=[{"locationID": 7, "devices": devices}])
+
+    async def publish(topic, payload, **options):
+        if topic.endswith("/state"):
+            states.append(payload)
+        if topic.endswith("/entry/update"):
+            await plugin.hub.dispatch(options["response_topic"], b'{"type":"ok"}')
+
+    plugin._http = httpx.AsyncClient(transport=httpx.MockTransport(locations))
+    Hub("resideo", plugin, publish)
+    monkeypatch.setattr(asyncio, "sleep", wait)
+    await started(plugin, cloud)
+    try:
+        assert len(states) == 150
+        states.clear()
+        reads.clear()
+        await asyncio.wait_for(complete.wait(), 2)
+        assert intervals == [120] * 15
+        assert len(reads) == 15
+        assert (len(states), sum(map(len, states))) == (0, 0)
+        devices[0]["indoorHumidity"] = 42
+        await plugin.accounts["e1"].refresh()
+        assert [json.loads(state)["entity"] for state in states] == ["humidity"]
+    finally:
+        await plugin.stop("e1")
 
 
 async def test_an_unauthorized_call_refreshes_once_and_retries(world):

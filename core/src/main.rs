@@ -188,7 +188,7 @@ async fn serve(
                 .to_owned();
             let entries = Entries::new(pool.clone(), key);
             entries::spawn_purge(entries.clone());
-            let (out, out_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (out, out_rx) = tokio::sync::mpsc::channel(1024);
             let (inputs_tx, inputs_rx) = tokio::sync::mpsc::channel(1024);
             let config = mqtt::Config {
                 host,

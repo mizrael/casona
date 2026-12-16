@@ -4,6 +4,17 @@ x-hardened: &hardened
   security_opt: ["no-new-privileges:true"]
   tmpfs: [/tmp]
 
+x-plugin: &plugin
+  <<: *hardened
+  cpus: 0.5
+  mem_limit: 384m
+  pids_limit: 128
+  logging:
+    driver: local
+    options:
+      max-size: "5m"
+      max-file: "2"
+
 services:
   core:
     <<: *hardened
@@ -52,7 +63,7 @@ services:
     networks: [video]
 
   discovery:
-    <<: *hardened
+    <<: *plugin
     image: ghcr.io/mizrael/casona-discovery
     pull_policy: build
     build:
@@ -67,7 +78,7 @@ services:
     depends_on: [mosquitto]
 
   esphome:
-    <<: *hardened
+    <<: *plugin
     image: ghcr.io/mizrael/casona-plugin-esphome
     pull_policy: build
     build:
@@ -84,7 +95,7 @@ services:
     depends_on: [mosquitto]
 
   mcp:
-    <<: *hardened
+    <<: *plugin
     image: ghcr.io/mizrael/casona-plugin-mcp
     pull_policy: build
     build:
@@ -101,7 +112,7 @@ services:
     depends_on: [mosquitto]
 
   mysa:
-    <<: *hardened
+    <<: *plugin
     image: ghcr.io/mizrael/casona-plugin-mysa
     pull_policy: build
     build:
@@ -118,7 +129,7 @@ services:
     depends_on: [mosquitto]
 
   resideo:
-    <<: *hardened
+    <<: *plugin
     image: ghcr.io/mizrael/casona-plugin-resideo
     pull_policy: build
     build:
@@ -135,7 +146,7 @@ services:
     depends_on: [mosquitto]
 
   tapo:
-    <<: *hardened
+    <<: *plugin
     image: ghcr.io/mizrael/casona-plugin-tapo
     pull_policy: build
     build:

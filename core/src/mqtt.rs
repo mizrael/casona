@@ -1,14 +1,16 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rumqttc::v5::mqttbytes::QoS;
 use rumqttc::v5::mqttbytes::v5::{Filter, Packet, PublishProperties};
 use rumqttc::v5::{AsyncClient, Event, MqttOptions};
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
+use crate::bucket::Bucket;
 use crate::found;
-use crate::plugins::{Input, Outgoing};
+use crate::plugins::{Input, Outgoing, valid_plugin_id};
 use crate::state::{Envelope, Subscriber};
 
 pub struct Config {
@@ -19,6 +21,76 @@ pub struct Config {
 }
 
 pub const MAX_PACKET: u32 = 256 * 1024;
+
+struct Budget {
+    messages: Bucket,
+    bytes: Bucket,
+    slots: Arc<Semaphore>,
+}
+
+impl Budget {
+    fn new(burst: f64, rate: f64, slots: usize) -> Self {
+        Self {
+            messages: Bucket::new(burst, rate),
+            bytes: Bucket::new(4_194_304.0, 1_048_576.0),
+            slots: Arc::new(Semaphore::new(slots)),
+        }
+    }
+
+    fn admit(&mut self, now: Instant, size: usize) -> Option<OwnedSemaphorePermit> {
+        if self.messages.take(now) && self.bytes.take_many(now, size) {
+            self.slots.clone().try_acquire_owned().ok()
+        } else {
+            None
+        }
+    }
+}
+
+struct Ingress {
+    data: Budget,
+    control: Budget,
+    lifecycle: Budget,
+    dropped: u64,
+    resync: Arc<Semaphore>,
+}
+
+impl Default for Ingress {
+    fn default() -> Self {
+        Self {
+            data: Budget::new(4608.0, 256.0, 256),
+            control: Budget::new(256.0, 64.0, 64),
+            lifecycle: Budget::new(12.0, 1.0, 12),
+            dropped: 0,
+            resync: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+impl Ingress {
+    fn admit(&mut self, suffix: &str, size: usize, capacity: usize) -> Option<OwnedSemaphorePermit> {
+        let budget = match suffix {
+            "manifest" | "status" => &mut self.lifecycle,
+            "entry/update" => &mut self.control,
+            s if s.starts_with("reply/") => &mut self.control,
+            _ if capacity <= 128 => return None,
+            _ => &mut self.data,
+        };
+        budget.admit(Instant::now(), size)
+    }
+
+    fn invalidate(&self, plugin: &str, inputs: &mpsc::Sender<Input>) {
+        let Ok(permit) = self.resync.clone().try_acquire_owned() else {
+            return;
+        };
+        let input = Input::Overloaded(plugin.to_owned(), permit);
+        if let Err(mpsc::error::TrySendError::Full(input)) = inputs.try_send(input) {
+            let tx = inputs.clone();
+            tokio::spawn(async move {
+                let _ = tx.send(input).await;
+            });
+        }
+    }
+}
 
 const SUBSCRIPTIONS: [&str; 7] = ["manifest", "status", "devices", "state", "event", "entry/update", "log"];
 
@@ -38,7 +110,7 @@ pub fn spawn(
     config: Config,
     inputs: mpsc::Sender<Input>,
     found: mpsc::Sender<Vec<u8>>,
-    mut out: mpsc::UnboundedReceiver<Outgoing>,
+    mut out: mpsc::Receiver<Outgoing>,
 ) -> Subscriber {
     let mut options = MqttOptions::new(
         format!("casona-core-{}", uuid::Uuid::now_v7().simple()),
@@ -57,6 +129,7 @@ pub fn spawn(
     let sub_client = client.clone();
     let up = connected.clone();
     tokio::spawn(async move {
+        let mut limits = HashMap::<String, Ingress>::new();
         loop {
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
@@ -76,13 +149,35 @@ pub fn spawn(
                     }
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
-                    let topic = String::from_utf8_lossy(&p.topic).into_owned();
-                    let _ = inputs
-                        .send(Input::Message {
-                            topic,
-                            payload: p.payload.to_vec(),
-                        })
-                        .await;
+                    let Ok(topic) = std::str::from_utf8(&p.topic) else {
+                        continue;
+                    };
+                    let Some((plugin, suffix)) = topic.strip_prefix("hub/plugins/").and_then(|s| s.split_once('/'))
+                    else {
+                        continue;
+                    };
+                    if !valid_plugin_id(plugin) {
+                        continue;
+                    }
+                    let limit = limits.entry(plugin.to_owned()).or_default();
+                    if let Some(permit) = limit.admit(suffix, p.payload.len() + topic.len(), inputs.capacity())
+                        && inputs
+                            .try_send(Input::Inbound {
+                                topic: topic.to_owned(),
+                                payload: p.payload.to_vec(),
+                                permit,
+                            })
+                            .is_ok()
+                    {
+                        continue;
+                    }
+                    limit.dropped += 1;
+                    if limit.dropped.is_power_of_two() {
+                        tracing::warn!(plugin, dropped = limit.dropped, "plugin input limited");
+                    }
+                    if matches!(suffix, "state" | "devices" | "status") {
+                        limit.invalidate(plugin, &inputs);
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -144,4 +239,33 @@ pub fn spawn(
         }
     });
     events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_publisher_cannot_fill_control_or_peer_slots() {
+        let mut busy = Ingress::default();
+        let held: Vec<_> = (0..256).map(|_| busy.admit("state", 64, 1024).unwrap()).collect();
+        assert!(busy.admit("event", 64, 768).is_none());
+        assert!(busy.admit("reply/one", 64, 768).is_some());
+        assert!(Ingress::default().admit("state", 64, 768).is_some());
+        drop(held);
+        assert!(busy.admit("event", 64, 128).is_none());
+        assert!(busy.admit("state", 64, 768).is_some());
+    }
+
+    #[tokio::test]
+    async fn full_queue_defers_one_resync_without_blocking_mqtt() {
+        let (tx, mut rx) = mpsc::channel(1);
+        assert!(tx.try_send(Input::Connected).is_ok());
+        let limit = Ingress::default();
+        limit.invalidate("demo", &tx);
+        limit.invalidate("demo", &tx);
+        assert!(matches!(rx.recv().await, Some(Input::Connected)));
+        assert!(matches!(rx.recv().await, Some(Input::Overloaded(id, _)) if id == "demo"));
+        assert!(rx.try_recv().is_err());
+    }
 }

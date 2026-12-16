@@ -18,11 +18,15 @@ impl Bucket {
     }
 
     pub fn take(&mut self, now: Instant) -> bool {
+        self.take_many(now, 1)
+    }
+
+    pub fn take_many(&mut self, now: Instant, cost: usize) -> bool {
         self.tokens =
             (self.tokens + now.saturating_duration_since(self.at).as_secs_f64() * self.per_second).min(self.burst);
         self.at = self.at.max(now);
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
+        if self.tokens >= cost as f64 {
+            self.tokens -= cost as f64;
             true
         } else {
             false

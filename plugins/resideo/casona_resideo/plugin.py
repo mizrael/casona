@@ -9,7 +9,7 @@ from importlib.metadata import version
 from typing import Any, TypeVar
 
 import httpx
-from casona_plugin import Device, Done, Hub, Plugin, PluginError, Problem, Redirect
+from casona_plugin import Device, Done, Hub, Plugin, PluginError, Problem, Redirect, polls
 
 from casona_resideo.client import DEFAULT_API, AuthError, Client, ResideoError, Tokens, Unreachable
 from casona_resideo.mapping import available, mode_change, setpoints_change, states, thermostats, to_device
@@ -123,11 +123,11 @@ class Account:
             await self.hub.publish_state(self.entry, key, entity.key, values[entity.key], ok, request)
 
     async def run(self) -> None:
-        while True:
-            await asyncio.sleep(POLL)
+        async for tick in polls(POLL, retry_max=8 * POLL, stagger=False):
             try:
                 await self.refresh()
             except ResideoError as error:
+                tick.failed(error.retry_after)
                 log.warning("entry %s: poll failed (%s)", self.entry, error)
                 for key, (_, device) in self.devices.items():
                     with suppress(Exception):
@@ -135,6 +135,7 @@ class Account:
                 level, message, failure = _runtime(error)
                 await self.problem.report(level, message, **failure)
             except Exception as error:  # noqa: BLE001
+                tick.failed()
                 log.warning("entry %s: poll failed (%s)", self.entry, type(error).__name__)
             else:
                 await self.problem.clear()

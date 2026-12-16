@@ -10,7 +10,7 @@ use tower::ServiceExt;
 struct Home {
     state: AppState,
     user: AuthUser,
-    out: mpsc::UnboundedReceiver<Outgoing>,
+    out: mpsc::Receiver<Outgoing>,
     _dir: tempfile::TempDir,
 }
 
@@ -31,7 +31,7 @@ impl Home {
         let hub = Hub::spawn(vec![]);
         let logs = Logs::spawn(pool.clone());
         let (tx, rx) = mpsc::channel(32);
-        let (sender, mut out) = mpsc::unbounded_channel();
+        let (sender, mut out) = mpsc::channel(1024);
         let plugins = Plugins::spawn(hub.clone(), entries.clone(), sender, tx.clone(), rx, None, logs.clone())
             .await
             .unwrap();

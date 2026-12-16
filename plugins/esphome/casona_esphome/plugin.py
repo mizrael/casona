@@ -31,6 +31,7 @@ SETUP_TIMEOUT = 15.0
 START_TIMEOUT = 10.0
 STATES_TIMEOUT = 5.0
 COMMAND_WINDOW = 5.0
+MAX_PUBLICATIONS = 256
 CLIENT_INFO = "casona"
 CANNOT_REACH = "Cannot reach the node"
 SIGN_IN_REFUSED = "Sign-in refused: set the node up again"
@@ -116,7 +117,8 @@ class Node:
         self.generation = 0
         self.ready = asyncio.Event()
         self.states_changed = asyncio.Event()
-        self.queue: asyncio.Queue[tuple[Publication, asyncio.Future[None] | None]] = asyncio.Queue()
+        self.queue: asyncio.Queue[tuple[Publication, asyncio.Future[None] | None]] = asyncio.Queue(MAX_PUBLICATIONS)
+        self.dropped = 0
         self.writer: asyncio.Task[None] | None = None
         self.problem = Problem(hub, entry)
         self.error: tuple[str, str, Failure] = ("warning", CANNOT_REACH, {"reason": "timeout"})
@@ -158,11 +160,23 @@ class Node:
         self.commands[entity] = (request, time.monotonic() + COMMAND_WINDOW)
 
     def _enqueue(self, publication: Publication, future: asyncio.Future[None] | None = None) -> None:
-        if not self.stopped:
+        if self.stopped:
+            return
+        try:
             self.queue.put_nowait((publication, future))
+        except asyncio.QueueFull:
+            if future is not None:
+                future.set_exception(PluginError("Busy"))
+                return
+            self.dropped += 1
+            if self.dropped.bit_count() == 1:
+                log.warning("entry %s: publication queue full, dropped=%d", self.entry, self.dropped)
 
     async def _write(self) -> None:
         while True:
+            if self.queue.empty() and self.dropped:
+                self.dropped = 0
+                self._enqueue(partial(self._snapshot, None))
             publication, future = await self.queue.get()
             try:
                 await publication()
