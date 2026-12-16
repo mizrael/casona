@@ -5,7 +5,7 @@
 - [assistant](assistant.md): LAN connection to Whisper, direct commands, confirmation and privacy
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
 - [tls](tls.md): Secure address (DuckDNS + Let's Encrypt), SNI fallback and hot swap, renewal, reachability ping, Pebble test
-- [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, images, signed releases, backup, first admin and setup code
+- [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, images, signed releases, notices and sources, backup, first admin and setup code
 - [plugins](plugins.md): MQTT contract, core plugin actor, entry encryption, approval, Neon Clock radio, esphome, mysa, resideo, tapo plugs and hubs
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone

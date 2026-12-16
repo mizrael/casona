@@ -46,7 +46,7 @@ else
   compose pull --policy always
   mkdir "$root"
   cd "$root"
-  cp -R "$bundle/mosquitto" .
+  cp -R "$bundle/mosquitto" "$bundle/LICENSES" .
   cp "$bundle/"*.sh "$bundle/"*.yaml "$bundle/docker-compose.yml" "$bundle/release.pub" "$bundle/VERSION" .
   chmod 755 mosquitto
   chmod 644 mosquitto/* go2rtc.yaml
