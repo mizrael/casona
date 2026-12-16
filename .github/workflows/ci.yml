@@ -139,6 +139,7 @@ jobs:
       - run: npm run build
 
   image:
+    if: github.ref_type != 'tag'
     needs: [core, plugins, python-plugin, node-plugins, web]
     runs-on: ubuntu-latest
     steps:
@@ -164,6 +165,7 @@ jobs:
           output-format: table
 
   local-image:
+    if: github.ref_type != 'tag'
     needs: [core, plugins, python-plugin, node-plugins, web]
     runs-on: ubuntu-latest
     steps:
