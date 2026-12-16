@@ -7,4 +7,5 @@
 - Without provisioning, the existing admin HTTPS origin and private IPv4 settings use platform trust and require reapproval after restore. Neither mode changes microphone consent.
 - Signed-in users share a per-user limit of one active request and ten utterances per minute. `POST /api/v1/assistant/utterances` accepts 16 kHz mono PCM16 WAV (10 s, 512 KiB) or JSON `{"text":"accendi la radio"}` (1 KiB text). Typed input never contacts Whisper.
 - Core matches EN/IT phrases to entity capabilities, not brands. `risky` holds the entire action list for 30 s; POST or DELETE `/api/v1/assistant/confirmations/{id}` once with the original credential. Unknown outcomes are never retried.
+- An explicit percentage selects dimmer brightness, not a thermostat setpoint. Check power again at dispatch and on the device: some dimmers turn on when brightness changes.
 - `assistant` logs outcomes and health transitions, not transcripts. Audio is never saved. Only the last 100 transcripts and timings stay in memory; command events retain the caller.

@@ -30,6 +30,12 @@ it('keeps reply language separate from controls and resolves live targets', () =
   expect(t('voice.confirm')).toBe('Conferma')
 })
 
+it('shows the requested brightness in the utterance language', () => {
+  const light = { entity: 'desk.light', command: 'set_brightness', data: { brightness: 65 } }
+  expect(describeAction(light, 'it').command).toBe('Luminosità 65%')
+  expect(describeAction(light, 'en').command).toBe('Brightness 65%')
+})
+
 it.each([403, 503])('sends a raw clip once, and accepts typed input after HTTP %i', async (status) => {
   const voice = useAssistant()
   voice.online.value = true

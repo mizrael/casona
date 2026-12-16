@@ -22,6 +22,7 @@ export function describeAction(action: Schemas['VoiceAction'], lang?: Lang | nul
       case 'stop': return label('radio.stop')
       case 'press': return label('voice.press')
       case 'set_volume': return `${label('radio.volume')} ${data.volume}%`
+      case 'set_brightness': return `${label('dimmer.brightness')} ${data.brightness}%`
       case 'set_setpoints': return data.cool != null ? `${label('thermostat.coolTo')} ${data.cool}°` : `${label('thermostat.heatTo')} ${data.heat}°`
       default: return `${action.command} ${JSON.stringify(data)}`
     }

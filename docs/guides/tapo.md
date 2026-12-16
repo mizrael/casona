@@ -43,6 +43,20 @@ Have your TP-Link account email and password at hand (the ones you use in the Ta
 
 Tap the bulb to switch power. While on, move **Brightness** from 1% to 100%. Off is separate; the disabled slider shows the reported level. Physical changes are polled every 10 seconds. Tested with simulated legacy and authenticated HS220 responses, not hardware.
 
+### Voice
+
+Use a unique device name. For a dimmer named **Desk** and a plug named **Fan**:
+
+| English | Italian |
+| --- | --- |
+| Turn on Desk | Accendi Desk |
+| Set Desk to 60 percent | Imposta Desk al 60 per cento |
+| Turn Desk off | Spegni Desk |
+| Turn on Fan | Accendi Fan |
+| Turn Fan off | Spegni Fan |
+
+Use whole percentages from 1% to 100% on a dimmer that's already on. Brightness never turns it on. Plugs accept power commands only.
+
 ### Cameras
 
 One device per camera, named `Tapo <model>`, with:

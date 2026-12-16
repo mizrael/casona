@@ -83,6 +83,7 @@ fn normalize(text: &str, lang: Lang) -> String {
 
 enum Intent {
     Power(bool),
+    Brightness(u8),
     Playback(bool, String),
     Volume(u8),
     Setpoint(Number),
@@ -119,6 +120,14 @@ fn parse(words: &[&str], lang: Lang) -> Option<(Intent, String)> {
             let volume = value.parse::<u8>().ok().filter(|v| *v <= 10)?;
             return Some((Intent::Volume(volume * 10), String::new()));
         }
+        (En, ["set", target @ .., "to", value, "percent" | "%"])
+        | (It, ["imposta", target @ .., "a" | "al", value, "per", "cento"])
+        | (It, ["imposta", target @ .., "a" | "al", value, "%"]) => (brightness(value)?, target),
+        (En, ["set", target @ .., "to", value]) | (It, ["imposta", target @ .., "a" | "al", value])
+            if value.ends_with('%') =>
+        {
+            (brightness(value.strip_suffix('%')?)?, target)
+        }
         (En, ["set", target @ .., "to", value] | ["set", target @ .., "to", value, "degrees"])
         | (It, ["imposta", target @ .., "a", value] | ["imposta", target @ .., "a", value, "gradi"]) => {
             if value.contains(['e', 'E']) {
@@ -130,6 +139,11 @@ fn parse(words: &[&str], lang: Lang) -> Option<(Intent, String)> {
         _ => return None,
     };
     (!target.is_empty()).then(|| (intent, target.join(" ")))
+}
+
+fn brightness(value: &str) -> Option<Intent> {
+    let level = value.parse::<u8>().ok()?;
+    ((1..=100).contains(&level) && !value.starts_with('+')).then_some(Intent::Brightness(level))
 }
 
 fn kind(word: &str, lang: Lang) -> Option<Kind> {
@@ -173,7 +187,8 @@ fn targets<'a>(
     let mut named = false;
     for e in snapshot.entities.values() {
         let supported = match intent {
-            Intent::Power(_) => matches!(e.kind, Kind::Switch | Kind::MediaPlayer),
+            Intent::Power(_) => matches!(e.kind, Kind::Switch | Kind::Dimmer | Kind::MediaPlayer),
+            Intent::Brightness(_) => e.kind == Kind::Dimmer,
             Intent::Playback(..) | Intent::Volume(_) => e.kind == Kind::MediaPlayer,
             Intent::Setpoint(_) => e.kind == Kind::Thermostat,
             Intent::Press => e.kind == Kind::Button,
@@ -193,7 +208,7 @@ fn targets<'a>(
             found.push(e);
         } else if let Some((id, filter)) = scope
             && device.and_then(|d| d.room) == Some(id)
-            && filter.is_none_or(|k| e.kind == k)
+            && filter.is_none_or(|k| e.kind == k || (k == Kind::Switch && e.kind == Kind::Dimmer))
         {
             found.push(e);
         }
@@ -223,7 +238,10 @@ impl Intent {
         use ThermostatMode::{Auto, Cool, Heat};
 
         let (command, data) = match self {
-            Self::Power(on) if entity.kind == Kind::Switch => (if *on { "turn_on" } else { "turn_off" }, json!({})),
+            Self::Power(on) if matches!(entity.kind, Kind::Switch | Kind::Dimmer) => {
+                (if *on { "turn_on" } else { "turn_off" }, json!({}))
+            }
+            Self::Brightness(level) => ("set_brightness", json!({"brightness": level})),
             Self::Power(on) | Self::Playback(on, _) => {
                 if *on && entity.sources.as_ref()?.is_empty() {
                     return None;
@@ -392,6 +410,27 @@ mod tests {
         assert_eq!(resolve("turn on kitchen", None, &s, &rooms), Some((En, lights)));
         s.entities.get_mut("ceiling").unwrap().name = "Làmp".into();
         assert_eq!(resolve("turn on lamp", None, &s, &rooms), None);
+    }
+
+    #[test]
+    fn room_lights_require_one_kind_and_percentages_select_only_dimmers() {
+        let (mut s, rooms) = home();
+        s.entities.get_mut("desk").unwrap().kind = Kind::Dimmer;
+        assert_eq!(resolve("turn on kitchen lights", None, &s, &rooms), None);
+        for (text, lang) in [
+            ("set kitchen lights to 60 percent", En),
+            ("imposta le luci in kitchen al 60%", It),
+        ] {
+            assert_eq!(
+                resolve(text, None, &s, &rooms),
+                Some((lang, vec![action("desk", "set_brightness", json!({"brightness":60}))]))
+            );
+        }
+        s.devices.get_mut("ceiling").unwrap().room = Some(2);
+        assert_eq!(
+            resolve("accendi le luci in kitchen", None, &s, &rooms),
+            Some((It, vec![action("desk", "turn_on", json!({}))]))
+        );
     }
 
     #[test]

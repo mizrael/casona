@@ -61,7 +61,12 @@ impl Home {
                 {"key":"audio","kind":"media_player","name":"Radio","sources":["Jazz"],"risky":risky},
                 {"key":"a","kind":"button","name":"Chime"},
                 {"key":"b","kind":"button","name":"Alert","risky":true}
-            ]}]}),
+            ]},
+            {"key":"desk","name":"Desk","entities":[{"key":"light","kind":"dimmer","name":"Light","risky":risky}]},
+            {"key":"night","name":"Night","entities":[{"key":"light","kind":"dimmer","name":"Light"}]},
+            {"key":"fan","name":"Fan","entities":[{"key":"power","kind":"switch","name":"Power"}]},
+            {"key":"hub","name":"Hub","entities":[{"key":"siren","kind":"switch","name":"Siren","risky":true}]}
+            ]}),
         )
         .await;
         send("state",json!({"entry":entry.id,"request":id,"device":"speaker","entity":"audio","state":{"status":"idle","volume":40},"available":true})).await;
@@ -72,10 +77,22 @@ impl Home {
             )
             .await;
         }
+        for (device, entity, state) in [
+            ("desk", "light", json!({"on":true,"brightness":40})),
+            ("night", "light", json!({"on":false,"brightness":50})),
+            ("fan", "power", json!(false)),
+            ("hub", "siren", json!(false)),
+        ] {
+            send(
+                "state",
+                json!({"entry":entry.id,"request":id,"device":device,"entity":entity,"state":state,"available":true}),
+            )
+            .await;
+        }
         let (mut events, _) = hub.subscribe();
         send(&format!("reply/{id}"), json!({"type":"ok"})).await;
         tokio::time::timeout(Duration::from_secs(3), async {
-            while !hub.read(|s| s.entities.values().filter(|e| e.available).count() == 3) {
+            while !hub.read(|s| s.entities.values().filter(|e| e.available).count() == 7) {
                 events.recv().await.unwrap();
             }
         })
@@ -100,14 +117,18 @@ impl Home {
     }
 
     async fn command(&mut self, name: &str, result: Option<Value>) {
+        let body = self.receive_command(result).await;
+        assert_eq!(body["name"], name);
+        assert_eq!(body["data"], json!({}));
+    }
+
+    async fn receive_command(&mut self, result: Option<Value>) -> Value {
         let out = tokio::time::timeout(Duration::from_secs(3), self.out.recv())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(out.topic, "hub/plugins/fixture/command");
         let body: Value = serde_json::from_slice(&out.payload).unwrap();
-        assert_eq!(body["name"], name);
-        assert_eq!(body["data"], json!({}));
         assert!(matches!(
             self.state
                 .assistant
@@ -132,6 +153,7 @@ impl Home {
             .send(response)
             .await
             .unwrap();
+        body
     }
 }
 
@@ -287,6 +309,121 @@ async fn audio_and_text_use_the_same_user_and_command_without_retry() {
 }
 
 #[tokio::test]
+async fn bilingual_power_and_brightness_dispatch_the_exact_plugin_payload() {
+    let mut home = Home::new(false).await;
+    for (phrase, lang, device, entity, name, data) in [
+        ("turn on night", Lang::En, "night", "light", "turn_on", json!({})),
+        ("spegni desk", Lang::It, "desk", "light", "turn_off", json!({})),
+        ("accendi fan", Lang::It, "fan", "power", "turn_on", json!({})),
+        ("turn fan off", Lang::En, "fan", "power", "turn_off", json!({})),
+        (
+            "set desk to 1%",
+            Lang::En,
+            "desk",
+            "light",
+            "set_brightness",
+            json!({"brightness":1}),
+        ),
+        (
+            "imposta desk al 100 per cento",
+            Lang::It,
+            "desk",
+            "light",
+            "set_brightness",
+            json!({"brightness":100}),
+        ),
+    ] {
+        let state = home.state.clone();
+        let user = home.user.clone();
+        let request = tokio::spawn(async move {
+            state
+                .assistant
+                .run(&state, &user, Input::Text(phrase.into()))
+                .await
+                .unwrap()
+        });
+        let body = home.receive_command(Some(json!({"type":"ok"}))).await;
+        assert_eq!(body["device"], device);
+        assert_eq!(body["entity"], entity);
+        assert_eq!(body["name"], name);
+        assert_eq!(body["data"], data);
+        let reply = request.await.unwrap();
+        assert_eq!(reply.language, Some(lang));
+        assert!(reply.outcome == VoiceOutcome::Ok);
+        assert!(home.out.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn invalid_ambiguous_and_off_brightness_never_dispatch() {
+    let mut home = Home::new(false).await;
+    for phrase in [
+        "turn on light",
+        "set light to 60 percent",
+        "imposta fan al 60%",
+        "set desk to 0%",
+        "imposta desk al 101%",
+        "set desk to 1.5%",
+        "set desk to -1%",
+        "imposta desk a 60 gradi",
+        "set night to 60%",
+    ] {
+        let state = &home.state;
+        let reply = state
+            .assistant
+            .run(state, &home.user, Input::Text(phrase.into()))
+            .await
+            .unwrap();
+        assert!(
+            matches!(reply.outcome, VoiceOutcome::Unrecognized | VoiceOutcome::Error),
+            "{phrase}"
+        );
+        assert!(home.out.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn confirmation_keeps_the_siren_guard_and_rechecks_dimmer_power() {
+    let mut home = Home::new(true).await;
+    let state = &home.state;
+    let siren = state
+        .assistant
+        .run(state, &home.user, Input::Text("turn on siren".into()))
+        .await
+        .unwrap();
+    assert!(siren.outcome == VoiceOutcome::Confirm);
+    state.assistant.cancel(&home.user, &siren.id.unwrap()).unwrap();
+    let held = state
+        .assistant
+        .run(state, &home.user, Input::Text("imposta desk al 60%".into()))
+        .await
+        .unwrap();
+    assert!(held.outcome == VoiceOutcome::Confirm);
+    assert_eq!(held.actions[0].data, json!({"brightness":60}));
+    assert!(home.out.try_recv().is_err());
+    let (mut events, _) = state.hub.subscribe();
+    state
+        .hub
+        .send(Update::SetState {
+            entity: held.actions[0].entity.clone(),
+            state: json!({"on":false,"brightness":40}),
+            available: true,
+            cause: None,
+            depth: 0,
+        })
+        .await
+        .unwrap();
+    events.recv().await.unwrap();
+    let reply = state
+        .assistant
+        .confirm(state, &home.user, &held.id.unwrap())
+        .await
+        .unwrap();
+    assert!(reply.outcome == VoiceOutcome::Error);
+    assert!(home.out.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn one_risky_target_holds_the_group_and_partial_delivery_is_unknown() {
     let mut home = Home::new(false).await;
     let state = home.state.clone();
@@ -295,7 +432,9 @@ async fn one_risky_target_holds_the_group_and_partial_delivery_is_unknown() {
         .fetch_one(&state.pool)
         .await
         .unwrap();
-    let device = state.hub.read(|s| s.devices.keys().next().unwrap().clone());
+    let device = state
+        .hub
+        .read(|s| s.devices.values().find(|d| d.key == "speaker").unwrap().id.clone());
     let (mut events, _) = state.hub.subscribe();
     state
         .hub

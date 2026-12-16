@@ -60,6 +60,9 @@ impl Entity {
     pub fn check_command(&self, name: &str, data: &Value) -> Result<(), String> {
         crate::contract::check_command(self.kind, name, data)?;
         crate::contract::check_supported(self.modes.as_deref(), name, data)?;
+        if name == "set_brightness" && self.state["on"] != true {
+            return Err("the light is off".into());
+        }
         if name == "play" {
             crate::contract::check_source(self.sources.as_deref().unwrap_or_default(), data)?;
         }
