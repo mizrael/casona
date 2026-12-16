@@ -357,6 +357,7 @@ export const en = {
   'common.tooManyTries': 'Too many tries',
   'setup.code': 'Setup code',
   'setup.restore': 'Restore from backup',
+  'setup.manual': 'Add manually',
   'found.empty': 'Nothing found',
   'found.add': 'Add {name}',
   'found.ignoreName': 'Ignore {name}',

@@ -2205,6 +2205,19 @@ struct BackupHub {
     dir: tempfile::TempDir,
 }
 
+impl BackupHub {
+    fn issue_setup_code(&self) -> String {
+        let path = self.dir.path().join("code");
+        self.state.setup_code.generate(path.clone()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::read_to_string(path).unwrap()
+    }
+}
+
 async fn backup_hub(users: bool) -> BackupHub {
     use casona::entries::{Entries, MasterKey};
     use casona::plugins::Plugins;
@@ -2496,7 +2509,7 @@ async fn first_run_needs_the_setup_code_and_it_works_once() {
     let t = backup_hub(false).await;
     let (_, fresh, _) = call(&t.router, "GET", "/api/v1/first-run", None, None).await;
     assert_eq!(fresh, json!({"fresh": true}));
-    let code = t.state.setup_code.generate();
+    let code = t.issue_setup_code();
     let uri = "/api/v1/backup/inspect";
     assert_eq!(
         upload(&t.router, uri, None, None, &file, PASSPHRASE).await.0,
@@ -2508,8 +2521,11 @@ async fn first_run_needs_the_setup_code_and_it_works_once() {
             .0,
         StatusCode::FORBIDDEN
     );
-    let (status, _) = upload(&t.router, uri, None, Some(&code.to_lowercase()), &file, PASSPHRASE).await;
+    let (status, preview) = upload(&t.router, uri, None, Some(&code.to_lowercase()), &file, PASSPHRASE).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["counts"]["users"], 2);
+    assert!(!auth::has_users(&t.state.pool).await.unwrap());
+    assert!(t.dir.path().join("code").exists());
     let restore = "/api/v1/backup/restore";
     assert_eq!(
         upload(&t.router, restore, None, Some(&code), &file, PASSPHRASE).await.0,
@@ -2520,6 +2536,9 @@ async fn first_run_needs_the_setup_code_and_it_works_once() {
         StatusCode::UNAUTHORIZED
     );
     assert!(!std::fs::exists(t.dir.path().join("snapshots")).unwrap());
+    assert!(!t.dir.path().join("code").exists());
+    let logs = stored_text(&t.state.pool).await;
+    assert!(!logs.contains(PASSPHRASE) && !logs.contains(&code));
     login(&t.router, "bob", "bob-password-12").await;
     let (_, fresh, _) = call(&t.router, "GET", "/api/v1/first-run", None, None).await;
     assert_eq!(fresh, json!({"fresh": false}));
@@ -2528,7 +2547,7 @@ async fn first_run_needs_the_setup_code_and_it_works_once() {
 #[tokio::test]
 async fn first_admin_needs_the_setup_code() {
     let t = backup_hub(false).await;
-    let code = t.state.setup_code.generate();
+    let code = t.issue_setup_code();
     let new_admin = |code: Option<&str>| {
         let mut req = Request::builder()
             .method("POST")
@@ -2550,6 +2569,7 @@ async fn first_admin_needs_the_setup_code() {
     assert_eq!(new_admin(None).await, StatusCode::FORBIDDEN);
     assert_eq!(new_admin(Some("0000-0000-0000-0000")).await, StatusCode::FORBIDDEN);
     assert_eq!(new_admin(Some(&code)).await, StatusCode::CREATED);
+    assert!(!t.dir.path().join("code").exists());
     assert_eq!(new_admin(Some(&code)).await, StatusCode::CONFLICT);
     login(&t.router, "alice", "a long password").await;
 }

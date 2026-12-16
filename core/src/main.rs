@@ -40,6 +40,7 @@ enum Command {
         #[command(flatten)]
         mqtt: Box<MqttArgs>,
     },
+    SetupCode,
     Backup {
         file: PathBuf,
     },
@@ -101,6 +102,11 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let cli = Cli::parse();
+    if let Some(Command::SetupCode) = &cli.command {
+        let code = std::fs::read_to_string(cli.data.join("setup/code"))?;
+        println!("{code}");
+        return Ok(());
+    }
     if let Some(Command::Rollback { snapshot }) = &cli.command {
         db::rollback(&cli.data.join("casona.db"), snapshot).await?;
         println!("restored {}; start core again", snapshot.display());
@@ -121,7 +127,7 @@ async fn main() -> anyhow::Result<()> {
             address,
             mqtt,
         } => serve(cli.data, pool, listen, history_days, web, address, *mqtt).await,
-        Command::Rollback { .. } => Ok(()),
+        Command::SetupCode | Command::Rollback { .. } => Ok(()),
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
             println!("backup written to {}", file.display());
@@ -240,8 +246,9 @@ async fn serve(
     state.hub.metrics.start(state.metric_store.clone());
     state.assistant.start(&pool, state.logs.clone()).await?;
     if !auth::has_users(&pool).await.map_err(|e| anyhow::anyhow!("{e}"))? {
-        let code = state.setup_code.generate();
-        tracing::warn!("no users yet; first-run setup code: {code}");
+        std::fs::create_dir_all(data.join("setup"))?;
+        state.setup_code.generate(data.join("setup/code"))?;
+        tracing::warn!("no users yet; run casona setup-code to finish setup");
     }
     api::devices::load_labels(&pool, &state.hub).await?;
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());

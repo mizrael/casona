@@ -19,6 +19,7 @@ x-plugin: &plugin
 services:
   core:
     <<: *hardened
+    tmpfs: [/tmp, "/data/setup:uid=65532,gid=65532,mode=0700"]
     cgroup: private
     image: ghcr.io/mizrael/casona-core
     pull_policy: build
