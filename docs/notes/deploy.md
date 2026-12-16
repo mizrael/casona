@@ -17,7 +17,7 @@
 - Normal deployment (`init.sh` then Compose up) stages a private copy under `secrets/voice` for core alone, checks UID 65532 can open it at `/run/casona/whisper/link.json`, and changes a nonsecret label so core reloads replacements. A missing link leaves the managed directory empty, disabling speech. Never-provisioned installs retain manual settings.
 - `TZ` (IANA name, default UTC) sets the zone for automation times.
 - Image builds from the repo root (`docker build -f core/Dockerfile .`): a node stage builds `web/` into `/web`.
-- Main pushes cache intermediate core layers in GitHub Actions (`mode=max`). The manifest-only build cleans both stub targets so changes to source, embedded migrations or revision always rebuild `casona` without rebuilding dependencies.
+- Main pushes cache intermediate core layers in GitHub Actions (`mode=max`). Only the stub build selects `--bin casona` to skip false unused-dependency warnings. Cleaning both stub targets forces a full `casona` rebuild on source, migration or revision changes while keeping dependencies cached.
 - Plugin images build in parallel without a persistent cache so Python images still pick up Debian upgrades.
 - Settings → System shows the core crate version. For a clean checkout, pass the full Git SHA at build time: `CASONA_REVISION="$(git rev-parse HEAD)" docker compose up -d` in `deploy/`, the same variable for Cargo, or `--build-arg CASONA_REVISION="$(git rev-parse HEAD)"` for Docker. Leave it unset for unknown or modified sources; never persist it in `.env`.
 - Migration 0007 turns free-text device rooms into `rooms` rows (case-insensitive dedupe, icon `other`); an older image can't read the new `device_labels`, so take a backup before upgrading.

@@ -10,7 +10,7 @@ RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY core/Cargo.toml core/Cargo.lock ./
 RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs \
-    && cargo build --release --locked \
+    && cargo build --release --locked --bin casona \
     && cargo clean --release --locked -p casona \
     && rm src/lib.rs src/main.rs
 COPY core/migrations migrations
