@@ -49,7 +49,14 @@ pub struct LastExport {
 
 #[derive(Serialize, ToSchema)]
 pub struct BackupStatus {
+    pub core_version: &'static str,
+    pub core_revision: Option<&'static str>,
     pub last_export: Option<LastExport>,
+}
+
+fn short_revision(sha: &str) -> Option<&str> {
+    let valid = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
+    (valid && sha.bytes().any(|b| b != b'0')).then(|| &sha[..7])
 }
 
 #[utoipa::path(get, path = "/backup", tag = "backup", responses((status = 200, body = BackupStatus), (status = 403)))]
@@ -58,6 +65,8 @@ async fn status(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Backu
         .fetch_optional(&state.pool)
         .await?;
     Ok(Json(BackupStatus {
+        core_version: CORE_VERSION,
+        core_revision: option_env!("CASONA_REVISION").and_then(short_revision),
         last_export: last.map(|(at, version)| LastExport { at, version }),
     }))
 }
@@ -374,4 +383,19 @@ async fn first_admin(
         .ok_or_else(|| ApiError::Conflict("already set up".into()))?;
     state.setup_code.clear();
     Ok((StatusCode::CREATED, Json(user)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_revision;
+
+    #[test]
+    fn only_shorten_complete_commit_ids() {
+        let sha = "abcdef0123456789abcdef0123456789abcdef01";
+        assert_eq!(short_revision(sha), Some("abcdef0"));
+        assert_eq!(short_revision(&"a".repeat(64)), Some("aaaaaaa"));
+        for invalid in ["", "unknown", "abcdef0", &"0".repeat(40), &"z".repeat(40)] {
+            assert_eq!(short_revision(invalid), None);
+        }
+    }
 }

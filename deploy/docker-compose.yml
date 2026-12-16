@@ -23,6 +23,7 @@ services:
     build:
       context: ..
       dockerfile: core/Dockerfile
+      args: [CASONA_REVISION]
     restart: unless-stopped
     ports: ["8443:8443"]
     volumes:
