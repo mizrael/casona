@@ -3,8 +3,13 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 lock=$tmp/images.json
+export CASONA_REVISION=0123456789abcdef0123456789abcdef01234567
 docker compose -f deploy/docker-compose.yml config --format json |
   jq '.services | map_values("ghcr.io/mizrael/" + (.image | split("/") | last) + "@sha256:" + ("a" * 64))' > "$lock"
+if CASONA_REVISION=main deploy/release/package.sh v1.2.3 "$lock" "$tmp/unpinned" 2>/dev/null; then
+  echo "Accepted an unpinned source revision" >&2
+  exit 1
+fi
 deploy/release/package.sh v1.2.3 "$lock" "$tmp/bundle"
 docker compose -f "$tmp/bundle/docker-compose.yml" config --format json |
   jq -e --slurpfile lock "$lock" '
@@ -28,6 +33,10 @@ if deploy/release/package.sh v1.2.3 "$tmp/missing.json" "$tmp/incomplete" 2>/dev
   exit 1
 fi
 notes=$PWD/deploy/release/notes.sh
+for file in LICENSES/{GPL-3.0-or-later,Apache-2.0}.txt deploy/release/notices/*.txt; do
+  cmp "$file" "$tmp/bundle/LICENSES/${file##*/}"
+done
+grep -Fxq "Source: https://github.com/mizrael/casona/archive/$CASONA_REVISION.tar.gz" "$tmp/bundle/LICENSES/SOURCES.txt"
 (
   cd "$tmp"
   tar -czf casona.tar.gz bundle
