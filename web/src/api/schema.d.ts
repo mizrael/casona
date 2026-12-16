@@ -1037,7 +1037,7 @@ export interface components {
             position: number;
         };
         /** @enum {string} */
-        RoomIcon: "living" | "kitchen" | "bedroom" | "bathroom" | "entrance" | "office" | "basement" | "garage" | "garden" | "laundry" | "kids" | "other";
+        RoomIcon: "living" | "kitchen" | "dining" | "bedroom" | "bathroom" | "entrance" | "office" | "basement" | "garage" | "garden" | "front_yard" | "back_yard" | "laundry" | "kids" | "attic" | "storage" | "balcony" | "workshop" | "gym" | "other";
         RoomPatch: {
             icon?: components["schemas"]["RoomIcon"] | null;
             name?: string | null;

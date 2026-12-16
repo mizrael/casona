@@ -9,6 +9,7 @@
 - Device page (`/device/:id`): entities ordered thermostat, switch, camera, button, media player, then by name; a tile of one of those kinds shows its control, others their 24 h history. `?tile=<key>` keeps the selected tile; `/entity/<device>.<key>` redirects there. Edit opens name + room chips; the `+` chip opens the room form in place, so unsaved edits (and the setup wizard's state) survive.
 - Neon Clock setup reuses the plugin flow and room step, opening the device on completion. Only the clock sees the physical code. The clock illustration uses placeholders, never a second copy of the fingerprint to compare against itself.
 - Rooms are ids on devices; `RoomForm.vue` serves Settings, device edit and the setup room step. Deleting a dashboard is a two-tap button in its edit mode (not in the mocks; same pattern as room delete).
+- Room icon ids are stored in SQLite and backups. Keep `RoomIcon`, the SQLite `CHECK` and `rooms.ts` in sync; changing a glyph doesn't require a new id.
 - Lists over 5 items (room chips, icon grid, rooms list, widget edit tools) are data, as approved in the mocks; the source picker and setup room step page at 5 rows.
 - The automation wizard covers one trigger, one optional condition and one action. Bodies it can't show (more steps, `all`/`any`/`not`, ...) are listed with on/off and delete only. Names become ids (`a-z0-9_`), so a name can't change after saving.
 - Automations have `enabled` (default true); disabled ones stay stored but are left out of the dispatcher index.

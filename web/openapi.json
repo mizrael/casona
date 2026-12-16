@@ -3035,6 +3035,7 @@
         "enum": [
           "living",
           "kitchen",
+          "dining",
           "bedroom",
           "bathroom",
           "entrance",
@@ -3042,8 +3043,15 @@
           "basement",
           "garage",
           "garden",
+          "front_yard",
+          "back_yard",
           "laundry",
           "kids",
+          "attic",
+          "storage",
+          "balcony",
+          "workshop",
+          "gym",
           "other"
         ]
       },

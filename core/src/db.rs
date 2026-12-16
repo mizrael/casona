@@ -70,18 +70,23 @@ pub async fn rollback(db: &Path, snapshot: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn free_text_rooms_become_rooms_deduped_case_insensitively() {
-        let dir = tempfile::tempdir().unwrap();
-        let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", dir.path().join("t.db").display()))
+    async fn before_migration(dir: &Path, version: i64) -> SqlitePool {
+        let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", dir.join("t.db").display()))
             .unwrap()
             .create_if_missing(true)
             .foreign_keys(true);
         let pool = SqlitePoolOptions::new().connect_with(options).await.unwrap();
         let mut before = sqlx::migrate!("./migrations");
-        let at = before.migrations.iter().position(|m| m.version == 7).unwrap();
+        let at = before.migrations.iter().position(|m| m.version == version).unwrap();
         before.migrations = before.migrations[..at].to_vec().into();
         before.run(&pool).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn free_text_rooms_become_rooms_deduped_case_insensitively() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = before_migration(dir.path(), 7).await;
         sqlx::query(
             "INSERT INTO device_labels (id, name, room) VALUES \
              ('a', NULL, 'Basement bathroom'), ('b', 'Lamp', ' basement BATHROOM '), \
@@ -131,6 +136,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(home, "Home");
+    }
+
+    #[tokio::test]
+    async fn new_room_icons_preserve_selections_and_device_assignments() {
+        use crate::api::rooms::RoomIcon;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = before_migration(dir.path(), 13).await;
+        sqlx::query("INSERT INTO rooms (id, name, icon, position) VALUES (42, 'Den', 'living', 3)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO device_labels (id, room) VALUES ('lamp', 42)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let selected: RoomIcon = sqlx::query_scalar("SELECT icon FROM rooms JOIN device_labels ON room = rooms.id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(selected, RoomIcon::Living);
+        let icon: RoomIcon = sqlx::query_scalar("UPDATE rooms SET icon = ? WHERE id = 42 RETURNING icon")
+            .bind(RoomIcon::FrontYard)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(icon, RoomIcon::FrontYard);
     }
 
     #[tokio::test]

@@ -28,6 +28,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub enum RoomIcon {
     Living,
     Kitchen,
+    Dining,
     Bedroom,
     Bathroom,
     Entrance,
@@ -35,8 +36,15 @@ pub enum RoomIcon {
     Basement,
     Garage,
     Garden,
+    FrontYard,
+    BackYard,
     Laundry,
     Kids,
+    Attic,
+    Storage,
+    Balcony,
+    Workshop,
+    Gym,
     Other,
 }
 
