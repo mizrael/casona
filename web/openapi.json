@@ -1873,7 +1873,19 @@
       },
       "BackupStatus": {
         "type": "object",
+        "required": [
+          "core_version"
+        ],
         "properties": {
+          "core_revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "core_version": {
+            "type": "string"
+          },
           "last_export": {
             "oneOf": [
               {

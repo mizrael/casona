@@ -2059,6 +2059,9 @@ async fn stored_text(pool: &sqlx::SqlitePool) -> String {
 async fn export_and_restore_replace_settings_and_end_sessions() {
     let t = backup_hub(true).await;
     let admin = login(&t.router, "admin", "admin-password-1").await;
+    let (_, initial, _) = call(&t.router, "GET", "/api/v1/backup", Some(&admin), None).await;
+    assert!(initial["last_export"].is_null());
+    assert_eq!(initial["core_version"], env!("CARGO_PKG_VERSION"));
     let bob = login(&t.router, "bob", "bob-password-12").await;
     let entry = t
         .entries

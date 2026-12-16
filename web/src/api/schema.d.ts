@@ -737,6 +737,8 @@ export interface components {
             when: components["schemas"]["When"];
         };
         BackupStatus: {
+            core_revision?: string | null;
+            core_version: string;
             last_export?: components["schemas"]["LastExport"] | null;
         };
         Counts: {

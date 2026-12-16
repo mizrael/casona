@@ -132,7 +132,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: docker build -t casona-core -f core/Dockerfile .
+      - run: docker build --build-arg CASONA_REVISION="$GITHUB_SHA" -t casona-core -f core/Dockerfile .
       - run: docker build -t casona-plugin-esphome -f plugins/esphome/Dockerfile plugins
       - run: docker build -t casona-plugin-mcp -f plugins/mcp/Dockerfile plugins
       - run: docker build -t casona-plugin-resideo -f plugins/resideo/Dockerfile plugins
