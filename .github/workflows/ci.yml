@@ -138,9 +138,32 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.diff.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: diff
+        run: |
+          images=true
+          if git rev-parse -q --verify HEAD^2 > /dev/null && files=$(git diff --name-only HEAD^1 HEAD); then
+            rc=0
+            grep -qE '(^|/)(Dockerfile|\.dockerignore)$|^deploy/images/|^\.github/(workflows/ci\.yml|grype-allowlist\.yaml)$' <<< "$files" || rc=$?
+            [[ $rc == 1 ]] && images=false
+          fi
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
   image:
-    if: github.ref_type != 'tag'
-    needs: [core, plugins, python-plugin, node-plugins, web]
+    if: >-
+      !cancelled() && !failure() &&
+      (github.event_name == 'schedule' || needs.changes.outputs.images == 'true')
+    needs: [changes, core, plugins, python-plugin, node-plugins, web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -167,8 +190,10 @@ jobs:
           output-format: table
 
   local-image:
-    if: github.ref_type != 'tag'
-    needs: [core, plugins, python-plugin, node-plugins, web]
+    if: >-
+      !cancelled() && !failure() &&
+      (github.event_name == 'schedule' || needs.changes.outputs.images == 'true')
+    needs: [changes, core, plugins, python-plugin, node-plugins, web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
