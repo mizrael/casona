@@ -93,8 +93,24 @@ TAPO_TYPES = ("SMART.IPCAMERA", "SMART.TAPOPLUG", "SMART.TAPOHUB")
 
 
 def from_tplink(address: str, port: int, response: dict[str, Any]) -> dict[str, str] | None:
+    if port == 9999:
+        system = response.get("system")
+        result = system.get("get_sysinfo") if isinstance(system, dict) else None
+        if not isinstance(result, dict) or result.get("mic_type", result.get("type")) != "IOT.SMARTPLUGSWITCH":
+            return None
+        model = result.get("model")
+        if not isinstance(model, str) or model.partition("(")[0] != "HS220":
+            return None
+        return candidate(
+            "tplink", address, model, result.get("mac") or result.get("mic_mac"), model=model, vendor="TP-Link"
+        )
     result = response.get("result")
-    if port == 9999 or not isinstance(result, dict) or result.get("device_type") not in TAPO_TYPES:
+    if not isinstance(result, dict):
         return None
     model = result.get("device_model")
+    kind = result.get("device_type")
+    if kind not in TAPO_TYPES and not (
+        kind == "SMART.KASASWITCH" and isinstance(model, str) and model.partition("(")[0] == "HS220"
+    ):
+        return None
     return candidate("tplink", address, model, result.get("mac"), model=model, vendor="TP-Link")

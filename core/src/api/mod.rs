@@ -1,4 +1,5 @@
 mod address;
+mod assistant;
 mod auth;
 mod automations;
 mod backup;
@@ -72,6 +73,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 fn api() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .merge(address::router())
+        .merge(assistant::router())
         .merge(auth::router())
         .merge(automations::router())
         .merge(backup::router())
@@ -142,8 +144,13 @@ async fn settings_gate(State(state): State<AppState>, req: Request, next: Next) 
     if path.ends_with("/backup/restore") || path.ends_with("/backup/inspect") {
         return next.run(req).await;
     }
+    let limit = if path.ends_with("/assistant/utterances") {
+        512 * 1024
+    } else {
+        MAX_BODY
+    };
     let (parts, body) = req.into_parts();
-    let body = match tokio::time::timeout(BODY_DEADLINE, Limited::new(body, MAX_BODY).collect()).await {
+    let body = match tokio::time::timeout(BODY_DEADLINE, Limited::new(body, limit).collect()).await {
         Ok(Ok(collected)) => collected.to_bytes(),
         Ok(Err(_)) => return ApiError::BadRequest("request too large".into()).into_response(),
         Err(_) => return ApiError::BadRequest("request too slow".into()).into_response(),

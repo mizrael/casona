@@ -31,6 +31,14 @@ const entities = new Map(
 const world = { devices, entities, rooms }
 
 describe('widgets', () => {
+  it('offers dimmer controls and shows a level only when the light is on', () => {
+    const light = entity('d', 'light', 'dimmer', { on: true, brightness: 65 })
+    expect(candidates('control', [light])).toEqual([light])
+    expect(deviceSummary('d', [light]).small).toBe('65%')
+    light.state = { on: false, brightness: 65 }
+    expect(deviceSummary('d', [light]).small).toBe('Off')
+  })
+
   it('builds the default Home from rooms with devices, then a No room group', () => {
     const home = defaultHome(rooms, devices.values())
     expect(home.map((w) => [w.room ?? null, w.id])).toEqual([[1, -1], [null, LOOSE]])

@@ -130,6 +130,7 @@ async fn add_device(hub: &Hub) -> Entity {
         unit: Some("°C".into()),
         modes: None,
         sources: None,
+        risky: false,
         available: true,
     };
     hub.send(Update::UpsertDevice {
@@ -142,6 +143,128 @@ async fn add_device(hub: &Hub) -> Entity {
         tokio::task::yield_now().await;
     }
     entity
+}
+
+#[tokio::test]
+async fn voice_restricts_the_speech_destination_not_the_browser() {
+    let t = setup().await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let router = t
+        .router
+        .clone()
+        .layer(axum::Extension(axum::extract::ConnectInfo(
+            "203.0.113.7:50000".parse::<SocketAddr>().unwrap(),
+        )))
+        .layer(tower_http::set_header::SetRequestHeaderLayer::overriding(
+            header::HeaderName::from_static("x-forwarded-for"),
+            header::HeaderValue::from_static("203.0.113.8"),
+        ));
+    let path = "/api/v1/assistant/settings";
+    let settings = json!({"origin":"https://homeserver.invalid:8443","ip":"192.168.40.10","language":"it"});
+    let status = "/api/v1/assistant/status";
+    assert_eq!(
+        call(&router, "GET", status, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&router, "GET", status, Some(&bob), None).await.1,
+        json!({"online":false})
+    );
+    assert_eq!(
+        call(&router, "GET", path, Some(&bob), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&router, "PUT", path, Some(&bob), Some(settings.clone())).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (field, value) in [
+        ("ip", "169.254.1.1"),
+        ("ip", "127.0.0.1"),
+        ("ip", "100.64.1.2"),
+        ("ip", "8.8.8.8"),
+        ("origin", "https://192.168.40.12"),
+        ("origin", "http://homeserver.invalid"),
+        ("origin", "https://user@homeserver.invalid"),
+        ("origin", "https://homeserver.invalid/path"),
+    ] {
+        let mut invalid = settings.clone();
+        invalid[field] = json!(value);
+        assert_eq!(
+            call(&router, "PUT", path, Some(&admin), Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST,
+            "{value}"
+        );
+    }
+    let audio = async |cookie: &str, origin: &str, bytes: Vec<u8>| {
+        let req = Request::post("/api/v1/assistant/utterances")
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, origin)
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "audio/wav")
+            .body(Body::from(bytes))
+            .unwrap();
+        router.clone().oneshot(req).await.unwrap().status()
+    };
+    assert_eq!(audio("", ORIGIN, wav(2)).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        audio(&bob, "https://other.invalid", wav(2)).await,
+        StatusCode::FORBIDDEN
+    );
+    let mut stereo = wav(4);
+    stereo[22] = 2;
+    for invalid in [vec![0; 32], stereo, wav(0), wav(3), wav(320_002)] {
+        assert_eq!(audio(&bob, ORIGIN, invalid).await, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(audio(&bob, ORIGIN, wav(320_000)).await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        audio(&bob, ORIGIN, vec![0; 512 * 1024 + 1]).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(&router, "PUT", path, Some(&admin), Some(settings)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, status, _) = call(&router, "GET", path, Some(&admin), None).await;
+    assert_eq!(status["approved"], true);
+    assert_eq!(status["online"], false);
+}
+
+fn wav(bytes: u32) -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(16_000_u32.to_le_bytes());
+    wav.extend(32_000_u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(bytes.to_le_bytes());
+    wav.resize(44 + bytes as usize, 0);
+    wav
+}
+
+#[tokio::test]
+async fn voice_typed_fallback_limits_requests_per_user_not_per_session() {
+    let t = setup().await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let other = login(&t.router, "bob", "bob-password-12").await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let uri = "/api/v1/assistant/utterances";
+    let ask = async |who: &str, text: &str| call(&t.router, "POST", uri, Some(who), Some(json!({"text":text}))).await;
+    assert_eq!(ask(&bob, " ").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(ask(&bob, &"a".repeat(1025)).await.0, StatusCode::BAD_REQUEST);
+    for _ in 0..10 {
+        assert_eq!(ask(&bob, "make it cozy").await.1["outcome"], "unrecognized");
+    }
+    assert_eq!(ask(&other, "make it cozy").await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(ask(&admin, "make it cozy").await.0, StatusCode::OK);
+    let (_, stats, _) = call(&t.router, "GET", "/api/v1/assistant/settings", Some(&admin), None).await;
+    assert!(stats["route"]["p95"].is_number());
+    assert!(stats["speech"].is_null());
+    assert!(!stats.to_string().contains("cozy"));
 }
 
 #[tokio::test]
@@ -1847,6 +1970,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 unit: None,
                 modes: None,
                 sources: None,
+                risky: false,
                 available: true,
             }],
         })
@@ -2060,6 +2184,14 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     let t = backup_hub(true).await;
     let admin = login(&t.router, "admin", "admin-password-1").await;
     let bob = login(&t.router, "bob", "bob-password-12").await;
+    let voice = "/api/v1/assistant/settings";
+    let settings = json!({"origin":"https://homeserver.invalid","ip":"192.168.40.4","language":"it"});
+    assert_eq!(
+        call(&t.router, "PUT", voice, Some(&admin), Some(settings.clone()))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
     let entry = t
         .entries
         .create("mysa", "Home", &json!({"refresh_token": "s3cret-token"}))
@@ -2173,6 +2305,10 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
         StatusCode::UNAUTHORIZED
     );
     let admin = login(&t.router, "admin", "admin-password-1").await;
+    let (_, restored, _) = call(&t.router, "GET", voice, Some(&admin), None).await;
+    assert_eq!(restored["settings"], settings);
+    assert_eq!(restored["approved"], false);
+    assert_eq!(restored["online"], false);
     let (_, users, _) = call(&t.router, "GET", "/api/v1/users", Some(&admin), None).await;
     let names: Vec<&str> = users
         .as_array()

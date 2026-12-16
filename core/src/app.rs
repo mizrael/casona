@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use sqlx::SqlitePool;
 
 use crate::address::Address;
+use crate::assistant::Assistant;
 use crate::auth::{RateLimiter, SetupCode};
 use crate::automations::Automations;
 use crate::cameras::Cameras;
@@ -17,6 +18,7 @@ use crate::state::Hub;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub assistant: Arc<Assistant>,
     pub pool: SqlitePool,
     pub hub: Hub,
     pub automations: Automations,
@@ -98,6 +100,7 @@ pub enum Redirect {
 impl AppState {
     pub fn new(pool: SqlitePool, hub: Hub, automations: Automations, logs: Logs) -> Self {
         AppState {
+            assistant: Arc::default(),
             pool,
             hub,
             automations,

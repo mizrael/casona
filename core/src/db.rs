@@ -143,7 +143,7 @@ mod tests {
         use crate::api::rooms::RoomIcon;
 
         let dir = tempfile::tempdir().unwrap();
-        let pool = before_migration(dir.path(), 12).await;
+        let pool = before_migration(dir.path(), 13).await;
         sqlx::query("INSERT INTO rooms (id, name, icon, position) VALUES (42, 'Den', 'living', 3)")
             .execute(&pool)
             .await

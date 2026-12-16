@@ -3,12 +3,13 @@ import { computed, ref } from 'vue'
 import type { Entity, Widget } from '../api/client'
 import { command } from '../commands'
 import { t } from '../i18n'
-import { current, deviceEntities, entityIcon, formatState, number, shortUnit, tileIcon } from '../kinds'
+import { current, deviceEntities, entityIcon, formatState, isOn, number, shortUnit, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { deviceSummary, resolve, widgetIcon, widgetTitle } from '../widgets'
 import CameraView from './CameraView.vue'
 import ChartBody from './ChartBody.vue'
+import Dimmer from './Dimmer.vue'
 import Icon from './Icon.vue'
 import Thermostat from './Thermostat.vue'
 import Toggle from './Toggle.vue'
@@ -67,6 +68,7 @@ async function run(name: string) {
     <template v-else-if="widget.type === 'control' && first">
       <h2><RouterLink :to="link!"><Icon :name="tileIcon(first)" />{{ title }}</RouterLink></h2>
       <Thermostat v-if="first.kind === 'thermostat'" :entity="first" compact />
+      <Dimmer v-else-if="first.kind === 'dimmer'" :key="first.id" :entity="first" />
       <div v-else-if="first.kind === 'switch'" class="row">
         <span :class="['ico', { on: first.state === true }]"><Icon name="bulb" /></span>
         <span class="name">{{ first.name }}</span>
@@ -91,7 +93,7 @@ async function run(name: string) {
           class="row"
           :to="{ name: 'device', params: { id: e.device }, query: { tile: e.key } }"
         >
-          <span :class="['ico', { on: e.state === true }]"><Icon :name="tileIcon(e)" /></span>
+          <span :class="['ico', { on: isOn(e) }]"><Icon :name="tileIcon(e)" /></span>
           <span class="name">{{ e.name }}</span>
           <span class="val">{{ formatState(e) }}</span>
         </RouterLink>

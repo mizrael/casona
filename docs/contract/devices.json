@@ -110,6 +110,10 @@
           "maxItems": 8,
           "default": null,
           "uniqueItems": true
+        },
+        "risky": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -124,6 +128,7 @@
         "sensor",
         "binary",
         "switch",
+        "dimmer",
         "thermostat",
         "camera",
         "button",

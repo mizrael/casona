@@ -1,6 +1,7 @@
 pub mod address;
 pub mod api;
 pub mod app;
+pub mod assistant;
 pub mod auth;
 pub mod automations;
 pub mod backup;

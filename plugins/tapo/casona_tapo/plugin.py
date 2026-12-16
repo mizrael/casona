@@ -189,9 +189,9 @@ def clean_host(data: Any) -> str:
 def clean_link(data: Any) -> dict[str, Any]:
     if (
         not isinstance(data, dict)
-        or data.get("kind") not in ("plug", "hub")
+        or data.get("kind") not in ("plug", "hub", "dimmer")
         or not isinstance(data.get("config"), dict)
-        or not data["config"].get("credentials_hash")
+        or not (data["config"].get("credentials_hash") or (data["kind"] == "dimmer" and tplink.legacy(data["config"])))
     ):
         raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
     return {"kind": data["kind"], "host": clean_host(data), "config": data["config"]}
@@ -378,7 +378,9 @@ class TapoPlugin(Plugin):
             kind = await tplink.detect(host)
             if kind in (None, "camera"):
                 return Form(schema=CAMERA_FORM, context={"step": "camera", "host": host})
-            if kind not in ("plug", "hub"):
+            if kind == "legacy":
+                return await self._sign_in(host, None)
+            if kind not in ("plug", "hub", "dimmer"):
                 raise PluginError(tplink.UNSUPPORTED, reason="unsupported", code=kind[:31], details={"host": host})
             return Form(schema=TPLINK_FORM, context={"step": "tplink", "host": host})
         if step == "tplink":
@@ -403,9 +405,9 @@ class TapoPlugin(Plugin):
             raise PluginError("Cannot sign in to the camera", **_failure(error, data)) from None
         return Done(title=f"Tapo {model}", data=data)
 
-    async def _sign_in(self, host: str, data: dict[str, Any]) -> Done:
-        email, password = str(data.get("email") or ""), str(data.get("password") or "")
-        if not email or not password:
+    async def _sign_in(self, host: str, data: dict[str, Any] | None) -> Done:
+        email, password = str((data or {}).get("email") or ""), str((data or {}).get("password") or "")
+        if data is not None and (not email or not password):
             raise PluginError("TP-Link email and password are required", reason="wrong_credentials", code="missing")
         try:
             kind, title, config = await tplink.sign_in(host, email, password)
@@ -484,7 +486,7 @@ class TapoPlugin(Plugin):
     ) -> None:
         camera = self.cameras.get(entry)
         if isinstance(camera, tplink.Link):
-            await camera.command(device, entity, name, request)
+            await camera.command(device, entity, name, data, request)
             return
         if camera is None or camera.info is None or camera.info.mac != device:
             raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")

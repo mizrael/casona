@@ -1,14 +1,19 @@
-# Tapo cameras, plugs and hubs
+# Tapo and Kasa
 
-Connects TP-Link Tapo devices on your network:
+Connects TP-Link devices on your network:
 
+- Kasa HS220: power and brightness.
 - Cameras: live view, motion and person events, the privacy switch.
 - Smart plugs and power strips (P100, P105, P110, P110M, P115, P300 and similar): on/off per outlet; power and energy today on models that measure them.
 - Hubs H100 and H200 with their sensors: T310/T315 temperature and humidity, T110 contact, T100 motion, S200B button.
 
 ## Before you start
 
-Give every Tapo device a fixed IP address with a DHCP reservation in your router. Casona stores devices by IP.
+Give each network device a fixed IP address with a DHCP reservation in your router. Casona stores devices by IP.
+
+### Kasa HS220
+
+Use **Tapo** for Kasa too. Older local models need no credentials; keep them on a trusted LAN. If prompted on newer models, use your TP-Link account. Enable Third-Party Compatibility in the app only if your firmware requires it.
 
 ### Cameras
 
@@ -29,10 +34,28 @@ Have your TP-Link account email and password at hand (the ones you use in the Ta
    - **Password**: the camera account's password.
    - Tap **Next**. Casona checks the camera over ONVIF, asks for its video stream and signs in.
    - Some firmware won't accept the camera account for the privacy switch. Casona then asks for **Tapo cloud password**: enter your TP-Link cloud password and tap **Next**.
-4. For a plug or hub: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on older firmware, whose sign-in needs them.
+4. For a plug, hub or dimmer that asks for an account: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on firmware whose sign-in needs them.
 5. Pick a room for each new device (each outlet of a power strip, each hub sensor), then tap **Done**.
 
 ## What you get
+
+### Dimmers
+
+Tap the bulb to switch power. While on, move **Brightness** from 1% to 100%. Off is separate; the disabled slider shows the reported level. Physical changes are polled every 10 seconds. Tested with simulated legacy and authenticated HS220 responses, not hardware.
+
+### Voice
+
+Use a unique device name. For a dimmer named **Desk** and a plug named **Fan**:
+
+| English | Italian |
+| --- | --- |
+| Turn on Desk | Accendi Desk |
+| Set Desk to 60 percent | Imposta Desk al 60 per cento |
+| Turn Desk off | Spegni Desk |
+| Turn on Fan | Accendi Fan |
+| Turn Fan off | Spegni Fan |
+
+Use whole percentages from 1% to 100% on a dimmer that's already on. Brightness never turns it on. Plugs accept power commands only.
 
 ### Cameras
 
@@ -80,7 +103,7 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
 | `The camera rejected the command` | The privacy switch didn't change. Try again; check the camera is online. |
 | `Sign-in refused: wrong TP-Link email or password` | Use the email and password of your TP-Link account (the Tapo app login). |
 | `TP-Link email and password are required` | Fill in both. |
-| `Casona does not support this TP-Link device` | Only Tapo cameras, plugs and hubs are supported. Bulbs, light strips and other devices aren't yet. |
+| `Casona does not support this TP-Link device` | Check the supported models above. The HS220 must report writable brightness. |
 | `Cannot reach the device` | The plug or hub didn't answer. Check it's on and on the same network as Casona. Casona keeps retrying in the background. |
 | `Sign-in refused: set the device up again` (log) | Your TP-Link password changed. [Set the device up again](README.md#setting-an-account-up-again). |
 | `The device rejected the command` | The switch didn't change. Try again; check the device is online. |

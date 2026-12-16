@@ -22,6 +22,11 @@ export interface MediaPlayer {
   title?: string
 }
 
+export interface DimmerState {
+  on: boolean
+  brightness: number
+}
+
 export type Setpoint = 'heat' | 'cool'
 
 export function setpointsFor(mode: Mode): Setpoint[] {
@@ -55,6 +60,7 @@ export function entityIcon(e: Entity): IconName {
     case 'binary':
       return 'circle'
     case 'switch':
+    case 'dimmer':
       return 'bulb'
     case 'thermostat':
       return 'flame'
@@ -68,6 +74,7 @@ export function entityIcon(e: Entity): IconName {
 }
 
 export function isOn(e: Entity): boolean {
+  if (e.kind === 'dimmer') return (e.state as DimmerState | null)?.on === true
   return (e.kind === 'switch' || e.kind === 'binary') && e.state === true
 }
 
@@ -88,6 +95,10 @@ export function formatState(e: Entity): string {
     case 'binary':
     case 'switch':
       return e.state === null ? '–' : e.state ? t('common.on') : t('common.off')
+    case 'dimmer': {
+      const light = e.state as DimmerState | null
+      return light ? (light.on ? `${light.brightness}%` : t('common.off')) : '–'
+    }
     case 'thermostat': {
       const t = e.state as Thermostat | null
       return t ? `${number(t.current)}°` : '–'
@@ -102,7 +113,7 @@ export function formatState(e: Entity): string {
   }
 }
 
-const PRIMARY: Kind[] = ['thermostat', 'switch', 'camera', 'button', 'media_player']
+export const PRIMARY: Kind[] = ['thermostat', 'dimmer', 'switch', 'camera', 'button', 'media_player']
 
 function rank(e: Entity): number {
   const i = PRIMARY.indexOf(e.kind)
@@ -131,7 +142,7 @@ export function setpoint(e: Entity): number | null {
 
 export const WIDGET_KINDS: Record<Exclude<WidgetType, 'group'>, { kinds: Kind[]; max: number }> = {
   value: { kinds: ['sensor', 'thermostat', 'binary'], max: 1 },
-  control: { kinds: ['switch', 'thermostat', 'button'], max: 1 },
+  control: { kinds: ['switch', 'dimmer', 'thermostat', 'button'], max: 1 },
   chart: { kinds: ['sensor', 'thermostat'], max: 3 },
   camera: { kinds: ['camera'], max: 1 },
 }
