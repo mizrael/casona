@@ -8,7 +8,7 @@ on:
     - cron: "0 6 * * *"
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -192,9 +192,10 @@ jobs:
       - env:
           GRYPE: ${{ steps.grype.outputs.cmd }}
         run: |
-          yq -N '.services[].image' deploy/docker-compose.yml | grep -v -e '^null$' -e '^ghcr.io/mizrael/' -e '^casona-' | sort -u > /tmp/shipped || true
+          set -o pipefail
+          yq -N '.services[].image' deploy/docker-compose.yml | awk '$0 != "null" && $0 !~ /^(ghcr\.io\/mizrael\/|casona-)/' | sort -u > /tmp/shipped
           { git ls-files '*Dockerfile' | xargs grep -h '^FROM' | awk '$2 ~ /[:@]/ {print $2}'; yq -N '.services[].image' deploy/docker-compose.dev.yml; } \
-            | grep -v -e '^null$' -e '^ghcr.io/mizrael/' | sort -u | comm -23 - /tmp/shipped > /tmp/build-and-dev
+            | awk '$0 != "null" && $0 !~ /^ghcr\.io\/mizrael\//' | sort -u | comm -23 - /tmp/shipped > /tmp/build-and-dev
           status=0
           while read -r image; do
             "$GRYPE" "$image" -q --only-fixed --fail-on high -c .github/grype-allowlist.yaml \
