@@ -44,7 +44,7 @@ const BODY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Casona", version = "1"),
+    info(title = "Casona", version = "1", license(name = "Apache-2.0", identifier = "Apache-2.0")),
     servers((url = "/api/v1")),
     modifiers(&Security),
     security(("bearer" = []), ("session" = []))

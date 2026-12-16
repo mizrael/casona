@@ -1,6 +1,8 @@
-# casona
+# Your home, your data, your control.
 
-Self-hosted home automation hub: Rust core, Vue UI, MQTT plugins. Connecting devices (ESPHome, Tapo, Mysa, Resideo): [setup guides](docs/guides/README.md).
+Casona is free and open source. It runs on your own hardware, without mandatory cloud accounts, subscriptions or external dependencies for core functionality.
+
+Casona is a self-hosted home automation hub. Once installed, dashboards, automations and [ESPHome](docs/guides/esphome.md) device control work on your home network without internet access. Optional integrations such as [Mysa](docs/guides/mysa.md) and [Resideo](docs/guides/resideo.md) use vendor accounts and cloud services. See the [setup guides](docs/guides/README.md).
 
 ## Install
 
@@ -27,8 +29,6 @@ Open https://localhost:8443 and create the admin, or restore a settings backup, 
 
 The built-in plugins and the `discovery` container start with the stack. Found devices show on the Plugins screen; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`. Mysa thermostats are added from the Plugins screen with the Mysa app's email and password. After upgrading, run `./init.sh` again to create users for new built-in plugins, then `docker compose kill -s HUP mosquitto`.
 
-**Neon Clock:** Integrations → Neon Clock → Add. Enter the clock IP and compare the eight fingerprint digits with Settings → TLS on the clock. If they match, open the HTTPS `/agent` link, check the browser certificate against the clock before entering the one-time code from its TLS lock, then paste the agent token into Casona and choose a room. The device page controls saved stations and speaker volume (also used for alarms). If the certificate changes, remove the old entry and pair again.
-
 **Direct commands:** hold the dashboard microphone to speak, or type when speech is offline. English and Italian recognition are independent of the interface language. A [provisioned LAN link to Homeserver](docs/notes/assistant.md) enables speech without entering an address or credentials.
 
 Admins can use **Settings → System → Recognition → Test speech** to see the transcript and language without triggering commands or saving the recording.
@@ -42,6 +42,21 @@ docker compose --profile <plugin> up -d
 ```
 
 Core serves the web UI and API on https://localhost:8443 (self-signed until you put `cert.pem` and `key.pem` in `/data/tls`). For a certificate the browser trusts, run `deploy/local-cert.sh` (needs `brew install mkcert`; add names or IPs used by other devices, and install `$(mkcert -CAROOT)/rootCA.pem` on phones; see [deploy notes](docs/notes/deploy.md)). API: `/api/v1`, spec at `/api/v1/openapi.json`.
+
+## Licensing
+
+Casona's own code, documentation and deployment tools are licensed under [GPL-3.0-or-later](LICENSES/GPL-3.0-or-later.txt) by default. This includes the core, web app and official integrations.
+
+The following use [Apache-2.0](LICENSES/Apache-2.0.txt) instead:
+
+- The [Python SDK](plugins/sdk-python/) and [Node.js SDK](plugins/sdk-node/).
+- The shared plugin schemas in [`docs/contract/*.json`](docs/contract/) and the REST API specification in [`web/openapi.json`](web/openapi.json).
+
+Third-party code and assets retain their own licenses and notices.
+
+**Contributing:** You retain copyright in your contributions. Submit each change under the license of the component it affects. Sign off each commit with `git commit -s` to certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/). Your sign-off name and email are public.
+
+**Name and logo:** Clearly label independent forks and integrations. Don't use the Casona name or logo to imply official status or endorsement. This guidance doesn't limit your rights under the code licenses.
 
 ## Dependencies
 

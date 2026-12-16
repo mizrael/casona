@@ -1,6 +1,7 @@
 {
   "name": "casona-plugin",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Plugin side of the Casona MQTT 5 plugin contract",
   "type": "module",
