@@ -33,6 +33,12 @@ class AlertTests(unittest.TestCase):
         self.assertIn("::notice::Dependabot (repository-wide", log)
         self.assertIn("::warning::Docker Scout (go2rtc): not assessed", log)
 
+    def test_inaccessible_provider_is_not_a_missing_or_clear_report(self):
+        failed, log = self.run_check(json.dumps({REPO: None, IMAGE: CLEAR}))
+        self.assertFalse(failed)
+        self.assertIn("not assessed (provider inaccessible)", log)
+        self.assertIn("::notice::Docker Scout (go2rtc): 0 high, 0 critical", log)
+
     def test_unavailable_reports_never_report_clear(self):
         for reports in (
             "",

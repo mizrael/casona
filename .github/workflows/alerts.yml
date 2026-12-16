@@ -1,0 +1,25 @@
+name: Alert snapshots
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  alert-snapshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 .github/test_alerts.py
+      - name: Check existing alerts
+        env:
+          CASONA_ALERTS: ${{ vars.CASONA_ALERTS }}
+        shell: bash
+        run: yq -o=json '.services' deploy/docker-compose.yml | python3 .github/alerts.py

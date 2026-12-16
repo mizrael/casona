@@ -12,9 +12,13 @@ def check(reports, key, now):
         return "warning", "invalid CASONA_ALERTS"
     if not reports:
         return "warning", "CASONA_ALERTS missing or empty"
-    report = reports.get(key)
-    if not isinstance(report, dict):
+    if key not in reports:
         return "warning", "no matching report"
+    report = reports[key]
+    if report is None:
+        return "warning", "provider inaccessible"
+    if not isinstance(report, dict):
+        return "warning", "invalid report"
     for field in ("as_of", "high", "critical"):
         if type(report.get(field)) is not int or report[field] < 0:
             return "warning", "invalid report"
