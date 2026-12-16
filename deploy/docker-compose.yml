@@ -4,6 +4,9 @@ x-hardened: &hardened
   security_opt: ["no-new-privileges:true"]
   tmpfs: [/tmp]
 
+x-image-source: &image-source
+  org.opencontainers.image.source: https://github.com/mizrael/casona
+
 x-plugin: &plugin
   <<: *hardened
   cgroup: private
@@ -26,6 +29,7 @@ services:
     build:
       context: ..
       dockerfile: core/Dockerfile
+      labels: *image-source
       args: [CASONA_REVISION]
     restart: unless-stopped
     ports: ["8443:8443"]
@@ -48,7 +52,9 @@ services:
     <<: *hardened
     image: casona-mosquitto
     pull_policy: build
-    build: images/mosquitto
+    build:
+      context: images/mosquitto
+      labels: *image-source
     user: "1883:1883"
     restart: unless-stopped
     volumes: [./mosquitto:/mosquitto/config:ro, mosquitto-data:/mosquitto/data]
@@ -59,7 +65,9 @@ services:
     <<: *hardened
     image: casona-go2rtc
     pull_policy: build
-    build: images/go2rtc
+    build:
+      context: images/go2rtc
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     command: [go2rtc, -config, /config/go2rtc.yaml, -config, /etc/go2rtc/base.yaml]
@@ -77,6 +85,7 @@ services:
     build:
       context: ../plugins
       dockerfile: discovery/Dockerfile
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     network_mode: host
@@ -92,6 +101,7 @@ services:
     build:
       context: ../plugins
       dockerfile: esphome/Dockerfile
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     environment:
@@ -109,6 +119,7 @@ services:
     build:
       context: ../plugins
       dockerfile: mcp/Dockerfile
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     environment:
@@ -126,6 +137,7 @@ services:
     build:
       context: ../plugins
       dockerfile: mysa/Dockerfile
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     environment:
@@ -143,6 +155,7 @@ services:
     build:
       context: ../plugins
       dockerfile: resideo/Dockerfile
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     environment:
@@ -160,6 +173,7 @@ services:
     build:
       context: ../plugins
       dockerfile: tapo/Dockerfile
+      labels: *image-source
     restart: unless-stopped
     user: "1001:1001"
     environment:
