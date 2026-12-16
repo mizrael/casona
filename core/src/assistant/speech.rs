@@ -17,9 +17,9 @@ use rustls::{ClientConfig, RootCertStore};
 use serde::Deserialize;
 use tokio::time::timeout;
 
-use crate::{address::parse_ip, auth::Lang};
+use super::settings::endpoint;
+use crate::auth::Lang;
 
-const WHISPER: &str = "https://speech.example.internal:9443";
 const TRANSCRIPTIONS: &str = "/v1/audio/transcriptions";
 const MAX_RESPONSE: usize = 64 * 1024;
 
@@ -32,12 +32,20 @@ pub(super) struct Speech {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Link {
+pub(super) struct Link {
     version: u8,
-    origin: String,
-    ip: String,
+    pub origin: String,
+    pub ip: String,
     ca_pem: String,
     token: String,
+}
+
+impl Link {
+    pub(super) fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
+        let link: Self = serde_json::from_slice(bytes).map_err(|_| anyhow!("invalid speech link"))?;
+        ensure!(link.version == 1, "unexpected speech link");
+        Ok(link)
+    }
 }
 
 #[derive(Deserialize)]
@@ -48,10 +56,18 @@ struct Transcript {
 }
 
 impl Speech {
-    pub(super) fn paired(bytes: &[u8]) -> anyhow::Result<Self> {
-        let link: Link = serde_json::from_slice(bytes).map_err(|_| anyhow!("invalid speech link"))?;
-        ensure!(link.version == 1 && link.origin == WHISPER, "unexpected speech link");
-        let ip = parse_ip(&link.ip).ok_or_else(|| anyhow!("invalid speech address"))?;
+    pub(super) fn paired(link: &Link, saved: Option<(String, String)>) -> anyhow::Result<(Self, bool)> {
+        let saved = saved.filter(|(origin, ip)| origin == &link.origin && ip == &link.ip);
+        let (origin, ip) = match &saved {
+            Some((origin, ip)) => endpoint(origin, ip),
+            None => endpoint(&link.origin, &link.ip),
+        }
+        .ok_or_else(|| anyhow!("invalid speech endpoint"))?;
+        let authority = link.origin.strip_suffix('/').unwrap_or(&link.origin);
+        ensure!(
+            authority.eq_ignore_ascii_case(&origin) || authority.eq_ignore_ascii_case(&format!("{origin}:443")),
+            "invalid speech origin"
+        );
         ensure!(
             URL_SAFE_NO_PAD.decode(&link.token).is_ok_and(|bytes| bytes.len() == 32),
             "invalid speech credential"
@@ -64,11 +80,15 @@ impl Speech {
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let mut speech = Self::with_tls(WHISPER, ip, tls)?;
+        let mut speech = Self::with_tls(&origin, ip, tls)?;
+        ensure!(
+            speech.host.host().parse::<Ipv4Addr>().is_err(),
+            "expected speech hostname"
+        );
         let mut header = HeaderValue::from_str(&format!("Bearer {}", link.token))?;
         header.set_sensitive(true);
         speech.authorization = Some(header);
-        Ok(speech)
+        Ok((speech, saved.is_none()))
     }
 
     pub(super) fn new(origin: &str, ip: Ipv4Addr) -> anyhow::Result<Self> {
@@ -181,7 +201,7 @@ pub(super) mod tests {
 
     pub(in crate::assistant) fn link(root: &str) -> Value {
         json!({
-            "version": 1, "origin": WHISPER, "ip": "192.168.1.37",
+            "version": 1, "origin": "https://dictation.test:8743", "ip": "10.23.45.67",
             "ca_pem": root, "token": crate::auth::random_secret()
         })
     }
@@ -226,14 +246,14 @@ pub(super) mod tests {
         let root = CertifiedIssuer::self_signed(ca(), KeyPair::generate().unwrap()).unwrap();
         let intermediate = CertifiedIssuer::signed_by(ca(), KeyPair::generate().unwrap(), &root).unwrap();
         let key = KeyPair::generate().unwrap();
-        let leaf = CertificateParams::new(vec!["speech.example.internal".into()])
+        let leaf = CertificateParams::new(vec!["dictation.test".into()])
             .unwrap()
             .signed_by(&key, &intermediate)
             .unwrap();
         let mut config = link(&root.pem());
         let expected = format!("Bearer {}", config["token"].as_str().unwrap());
         let handle = move |headers: HeaderMap| async move {
-            assert_eq!(headers[HOST], "speech.example.internal:9443");
+            assert_eq!(headers[HOST], "dictation.test:8743");
             if headers.get(AUTHORIZATION).is_some_and(|v| v == &expected) {
                 Ok(r#"{"language":"it","text":"accendi la radio"}"#)
             } else {
@@ -250,14 +270,18 @@ pub(super) mod tests {
         )
         .await;
         let client = |config: &Value| {
-            let mut client = Speech::paired(&serde_json::to_vec(config).unwrap()).unwrap();
-            assert_eq!(client.endpoint, "https://192.168.1.37:9443");
+            let link = Link::parse(&serde_json::to_vec(config).unwrap()).unwrap();
+            let (mut client, _) = Speech::paired(&link, None).unwrap();
+            assert_eq!(client.endpoint, "https://10.23.45.67:8743");
             client.endpoint = format!("https://127.0.0.1:{port}");
             client
         };
         let speech = client(&config);
         assert!(speech.healthy().await);
         assert_eq!(speech.transcribe(Bytes::new(), None).await.unwrap().0, Lang::It);
+        let mut wrong_name = config.clone();
+        wrong_name["origin"] = json!("https://other.test:8743");
+        assert!(!client(&wrong_name).healthy().await);
         let mut wrong_root = config.clone();
         wrong_root["ca_pem"] = json!(
             CertifiedIssuer::self_signed(ca(), KeyPair::generate().unwrap())
@@ -280,7 +304,18 @@ pub(super) mod tests {
         for (field, value) in [
             ("version", json!(2)),
             ("ip", json!("203.0.113.1")),
-            ("origin", json!("https://another.invalid:9443")),
+            ("ip", json!("127.0.0.1")),
+            ("ip", json!("169.254.1.2")),
+            ("origin", json!("http://dictation.test")),
+            ("origin", json!("https://user@dictation.test")),
+            ("origin", json!("https://dictation.test/path")),
+            ("origin", json!("https://dictation.test/path/..")),
+            ("origin", json!("https://dictation.test?query")),
+            ("origin", json!("https://dictation.test#fragment")),
+            ("origin", json!("https://dictation.test:0")),
+            ("origin", json!("https://dictation.test:65536")),
+            ("origin", json!("https://10.23.45.67")),
+            ("origin", json!("https://[::1]")),
             ("ca_pem", json!("")),
             ("ca_pem", json!(root.repeat(2))),
             ("token", json!("short")),
@@ -288,7 +323,10 @@ pub(super) mod tests {
         ] {
             let mut config = link(&root);
             config[field] = value;
-            let error = Speech::paired(&serde_json::to_vec(&config).unwrap()).err().unwrap();
+            let error = Link::parse(&serde_json::to_vec(&config).unwrap())
+                .and_then(|link| Speech::paired(&link, None))
+                .err()
+                .unwrap();
             assert!(!format!("{error:?}").contains(config["token"].as_str().unwrap()));
         }
     }
