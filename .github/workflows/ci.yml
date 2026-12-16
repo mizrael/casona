@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [mizrael-core-image-build-timing]
   schedule:
     - cron: "0 6 * * 1"
 
@@ -140,8 +140,43 @@ jobs:
           build-args: CASONA_REVISION=${{ github.sha }}
           tags: casona-core
           load: true
-          cache-from: type=gha,scope=casona-core
-          cache-to: type=gha,scope=casona-core,mode=max
+          cache-from: type=gha,scope=casona-check-${{ github.run_id }}
+          cache-to: type=gha,scope=casona-check-${{ github.run_id }},mode=max
+      - run: |
+          docker run --rm --network none casona-core --version | grep 'casona 0.1.0'
+          id=$(docker create --network none casona-core)
+          docker cp "$id:/casona" ./binary
+          grep -aFq "${GITHUB_SHA:0:7}" ./binary
+
+  warm-image:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          sed -i 's/Casona home automation hub/Casona warm cache probe/' core/src/main.rs
+          echo 'CREATE TABLE cache_probe (id INTEGER PRIMARY KEY);' > core/migrations/0015_cache_probe.sql
+          echo "PROBE_SHA=$(git hash-object core/src/main.rs)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: core/Dockerfile
+          build-args: CASONA_REVISION=${{ env.PROBE_SHA }}
+          tags: casona-core
+          load: true
+          cache-from: type=gha,scope=casona-check-${{ github.run_id }}
+          cache-to: type=gha,scope=casona-check-${{ github.run_id }},mode=max
+      - run: |
+          docker run --rm --network none casona-core --help | grep 'Casona warm cache probe'
+          id=$(docker create --network none casona-core backup /data/check.db)
+          docker start -a "$id"
+          docker cp "$id:/casona" ./binary
+          docker cp "$id:/data/check.db" ./check.db
+          grep -aFq "${PROBE_SHA:0:7}" ./binary
+          test "$(sqlite3 check.db "select name from sqlite_master where name = 'cache_probe'")" = cache_probe
 
   plugin-image:
     if: github.event_name == 'push'
