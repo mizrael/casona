@@ -2558,6 +2558,7 @@
           "sensor",
           "binary",
           "switch",
+          "dimmer",
           "thermostat",
           "camera",
           "button",

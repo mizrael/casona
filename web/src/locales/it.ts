@@ -239,6 +239,7 @@ export const it: Record<keyof typeof en, string> = {
   'radio.idle': 'Ferma',
   'radio.station': 'Stazione',
   'radio.volume': 'Volume',
+  'dimmer.brightness': 'Luminosità',
   'clock.ip': 'IP orologio',
   'clock.same': 'Uguale',
   'clock.different': 'Diversa',

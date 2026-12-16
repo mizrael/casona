@@ -57,6 +57,7 @@ SPECS = (
     Spec("battery_low", "battery_low", "binary", "Battery low"),
 )
 UNITS = {"celsius": "°C", "fahrenheit": "°F"}
+DIMMER = Spec("state", "light", "dimmer", "Light")
 
 
 def key(value: str) -> str:
@@ -64,6 +65,11 @@ def key(value: str) -> str:
 
 
 def specs(device: Device) -> list[Spec]:
+    if device.device_type == DeviceType.Dimmer:
+        brightness = device.features.get("brightness")
+        if brightness and brightness.attribute_setter and "state" in device.features:
+            return [DIMMER]
+        return []
     return [s for s in SPECS if s.feature in device.features]
 
 
@@ -76,6 +82,11 @@ def entity(device: Device, spec: Spec) -> Entity:
 
 def value(device: Device, spec: Spec) -> Any:
     raw = device.features[spec.feature].value
+    if spec.kind == "dimmer":
+        level = device.features["brightness"].value
+        if isinstance(raw, bool) and type(level) is int and 1 <= level <= 100:
+            return {"on": raw, "brightness": level}
+        return None
     if spec.kind in ("switch", "binary"):
         return bool(raw) if raw is not None else None
     return raw if isinstance(raw, int | float) and not isinstance(raw, bool) else None
@@ -88,7 +99,8 @@ def online(device: Device) -> bool:
 
 def name(device: Device) -> str:
     alias = (device.alias or "").strip()
-    return (alias or f"Tapo {device.model}")[:64]
+    brand = "Kasa" if device.model.startswith("HS") else "Tapo"
+    return (alias or f"{brand} {device.model}")[:64]
 
 
 def failure(error: BaseException, host: str) -> dict[str, Any]:
@@ -107,15 +119,29 @@ async def detect(host: str) -> str | None:
     seen: dict[str, Any] = {}
 
     def raw(found: Any) -> None:
-        result = found.get("discovery_response", {}).get("result") if isinstance(found, dict) else None
-        if isinstance(result, dict):
-            seen.update(result)
+        response = found.get("discovery_response") if isinstance(found, dict) else None
+        if isinstance(response, dict):
+            seen.update(response)
 
     with suppress(Exception):
         await Discover.discover_single(
             host, discovery_timeout=DISCOVERY_TIMEOUT, on_discovered_raw=raw, on_unsupported=_ignore
         )
-    kind = str(seen.get("device_type", ""))
+    system = seen.get("system")
+    info = system.get("get_sysinfo") if isinstance(system, dict) else None
+    if isinstance(info, dict) and not seen.get("result"):
+        if (
+            info.get("mic_type", info.get("type")) == "IOT.SMARTPLUGSWITCH"
+            and str(info.get("model")).partition("(")[0] == "HS220"
+        ):
+            return "legacy"
+        if "IPCAMERA" in str(info.get("type", info.get("mic_type"))):
+            return "camera"
+        return "unsupported"
+    result = seen.get("result")
+    kind = str(result.get("device_type", "")) if isinstance(result, dict) else ""
+    if kind == "SMART.KASASWITCH" and str(result.get("device_model")).partition("(")[0] == "HS220":
+        return "dimmer"
     if not kind:
         return None
     if "IPCAMERA" in kind:
@@ -127,23 +153,44 @@ async def _ignore(_: Any) -> None:
     pass
 
 
-async def sign_in(host: str, email: str, password: str) -> tuple[str, str, dict[str, Any]]:
-    device = await Discover.discover_single(
-        host, discovery_timeout=DISCOVERY_TIMEOUT, timeout=int(TIMEOUT), credentials=Credentials(email, password)
+def legacy(config: dict[str, Any]) -> bool:
+    connection = config.get("connection_type")
+    return (
+        isinstance(connection, dict)
+        and connection.get("device_family") == "IOT.SMARTPLUGSWITCH"
+        and connection.get("encryption_type") == "XOR"
     )
+
+
+def supported_kind(device: Device) -> str | None:
+    if device.device_type == DeviceType.Dimmer and device.model == "HS220" and specs(device):
+        return "dimmer"
+    return DEVICE_TYPES.get(device.device_type)
+
+
+async def sign_in(host: str, email: str = "", password: str = "") -> tuple[str, str, dict[str, Any]]:
+    if email:
+        device = await Discover.discover_single(
+            host, discovery_timeout=DISCOVERY_TIMEOUT, timeout=int(TIMEOUT), credentials=Credentials(email, password)
+        )
+    else:
+        async with asyncio.timeout(TIMEOUT):
+            device = await Device.connect(host=host)
     if device is None:
         raise UnsupportedDeviceError("unsupported")
     try:
-        async with asyncio.timeout(TIMEOUT):
-            await device.update()
-        kind = DEVICE_TYPES.get(device.device_type)
-        if kind is None:
+        if email:
+            async with asyncio.timeout(TIMEOUT):
+                await device.update()
+        kind = supported_kind(device)
+        config = stored(device)
+        if kind is None or (not email and not (kind == "dimmer" and legacy(config))):
             raise PluginError(
                 UNSUPPORTED, reason="unsupported", code=device.device_type.name[:31], details={"model": device.model}
             )
-        if not device.credentials_hash:
+        if email and not device.credentials_hash:
             raise AuthenticationError("no credentials hash")
-        return kind, name(device), stored(device)
+        return kind, name(device), config
     finally:
         with suppress(Exception):
             await device.disconnect()
@@ -244,9 +291,14 @@ class Link:
                 await self.hub.publish_state(self.entry, device, entity_key, state, available, request)
             self.announced = True
 
-    async def command(self, device: str, entity_key: str, name_: str, request: str) -> None:
-        if name_ not in ("turn_on", "turn_off"):
+    async def command(self, device: str, entity_key: str, name_: str, data: dict[str, Any], request: str) -> None:
+        if name_ not in ("turn_on", "turn_off", "set_brightness"):
             raise PluginError("Unknown command", reason="unsupported", code="unknown_command")
+        level = data.get("brightness")
+        if name_ == "set_brightness" and (
+            entity_key != DIMMER.key or type(level) is not int or not 1 <= level <= 100 or len(data) != 1
+        ):
+            raise PluginError("Invalid brightness", reason="unsupported", code="invalid_brightness")
         on = name_ == "turn_on"
         async with self.lock:
             if self.stopped or self.device is None:
@@ -254,22 +306,35 @@ class Link:
             target = dict(self.members()).get(device)
             if (
                 target is None
-                or entity_key not in ("power", "siren")
+                or entity_key not in ("power", "siren", DIMMER.key)
                 or entity_key not in [s.key for s in specs(target)]
             ):
                 raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
             try:
                 async with asyncio.timeout(TIMEOUT):
-                    if entity_key == "siren":
+                    if name_ == "set_brightness":
+                        await self._poll()
+                        if not target.is_on:
+                            await self._publish(None)
+                            raise PluginError("The light is off", reason="unsupported", code="light_off")
+                        await target.features["brightness"].set_value(level)
+                    elif entity_key == "siren":
                         alarm = target.modules[Module.Alarm]
                         await (alarm.play() if on else alarm.stop())
                     else:
                         await (target.turn_on() if on else target.turn_off())
                     await self._poll()
+            except PluginError:
+                raise
             except Exception as error:  # noqa: BLE001
                 log.info("entry %s: command failed (%s)", self.entry, type(error).__name__)
                 raise PluginError("The device rejected the command", **failure(error, self.host)) from None
             await self._publish(request)
+            if entity_key == DIMMER.key:
+                field, expected = ("brightness", level) if name_ == "set_brightness" else ("on", on)
+                state = value(target, DIMMER)
+                if not state or state[field] != expected:
+                    raise PluginError("The device did not confirm the command", reason="timeout", code="not_confirmed")
 
     async def _poll(self) -> None:
         assert self.device is not None
@@ -280,6 +345,9 @@ class Link:
             async with asyncio.timeout(TIMEOUT):
                 if self.device is None:
                     self.device = await self.connect(self.host, self.data["config"])
+                    if self.data["kind"] == "dimmer" and supported_kind(self.device) != "dimmer":
+                        await self._close()
+                        raise UnsupportedDeviceError(UNSUPPORTED)
                 else:
                     await self._poll()
 

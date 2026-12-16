@@ -204,6 +204,15 @@ textarea { font: inherit; }
 .vol { display: flex; align-items: center; gap: 14px; }
 .vol input { flex: 1; min-width: 0; accent-color: var(--accent); height: 44px; }
 .vol output { font-weight: 800; font-size: 22px; min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+.dimmer .hero { padding: 32px 18px; }
+.dimmer .pill { margin-top: 12px; }
+.dimmer .level { margin-top: 16px; padding: 22px; }
+.dimmer label { display: flex; align-items: center; justify-content: space-between; font-size: 18px; font-weight: 700; }
+.dimmer output { font-size: 24px; font-weight: 800; color: var(--accent-ink); }
+.dimmer .vol { margin-top: 10px; color: var(--muted); }
+.dimmer .vol .i { width: 18px; }
+.dimmer .vol .lg { width: 26px; }
+.w .dimmer .card { padding: 0; box-shadow: none; }
 .sign-in { margin: 48px 0; }
 .sign-in-arrow { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 20px 0; color: var(--muted); }
 .copy + .btn { margin-top: 12px; }

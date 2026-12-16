@@ -927,7 +927,7 @@ export interface components {
             version: string;
         };
         /** @enum {string} */
-        Kind: "sensor" | "binary" | "switch" | "thermostat" | "camera" | "button" | "media_player";
+        Kind: "sensor" | "binary" | "switch" | "dimmer" | "thermostat" | "camera" | "button" | "media_player";
         /** @enum {string} */
         Lang: "en" | "it";
         LastExport: {

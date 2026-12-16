@@ -11,6 +11,7 @@ pub enum Kind {
     Sensor,
     Binary,
     Switch,
+    Dimmer,
     Thermostat,
     Camera,
     Button,

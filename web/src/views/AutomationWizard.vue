@@ -37,7 +37,7 @@ const all = computed(() => [...live.entities.values()].sort((a, b) => a.name.loc
 const of = (...kinds: Entity['kind'][]) => all.value.filter((e) => kinds.includes(e.kind))
 const measurable = computed(() => of('sensor', 'thermostat'))
 const onoffs = computed(() => of('switch', 'binary'))
-const switches = computed(() => of('switch'))
+const switches = computed(() => of('switch', 'dimmer'))
 const thermostats = computed(() => of('thermostat'))
 const buttons = computed(() => of('button'))
 const first = (list: Entity[]) => list[0]?.id ?? ''

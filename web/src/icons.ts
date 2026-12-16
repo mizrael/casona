@@ -8,6 +8,7 @@ export const ICONS = {
   bed: [["path", {"d": "M2 20V5M2 13h20v7M22 20v-7"}], ["path", {"d": "M5 13v-3h6v3"}]],
   bell: [["path", {"d": "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"}], ["path", {"d": "M10 21h4"}]],
   bulb: [["path", {"d": "M9 18h6M10 22h4"}], ["path", {"d": "M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"}]],
+  sun: [["circle", {"cx": "12", "cy": "12", "r": "5"}], ["path", {"d": "M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"}]],
   car: [["path", {"d": "M5 17h14v-5l-2-5H7l-2 5z"}], ["path", {"d": "M5 12h14"}], ["circle", {"cx": "8", "cy": "17", "r": "2"}], ["circle", {"cx": "16", "cy": "17", "r": "2"}]],
   chart: [["path", {"d": "M3 3v18h18"}], ["path", {"d": "m7 15 4-4 3 3 5-6"}]],
   check: [["path", {"d": "m4 12 5 5L20 6"}]],

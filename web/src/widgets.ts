@@ -85,7 +85,7 @@ export function deviceSummary(device: string, entities: Iterable<Entity>): Summa
     const target = setpoint(thermostat)
     return { main: `${number(current(thermostat))}°`, small: target === null ? '' : `→ ${number(target)}°` }
   }
-  const sw = list.find((e) => e.kind === 'switch')
+  const sw = list.find((e) => e.kind === 'switch' || e.kind === 'dimmer')
   if (sw) return { main: '', small: formatState(sw) }
   const binary = list.find((e) => e.kind === 'binary')
   if (binary) return { main: '', small: '', pill: { text: formatState(binary), on: binary.state === true } }

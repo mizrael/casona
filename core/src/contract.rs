@@ -316,6 +316,21 @@ pub struct SetMode {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DimmerState {
+    pub on: bool,
+    #[schemars(range(min = 1, max = 100))]
+    pub brightness: u8,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetBrightness {
+    #[schemars(range(min = 1, max = 100))]
+    pub brightness: u8,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Playback {
     Playing,
@@ -366,6 +381,10 @@ pub fn valid_state(kind: Kind, state: &Value) -> bool {
     match kind {
         Kind::Sensor => fits::<Option<f64>>(state),
         Kind::Binary | Kind::Switch => fits::<Option<bool>>(state),
+        Kind::Dimmer => {
+            state.is_null()
+                || state.is_object() && DimmerState::deserialize(state).is_ok_and(|s| (1..=100).contains(&s.brightness))
+        }
         Kind::Thermostat => state.is_null() || fits::<ThermostatState>(state),
         Kind::MediaPlayer => {
             state.is_null() || state.is_object() && MediaPlayerState::deserialize(state).is_ok_and(|s| s.volume <= 100)
@@ -376,8 +395,11 @@ pub fn valid_state(kind: Kind, state: &Value) -> bool {
 
 pub fn check_command(kind: Kind, name: &str, data: &Value) -> Result<(), String> {
     let ok = match (kind, name) {
-        (Kind::MediaPlayer, _) if !data.is_object() => false,
-        (Kind::Switch, "turn_on" | "turn_off") | (Kind::Button, "press") => fits::<NoData>(data),
+        (Kind::MediaPlayer | Kind::Dimmer, _) if !data.is_object() => false,
+        (Kind::Switch | Kind::Dimmer, "turn_on" | "turn_off") | (Kind::Button, "press") => fits::<NoData>(data),
+        (Kind::Dimmer, "set_brightness") => {
+            SetBrightness::deserialize(data).is_ok_and(|s| (1..=100).contains(&s.brightness))
+        }
         (Kind::Thermostat, "set_setpoints") => fits::<SetSetpoints>(data),
         (Kind::Thermostat, "set_mode") => fits::<SetMode>(data),
         (Kind::MediaPlayer, "play") => {
@@ -412,6 +434,15 @@ fn kinds() -> Value {
         Kind::Switch,
         schema_for!(Option<bool>),
         vec![("turn_on", schema_for!(NoData)), ("turn_off", schema_for!(NoData))],
+    );
+    add(
+        Kind::Dimmer,
+        schema_for!(Option<DimmerState>),
+        vec![
+            ("turn_on", schema_for!(NoData)),
+            ("turn_off", schema_for!(NoData)),
+            ("set_brightness", schema_for!(SetBrightness)),
+        ],
     );
     add(
         Kind::Thermostat,
@@ -501,6 +532,24 @@ mod tests {
         assert!(check_command(Kind::Switch, "press", &json!({})).is_err());
         assert!(check_command(Kind::Thermostat, "set_setpoints", &json!({"heat": 20})).is_ok());
         assert!(check_command(Kind::Sensor, "turn_on", &json!({})).is_err());
+    }
+
+    #[test]
+    fn dimmer_power_is_separate_from_brightness() {
+        let kind = Kind::Dimmer;
+        for level in [json!(1), json!(100), json!(0), json!(101), json!(1.5), json!(true)] {
+            let valid = level.as_u64().is_some_and(|n| (1..=100).contains(&n));
+            assert_eq!(valid_state(kind, &json!({"on":false,"brightness":level})), valid);
+            assert_eq!(
+                check_command(kind, "set_brightness", &json!({"brightness":level})).is_ok(),
+                valid
+            );
+        }
+        assert!(!valid_state(kind, &json!([true, 40])));
+        assert!(check_command(kind, "turn_on", &json!({})).is_ok());
+        assert!(check_command(kind, "turn_off", &json!({"brightness": 0})).is_err());
+        assert!(check_command(kind, "set_brightness", &json!([40])).is_err());
+        assert!(check_command(Kind::Switch, "set_brightness", &json!({"brightness": 50})).is_err());
     }
 
     #[test]

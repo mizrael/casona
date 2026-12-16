@@ -91,7 +91,7 @@ pub struct NewWidget {
 fn allowed(kind: WidgetType) -> (&'static [Kind], usize) {
     match kind {
         WidgetType::Value => (&[Kind::Sensor, Kind::Thermostat, Kind::Binary], 1),
-        WidgetType::Control => (&[Kind::Switch, Kind::Thermostat, Kind::Button], 1),
+        WidgetType::Control => (&[Kind::Switch, Kind::Dimmer, Kind::Thermostat, Kind::Button], 1),
         WidgetType::Chart => (&[Kind::Sensor, Kind::Thermostat], 3),
         WidgetType::Camera => (&[Kind::Camera], 1),
         WidgetType::Group => (&[], 0),

@@ -34,6 +34,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | sensor | number or null | - |
 | binary | bool or null | - |
 | switch | bool or null | `turn_on {}`, `turn_off {}` |
+| dimmer | `{on: bool, brightness: 1–100}` or null | `turn_on {}`, `turn_off {}`, `set_brightness {brightness: 1–100}` |
 | thermostat | `{current, heat_setpoint?, cool_setpoint?, mode, unit}` | `set_setpoints {heat?, cool?}`, `set_mode {mode}` |
 | camera | null | - |
 | button | null | `press {}` |
@@ -47,6 +48,8 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - `get_status` names a station only while playing. Retain the last observed source while idle unless the list changes. No source for ambiguous duplicate names. Guard `stop_audio` against casts. `set_volume` rounds to shared levels 1–10; 0 is not mute.
 
 ## Core decisions
+
+- Kasa HS220 uses `tapo` with a `dimmer` entry. Only legacy XOR skips credentials. Check power before changing brightness because the legacy transition turns the light on. Confirm writes by readback; poll every 10 s.
 
 - One actor task (`plugins.rs`) owns plugin, entry and pending-request state; the MQTT glue (`mqtt.rs`) only moves bytes, so the contract is tested without a broker.
 - While a `start` is pending, only `devices`/`state` tagged with that start's id are buffered (max 4096, else the start fails) and applied after its `ok`; in `Idle` they are dropped. Failed or timed-out starts take the entry down and retry after 30 s (start is idempotent).

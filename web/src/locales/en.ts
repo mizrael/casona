@@ -237,6 +237,7 @@ export const en = {
   'radio.idle': 'Idle',
   'radio.station': 'Station',
   'radio.volume': 'Volume',
+  'dimmer.brightness': 'Brightness',
   'clock.ip': 'Clock IP',
   'clock.same': 'Same',
   'clock.different': 'Different',
