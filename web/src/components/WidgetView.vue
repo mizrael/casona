@@ -2,8 +2,9 @@
 import { computed, ref } from 'vue'
 import type { Entity, Widget } from '../api/client'
 import { command } from '../commands'
+import { deviceIcon } from '../devices'
 import { t } from '../i18n'
-import { current, deviceEntities, entityIcon, formatState, isOn, number, shortUnit, tileIcon } from '../kinds'
+import { current, deviceEntities, formatState, isOn, number, shortUnit, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { deviceSummary, resolve, widgetIcon, widgetTitle } from '../widgets'
@@ -25,7 +26,8 @@ const link = computed(() =>
 const wide = computed(() => props.widget.type === 'chart')
 const busy = ref(false)
 const rows = computed(() => {
-  const ids = new Set((r.value?.devices ?? []).map((d) => d.id))
+  const devices = r.value?.devices ?? []
+  const ids = new Set(devices.map((d) => d.id))
   const byDevice = new Map<string, Entity[]>()
   for (const e of live.entities.values()) {
     if (!ids.has(e.device)) continue
@@ -34,10 +36,11 @@ const rows = computed(() => {
     else byDevice.set(e.device, [e])
   }
   return new Map(
-    [...ids].map((id) => {
+    devices.map((device) => {
+      const id = device.id
       const list = byDevice.get(id) ?? []
       const first = deviceEntities(id, list)[0]
-      return [id, { icon: first ? entityIcon(first) : ('cpu' as const), summary: deviceSummary(id, list) }]
+      return [id, { icon: deviceIcon(device, first), summary: deviceSummary(id, list) }]
     }),
   )
 })

@@ -746,6 +746,8 @@ mod tests {
             key: "k".into(),
             name: "Kitchen".into(),
             room: None,
+            display_type: None,
+            icon: None,
             model: None,
             manufacturer: None,
             available: true,

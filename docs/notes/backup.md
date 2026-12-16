@@ -1,4 +1,6 @@
 # Backup
+
+- Format 5 adds optional device `display_type` and `icon` overrides. Older files restore both as Auto.
 - File: `CASONA-BACKUP\n`, u16 header length, header JSON (`format`, `casona`, `created`, `kdf`, `nonce`), AES-256-GCM ciphertext, SHA-256 of everything before it. The AAD is magic + length + header. Max 5 MiB; export fails above it.
 - Key: Argon2id m=64 MiB, t=3, p=1, 16-byte salt, recorded in the header. Import accepts only the exact profile of its `format`, so a file can't make core spend more memory or time.
 - Errors: bad size, magic, checksum or header → damaged; `format` newer → "Made by Casona vX" (header `casona` shown only if `[0-9A-Za-z.+-]{1,32}`); AEAD failure on an intact file → wrong passphrase; payload invalid → damaged. Nothing more is said about what failed.

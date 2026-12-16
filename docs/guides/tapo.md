@@ -45,6 +45,8 @@ Tap the bulb to switch power. While on, move **Brightness** from 1% to 100%. Off
 
 ### Voice
 
+Admins can open **Devices > integration entry > Edit** to rename a device, change its room or select **No room**. Display type and icon are optional: a plug shown as a lamp still cannot dim.
+
 Use a unique device name. For a dimmer named **Desk** and a plug named **Fan**:
 
 | English | Italian |

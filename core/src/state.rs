@@ -277,10 +277,7 @@ fn room_deleted(state: &mut Snapshot, room: i64) -> Vec<Event> {
 
 fn upsert_device(state: &mut Snapshot, mut device: Device, entities: Vec<Entity>) -> Vec<Event> {
     if let Some(label) = state.labels.get(&device.id) {
-        if let Some(name) = &label.name {
-            device.name = name.clone();
-        }
-        device.room = label.room;
+        label.apply(&mut device);
     }
     let plugin = device.plugin.clone();
     let mut events = Vec::new();
@@ -461,6 +458,8 @@ mod tests {
             key: key.into(),
             name: key.into(),
             room: None,
+            display_type: None,
+            icon: None,
             model: None,
             manufacturer: None,
             available: true,
@@ -532,8 +531,8 @@ mod tests {
                 Update::Label {
                     device: d.id.clone(),
                     label: Label {
-                        name: None,
                         room: Some(room),
+                        ..Label::default()
                     },
                 },
             );

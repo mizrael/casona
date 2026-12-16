@@ -18,6 +18,27 @@ pub enum Kind {
     MediaPlayer,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case", type_name = "TEXT")]
+pub enum DisplayType {
+    Lamp,
+    Plug,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case", type_name = "TEXT")]
+pub enum DeviceIcon {
+    Bulb,
+    Plug,
+    Moon,
+    Sun,
+    Desk,
+    Star,
+    Leaf,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Device {
     pub id: String,
@@ -26,15 +47,30 @@ pub struct Device {
     pub key: String,
     pub name: String,
     pub room: Option<i64>,
+    pub display_type: Option<DisplayType>,
+    pub icon: Option<DeviceIcon>,
     pub model: Option<String>,
     pub manufacturer: Option<String>,
     pub available: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, sqlx::FromRow)]
 pub struct Label {
     pub name: Option<String>,
     pub room: Option<i64>,
+    pub display_type: Option<DisplayType>,
+    pub icon: Option<DeviceIcon>,
+}
+
+impl Label {
+    pub fn apply(&self, device: &mut Device) {
+        if let Some(name) = &self.name {
+            device.name.clone_from(name);
+        }
+        device.room = self.room;
+        device.display_type = self.display_type;
+        device.icon = self.icon;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

@@ -440,6 +440,8 @@ mod tests {
             key: "d".into(),
             name: "d".into(),
             room: None,
+            display_type: None,
+            icon: None,
             model: None,
             manufacturer: None,
             available: true,

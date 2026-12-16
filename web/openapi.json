@@ -927,7 +927,7 @@
         },
         "responses": {
           "200": {
-            "description": "A null room clears it",
+            "description": "Null clears room, display_type or icon",
             "content": {
               "application/json": {
                 "schema": {
@@ -2183,8 +2183,28 @@
           "available": {
             "type": "boolean"
           },
+          "display_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DisplayType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "entry": {
             "type": "string"
+          },
+          "icon": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceIcon"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string"
@@ -2219,9 +2239,41 @@
           }
         }
       },
+      "DeviceIcon": {
+        "type": "string",
+        "enum": [
+          "bulb",
+          "plug",
+          "moon",
+          "sun",
+          "desk",
+          "star",
+          "leaf"
+        ]
+      },
       "DevicePatch": {
         "type": "object",
         "properties": {
+          "display_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DisplayType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceIcon"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": [
               "string",
@@ -2237,6 +2289,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "DisplayType": {
+        "type": "string",
+        "enum": [
+          "lamp",
+          "plug"
+        ]
       },
       "Do": {
         "type": "object",

@@ -21,12 +21,12 @@ use crate::automations::MAX_AUTOMATIONS;
 use crate::automations::model::{Automation, AutomationBody};
 use crate::entries::{Entries, Entry};
 use crate::logs::CORE_VERSION;
-use crate::model::Label;
+use crate::model::{DeviceIcon, DisplayType, Label};
 use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -121,12 +121,14 @@ pub struct Room {
     pub position: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceLabel {
     pub id: String,
     pub name: Option<String>,
     pub room: Option<i64>,
+    pub display_type: Option<DisplayType>,
+    pub icon: Option<DeviceIcon>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -412,14 +414,9 @@ impl Payload {
             position,
         })
         .collect();
-        let devices = sqlx::query_as::<_, (String, Option<String>, Option<i64>)>(
-            "SELECT id, name, room FROM device_labels ORDER BY id",
-        )
-        .fetch_all(&mut *conn)
-        .await?
-        .into_iter()
-        .map(|(id, name, room)| DeviceLabel { id, name, room })
-        .collect();
+        let devices = sqlx::query_as("SELECT id, name, room, display_type, icon FROM device_labels ORDER BY id")
+            .fetch_all(&mut *conn)
+            .await?;
         let boards: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dashboards ORDER BY id")
             .fetch_all(&mut *conn)
             .await?;
@@ -551,10 +548,12 @@ impl Payload {
             .execute(&mut *conn)
             .await?;
         for label in &self.devices {
-            sqlx::query("INSERT INTO device_labels (id, name, room) VALUES (?, ?, ?)")
+            sqlx::query("INSERT INTO device_labels (id, name, room, display_type, icon) VALUES (?, ?, ?, ?, ?)")
                 .bind(&label.id)
                 .bind(&label.name)
                 .bind(label.room)
+                .bind(label.display_type)
+                .bind(label.icon)
                 .execute(&mut *conn)
                 .await?;
         }
@@ -607,6 +606,8 @@ impl Payload {
                     Label {
                         name: d.name.clone(),
                         room: d.room,
+                        display_type: d.display_type,
+                        icon: d.icon,
                     },
                 )
             })
@@ -676,6 +677,8 @@ mod tests {
                 id: "0123456789abcdef".into(),
                 name: Some("Lamp".into()),
                 room: Some(3),
+                display_type: Some(DisplayType::Lamp),
+                icon: Some(DeviceIcon::Moon),
             }],
             dashboards: vec![Dashboard {
                 id: HOME,
@@ -785,10 +788,13 @@ mod tests {
         raw.as_object_mut().unwrap().remove("address");
         raw.as_object_mut().unwrap().remove("assistant");
         raw["users"][0].as_object_mut().unwrap().remove("lang");
+        raw["devices"][0].as_object_mut().unwrap().remove("display_type");
+        raw["devices"][0].as_object_mut().unwrap().remove("icon");
         let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
         let opened = open(&old, PASS).unwrap().payload;
         assert_eq!((opened.address, opened.users[0].lang), (None, None));
         assert_eq!(opened.assistant, crate::assistant::Recognition::default());
+        assert_eq!((opened.devices[0].display_type, opened.devices[0].icon), (None, None));
         for (field, value) in [("ip", "8.8.8.8"), ("name", "Bad Name"), ("token", "nope")] {
             let mut raw = serde_json::to_value(sample()).unwrap();
             raw["address"][field] = json!(value);

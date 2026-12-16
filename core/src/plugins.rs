@@ -1073,6 +1073,8 @@ impl Actor {
                     key: info.key,
                     name: info.name,
                     room: None,
+                    display_type: None,
+                    icon: None,
                     model: info.model,
                     manufacturer: info.manufacturer,
                     available: true,
