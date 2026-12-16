@@ -261,6 +261,29 @@ a.choice { color: inherit; }
 .log time { margin-left: 8px; font-size: 14px; padding-top: 2px; }
 .log-head { display: flex; align-items: center; gap: 8px; }
 .log-head .icon-btn { margin-left: auto; }
+.tree-head { min-height: var(--tap); flex-wrap: wrap; }
+.tree-switch { margin-left: auto; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 24px; font-size: 14px; color: var(--accent-ink); background: var(--accent-soft); }
+.tree-switch .i, .device-filters .i { width: 20px; height: 20px; }
+.device-list { padding: 12px 18px; }
+.device-branch .row { padding-right: 0; }
+.device-branch .name, .device-filters span { min-width: 0; overflow-wrap: anywhere; }
+.device-branch .where .i, .device-filters .i:last-of-type { width: 16px; height: 16px; }
+.device-branch .context .name { color: var(--muted); font-size: 15px; font-weight: 500; }
+.device-branch .context .ico { background: transparent; }
+.device-branch .child { position: relative; margin-left: 44px; }
+.device-branch .child::before { content: ""; position: absolute; left: -16px; top: 0; height: 50%; width: 16px; border: solid #cfc6ba; border-width: 0 0 2px 2px; border-radius: 0 0 0 12px; }
+.device-branch .child:not(:last-child)::after { content: ""; position: absolute; left: -16px; top: 0; bottom: 0; border-left: 2px solid #cfc6ba; }
+.device-filters { display: flex; gap: 8px; margin-bottom: 16px; }
+.device-filters label { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 46px; padding: 8px 14px; border-radius: 24px; font-size: 15px; font-weight: 600; background: var(--card); box-shadow: 0 1px var(--line); }
+.device-filters label.active { background: var(--accent-soft); color: var(--accent-ink); box-shadow: inset 0 0 0 2px var(--accent); }
+.device-filters label:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.device-filters select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+@media (max-width: 560px) {
+  .device-list { padding: 10px 12px; }
+  .device-branch .row { gap: 10px; }
+  .device-filters label { flex: 1; gap: 5px; padding: 8px 10px; font-size: 14px; }
+  .device-filters .i:last-of-type { margin-left: auto; }
+}
 .errbox { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 18px; background: #f6d9d5; color: #7d1c13; font-weight: 700; margin-bottom: 18px; overflow-wrap: anywhere; }
 .errbox .icon-btn { margin-left: auto; color: #7d1c13; flex: none; }
 .chip-x { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 8px 0 14px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); font-weight: 700; }

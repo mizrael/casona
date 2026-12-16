@@ -69,6 +69,7 @@ async def test_power_strip_outlets_become_devices():
     plugin, _, data = make(fixture("P300"), "plug")
     await plugin.start("e1", data, "s1")
     assert entities(plugin) == {f"scrubbed_child_device_id_{i}": [("power", "switch", None)] for i in (1, 2, 3)}
+    assert all("parent" not in d for d in sent(plugin, "devices")[-1]["devices"])
     await plugin.stop("e1")
 
 
@@ -184,6 +185,8 @@ async def test_hub_camera_children_only_expose_verified_battery_readings(plugin,
     assert await publish(battery_percent=90, low_battery=False) == {"battery": (90, True), "battery_low": (False, True)}
     assert entities(plugin)["aa05"] == [("battery", "sensor", "%"), ("battery_low", "binary", None)]
     assert sent(plugin, "devices")[-1]["devices"][-1]["model"] == model
+    root, child_device = sent(plugin, "devices")[-1]["devices"]
+    assert "parent" not in root and child_device["parent"] == root["key"]
     with pytest.raises(PluginError, match="Unknown entity"):
         await link.command("aa05", "power", "turn_off", {}, "c1")
     offline = {"battery": (None, False), "battery_low": (None, False)}

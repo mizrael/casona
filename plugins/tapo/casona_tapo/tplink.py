@@ -302,6 +302,7 @@ class Link:
 
     def _inventory(self) -> tuple[list[HubDevice], dict[tuple[str, str], tuple[Any, bool]], list[str]]:
         devices, readings, skipped = [], {}, []
+        parent = None
         for k, device in self.members():
             up = online(device)
             entities = []
@@ -315,8 +316,17 @@ class Link:
                 readings[k, spec.key] = (state if up else None, up and state is not None)
             if entities:
                 devices.append(
-                    HubDevice(key=k, name=name(device), model=model(device), manufacturer="TP-Link", entities=entities)
+                    HubDevice(
+                        key=k,
+                        name=name(device),
+                        model=model(device),
+                        manufacturer="TP-Link",
+                        entities=entities,
+                        parent=parent,
+                    )
                 )
+                if device is self.device and self.data["kind"] == "hub":
+                    parent = k
             elif not supported and device is not self.device:
                 skipped.append(model(device))
         return devices, readings, skipped

@@ -66,6 +66,7 @@ class Device:
     model: str | None = None
     manufacturer: str | None = None
     secrets: dict[str, Any] | None = None
+    parent: str | None = None
 
 
 @dataclass

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import DeviceTree from '../components/DeviceTree.vue'
 import Icon from '../components/Icon.vue'
 import LogList from '../components/LogList.vue'
 import StatusDot from '../components/StatusDot.vue'
+import { deviceRows, deviceTree } from '../deviceTree'
 import { t } from '../i18n'
 import { groupIcon, pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
+import { layout } from '../layout'
 import { live } from '../live'
 import { useLogs } from '../logs'
 import { usePageTitle } from '../title'
@@ -17,6 +20,11 @@ usePageTitle(() => pluginTitle(id.value))
 const { plugins, entries, devicesOf, health, pluginHealth } = useInventory()
 const plugin = computed(() => plugins.value.find((p) => p.id === id.value))
 const accounts = computed(() => entries.value.filter((e) => e.plugin === id.value))
+const connections = computed(() => route.query.connections === '1')
+const tree = computed(() => {
+  const devices = [...live.devices.values()].filter((d) => d.plugin === id.value)
+  return deviceTree(deviceRows(devices, live.entities.values(), layout.rooms))
+})
 const { logs } = useLogs(() => ({ plugin: id.value, limit: 5 }))
 
 function icon(entry: string) {
@@ -36,14 +44,24 @@ function icon(entry: string) {
     </header>
     <div class="device">
       <div>
-        <section v-if="accounts.length" class="card">
-          <RouterLink v-for="e in accounts" :key="e.id" class="row" :to="{ name: 'device-group', params: { entry: e.id } }">
-            <span class="ico"><Icon name="user" /></span>
-            <span class="name">{{ e.title }}</span>
-            <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>
-            <StatusDot :health="health(e)" />
-            <span class="chev"><Icon name="next" /></span>
-          </RouterLink>
+        <section v-if="accounts.length || tree.count" class="card">
+          <h3 class="log-head tree-head">
+            <Icon :name="connections ? 'sliders' : 'devices'" />{{ t(connections ? 'integrations.connections' : 'nav.devices') }}
+            <RouterLink class="tree-switch" :to="{ query: connections ? {} : { connections: '1' } }" replace>
+              <Icon :name="connections ? 'devices' : 'sliders'" />{{ t(connections ? 'nav.devices' : 'integrations.connections') }}
+            </RouterLink>
+          </h3>
+          <template v-if="connections">
+            <RouterLink v-for="e in accounts" :key="e.id" class="row" :to="{ name: 'device-group', params: { entry: e.id } }">
+              <span class="ico"><Icon name="user" /></span>
+              <span class="name">{{ e.title }}</span>
+              <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>
+              <StatusDot :health="health(e)" />
+              <span class="chev"><Icon name="next" /></span>
+            </RouterLink>
+          </template>
+          <DeviceTree v-else-if="tree.count" :branches="tree.branches" />
+          <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
         </section>
         <div class="actions">
           <RouterLink v-if="plugin?.online" class="btn block" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />{{ t('common.add') }}</RouterLink>

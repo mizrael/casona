@@ -2227,6 +2227,12 @@
           "name": {
             "type": "string"
           },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "plugin": {
             "type": "string"
           },

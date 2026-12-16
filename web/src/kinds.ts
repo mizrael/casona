@@ -120,9 +120,12 @@ function rank(e: Entity): number {
   return i < 0 ? PRIMARY.length : i
 }
 
+export function compareEntities(a: Entity, b: Entity): number {
+  return rank(a) - rank(b) || a.name.localeCompare(b.name)
+}
+
 export function deviceEntities(device: string, entities: Iterable<Entity>): Entity[] {
-  const list = [...entities].filter((e) => e.device === device)
-  return list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+  return [...entities].filter((e) => e.device === device).sort(compareEntities)
 }
 
 export function tileIcon(e: Entity): IconName {

@@ -51,6 +51,7 @@ pub struct Device {
     pub icon: Option<DeviceIcon>,
     pub model: Option<String>,
     pub manufacturer: Option<String>,
+    pub parent: Option<String>,
     pub available: bool,
 }
 
