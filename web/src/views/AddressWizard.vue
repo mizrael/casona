@@ -22,7 +22,10 @@ const MARK_LABEL: Record<Mark, Key> = { wait: 'address.waiting', run: 'address.r
 
 const route = useRoute()
 const router = useRouter()
-const leave = computed(() => (route.query.from === 'settings' ? { name: 'system' } : { name: 'home' }))
+const leave = computed(() => {
+  if (route.query.from === 'admin') return { name: 'first-device' }
+  return { name: route.query.from === 'settings' ? 'system' : 'home' }
+})
 const step = ref(1)
 const name = ref('')
 const token = ref('')
@@ -204,7 +207,7 @@ async function copy() {
 }
 
 function open() {
-  location.assign(url.value)
+  location.assign(route.query.from === 'admin' ? new URL(router.resolve(leave.value).href, url.value).href : url.value)
 }
 </script>
 

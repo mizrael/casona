@@ -1,0 +1,78 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          [[ "$GITHUB_REF_PROTECTED" == true ]]
+          [[ "$GITHUB_REF_NAME" == "v$(yq -oy '.package.version' core/Cargo.toml)" ]]
+          git merge-base --is-ancestor HEAD origin/main
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: grype
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        with:
+          grype-version: v0.122.1
+          cache-db: true
+      - name: Check signing key before publishing
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: openssl pkey -in <(printf '%s\n' "$SIGNING_KEY") -pubout -out "$RUNNER_TEMP/release.pub"
+      - name: Build, scan and publish versioned images
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          deploy/release/publish-images.sh
+          docker logout ghcr.io
+      - name: Sign distribution
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          mv release.pub bundle/
+          tar -czf casona.tar.gz bundle
+          openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out casona.tar.gz.sig casona.tar.gz
+          openssl dgst -sha256 -verify bundle/release.pub -signature casona.tar.gz.sig casona.tar.gz
+      - name: Install anonymously and verify first run
+        run: |
+          "$RUNNER_TEMP/bundle/install.sh"
+          "$RUNNER_TEMP/bundle/install.sh"
+          deploy/release/smoke.sh
+      - name: Publish verified installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/deploy/release/notes.sh" "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --notes-file notes.md casona.tar.gz casona.tar.gz.sig bundle/release.pub

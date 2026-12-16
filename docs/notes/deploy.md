@@ -6,7 +6,7 @@
 - Phones and other machines: install `$(mkcert -CAROOT)/rootCA.pem` (iOS: AirDrop it, install the profile, then enable it in Settings > General > About > Certificate Trust Settings; Android: Settings > Security > Install a certificate > CA). Pass the name or IP they use, e.g. `local-cert.sh --force casona.local 192.168.1.10`. For a stack on another host, run the script there and trust that host's `rootCA.pem` on each client.
 - rustls uses aws-lc-rs: ring is deprecated in rustls 0.23.
 - Image: static musl build on `distroless/static:nonroot`, uid 65532; `/data` is pre-owned so the named volume is writable.
-- First admin: open the web app and use the setup code from `docker compose logs core`, or `echo "<password>" | docker compose run --rm -T core user add <name> --admin`.
+- First admin or encrypted restore: `docker compose exec core /casona setup-code` in the installation directory. Only use an interactive terminal for the code.
 - Backup: settings export from the web app (see backup.md), or a full DB copy with `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
 - Undo a restore: `docker compose stop core && docker compose run --rm core rollback /data/snapshots/pre-restore-<ms>.db && docker compose start core`.
 - `deploy/init.sh` also writes the host's LAN IP to `deploy/.env` (`CASONA_HOST_IP`), the Secure address prefill; after the host's IP changes, rerun it and `docker compose up -d core` (a restart keeps the old environment).
@@ -22,3 +22,11 @@
 - Plugin images build in parallel without a persistent cache so Python images still pick up Debian upgrades.
 - Settings → System shows the core crate version. For a clean checkout, pass the full Git SHA at build time: `CASONA_REVISION="$(git rev-parse HEAD)" docker compose up -d` in `deploy/`, the same variable for Cargo, or `--build-arg CASONA_REVISION="$(git rev-parse HEAD)"` for Docker. Leave it unset for unknown or modified sources; never persist it in `.env`.
 - Migration 0007 turns free-text device rooms into `rooms` rows (case-insensitive dedupe, icon `other`); an older image can't read the new `device_labels`, so take a backup before upgrading.
+
+## Distribution
+
+- Protect `v*` tags against creation by untrusted actors, updates and deletion. Require approval on the `release` environment and restrict it to protected release tags. Set its `RELEASE_SIGNING_KEY` to a PEM RSA private key. Verify source and notice obligations for redistribution before approving.
+- A protected `vX.Y.Z` tag must match `core/Cargo.toml` on main history. The release workflow reruns CI, scans the exact linux/amd64 images it pushes and locks Compose to their digests. Only the release job can publish.
+- All nine GHCR packages must allow anonymous reads and grant the repository Actions write access. New packages default to private. The anonymous install gate must pass before a GitHub release is published.
+- The trusted release command pins the archive hash. For independent verification, compare `release.pub` with a trusted copy, then run `openssl dgst -sha256 -verify release.pub -signature casona.tar.gz.sig casona.tar.gz` before extracting.
+- An incomplete install stops automatic provisioning. Inspect `docker compose ps` in the private install directory. Preserve its secrets, broker files, TLS and both named volumes; an encrypted settings export alone does not recover those or voice pairing.

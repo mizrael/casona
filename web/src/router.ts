@@ -14,6 +14,7 @@ export const router = createRouter({
     { path: '/first-run', name: 'first-run', component: () => import('./views/FirstRun.vue'), meta: { title: 'title.welcome', public: true } },
     { path: '/first-run/admin', name: 'first-admin', component: () => import('./views/FirstAdmin.vue'), meta: { title: 'title.createAdmin', public: true } },
     { path: '/first-run/restore', name: 'first-restore', component: () => import('./views/Restore.vue'), meta: { title: 'title.restore', public: true } },
+    { path: '/first-run/device', name: 'first-device', component: () => import('./views/FirstDevice.vue'), meta: { title: 'title.integrations', admin: true } },
     { path: '/', name: 'home', component: () => import('./views/Dashboard.vue'), meta: { title: 'title.home' } },
     { path: '/dashboards/new', name: 'dashboard-new', component: () => import('./views/DashboardNew.vue'), meta: { title: 'title.newDashboard', admin: true } },
     { path: '/dashboards/:id(\\d+)', name: 'dashboard', component: () => import('./views/Dashboard.vue'), meta: { title: 'title.dashboard' } },

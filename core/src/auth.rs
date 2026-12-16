@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -137,7 +138,7 @@ pub async fn create_first_admin(pool: &SqlitePool, name: &str, password: String)
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 #[derive(Default)]
-pub struct SetupCode(Mutex<Option<String>>);
+pub struct SetupCode(Mutex<Option<(String, PathBuf)>>);
 
 fn normalize_code(code: &str) -> String {
     code.chars()
@@ -147,17 +148,20 @@ fn normalize_code(code: &str) -> String {
 }
 
 impl SetupCode {
-    pub fn generate(&self) -> String {
+    pub fn generate(&self, path: PathBuf) -> std::io::Result<()> {
         let raw: String = rand::random::<[u8; 16]>()
             .iter()
             .map(|b| CODE_ALPHABET[(b & 31) as usize] as char)
             .collect();
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(digest(&raw));
-        raw.as_bytes()
+        let code = raw
+            .as_bytes()
             .chunks(4)
             .map(|c| String::from_utf8_lossy(c).into_owned())
             .collect::<Vec<_>>()
-            .join("-")
+            .join("-");
+        crate::tls::replace(&path, &code)?;
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((digest(&raw), path));
+        Ok(())
     }
 
     pub fn matches(&self, input: &str) -> bool {
@@ -165,12 +169,16 @@ impl SetupCode {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .as_deref()
-            .is_some_and(|stored| stored == given)
+            .as_ref()
+            .is_some_and(|(stored, _)| stored == &given)
     }
 
     pub fn clear(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some((_, path)) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+            && let Err(error) = std::fs::remove_file(path)
+        {
+            tracing::error!(%error, "failed to remove expired setup code");
+        }
     }
 }
 

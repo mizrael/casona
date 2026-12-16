@@ -2,13 +2,25 @@
 
 Self-hosted home automation hub: Rust core, Vue UI, MQTT plugins. Connecting devices (ESPHome, Tapo, Mysa, Resideo): [setup guides](docs/guides/README.md).
 
-## Run
+## Install
+
+On a **fresh host**, copy the single command from a [published release](https://github.com/mizrael/casona/releases). If none is listed, use the source build below. The command checks that version's archive SHA-256 before running it. It pulls nine digest-pinned images from GHCR; no checkout, compiler or registry login.
+
+Use Linux x86-64 or Docker Desktop for Mac with Linux/amd64 support and host networking enabled. Install Docker with Compose v2.24+ and have `sh`, `curl`, `tar`, `openssl` and `nc` on the host. Allow space for images and at least 1 GiB for data. Keep TCP 8443 on a trusted LAN and 1884 on loopback; don't forward either port.
+
+1. Open the printed URL and compare the browser certificate's SHA-256 fingerprint with the terminal before entering anything.
+2. Choose **Create admin** or **Restore from backup**. Both use the terminal setup code. Restore takes an encrypted `.casona` file and its passphrase. Review the contents, restore and sign in with a restored account. No new admin required.
+3. For a new home, sign in and set up a Secure address or skip it. Review discovered devices or choose **Add manually**. Docker Desktop may not see LAN multicast.
+
+Rerun the same command to see the URL and current setup code. It won't reset or upgrade an existing install. Keep `~/.local/share/casona` private and preserve the Docker volumes. [Release and recovery details](docs/notes/deploy.md).
+
+## Run from source
 
 ```sh
 cd deploy
 ./init.sh
 docker compose up -d
-docker compose logs core | grep "setup code"
+docker compose exec core /casona setup-code
 ```
 
 Open https://localhost:8443 and create the admin, or restore a settings backup, with that one-time setup code (or `echo "<admin password>" | docker compose run --rm -T core user add admin --admin`).

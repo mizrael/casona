@@ -1,6 +1,7 @@
 name: ci
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
@@ -20,6 +21,15 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
+  distribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: shellcheck deploy/{broker-image,init,mqtt-user}.sh deploy/release/*.sh
+      - run: deploy/release/test.sh
+
   core:
     runs-on: ubuntu-latest
     defaults:

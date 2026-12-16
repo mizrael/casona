@@ -359,6 +359,7 @@ export const it: Record<keyof typeof en, string> = {
   'common.tooManyTries': 'Troppi tentativi',
   'setup.code': 'Codice di configurazione',
   'setup.restore': 'Ripristina da backup',
+  'setup.manual': 'Aggiungi manualmente',
   'found.empty': 'Nessun risultato',
   'found.add': 'Aggiungi {name}',
   'found.ignoreName': 'Ignora {name}',
