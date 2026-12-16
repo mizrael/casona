@@ -159,7 +159,6 @@ export class Hub {
   private handlers = 0
   private peak = 0
   private sentBytes = 0
-  private reported = performance.now()
   private commandMs = 0
 
   constructor(pluginId: string, plugin: Plugin, publish: Publish, options: HubOptions = {}) {
@@ -296,12 +295,15 @@ export class Hub {
     } finally {
       this.queued--
       this.queuedBytes -= payload.length
-      if (performance.now() - this.reported >= 60_000) {
-        console.info(`plugin=${this.pluginId} suppressed=${this.suppressed} bytes=${this.sentBytes} peak=${this.peak} last_command_ms=${this.commandMs}`)
-        this.reported = performance.now()
-        this.suppressed = this.sentBytes = this.peak = 0
-      }
     }
+  }
+
+  takeCounters() {
+    const counters = { sent_bytes: this.sentBytes, suppressed: this.suppressed, peak: this.peak }
+    if (this.peak) console.info(`plugin=${this.pluginId} suppressed=${this.suppressed} bytes=${this.sentBytes} peak=${this.peak} last_command_ms=${this.commandMs}`)
+    this.suppressed = this.sentBytes = 0
+    this.peak = this.queued
+    return counters
   }
 
   async log(level: LogLevel, message: string, entry?: string, failure: Failure & { device?: string } = {}): Promise<void> {

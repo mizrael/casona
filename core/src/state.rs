@@ -74,6 +74,7 @@ pub type Subscriber = mpsc::Sender<Arc<Envelope>>;
 
 #[derive(Clone)]
 pub struct Hub {
+    pub metrics: Arc<crate::metrics::Metrics>,
     updates: mpsc::Sender<Update>,
     snapshot: Arc<RwLock<Snapshot>>,
     live: broadcast::Sender<Arc<Envelope>>,
@@ -90,6 +91,7 @@ impl Hub {
         let (live, _) = broadcast::channel(1024);
         tokio::spawn(run(rx, snapshot.clone(), internal, best_effort, live.clone()));
         Hub {
+            metrics: Arc::default(),
             updates,
             snapshot,
             live,

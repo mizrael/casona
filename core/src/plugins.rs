@@ -150,7 +150,7 @@ impl Plugins {
         cameras: Option<Cameras>,
         logs: Logs,
     ) -> anyhow::Result<Plugins> {
-        let known = entries
+        let known: HashMap<_, _> = entries
             .list()
             .await?
             .into_iter()
@@ -167,6 +167,9 @@ impl Plugins {
             })
             .collect();
         let statuses = logs.plugin_statuses().await?;
+        for entry in known.values() {
+            hub.metrics.status(&entry.plugin, false);
+        }
         let actor = Actor {
             hub,
             store: entries,
@@ -628,6 +631,7 @@ impl Actor {
 
     async fn disconnected(&mut self) {
         self.connected = false;
+        self.hub.metrics.disconnected();
         for p in self.plugins.values_mut() {
             p.online = false;
         }
@@ -697,6 +701,7 @@ impl Actor {
             self.stop(&state.plugin, &id);
         }
         self.kinds.remove(&id);
+        self.hub.metrics.inventory(&id, std::iter::empty());
         if let Some(cameras) = &self.cameras {
             cameras.replace(&id, Vec::new());
         }
@@ -866,6 +871,7 @@ impl Actor {
         };
         let online = status == "online";
         self.plugins.entry(plugin.to_owned()).or_default().online = online;
+        self.hub.metrics.status(plugin, online && self.connected);
         tracing::info!(plugin, status, "plugin status");
         self.lifecycle(plugin, status).await;
         let ids: Vec<String> = self
@@ -1104,6 +1110,9 @@ impl Actor {
             .flat_map(|(_, entities)| entities.iter().map(|e| (e.id.clone(), e.kind)))
             .collect();
         self.kinds.insert(entry.clone(), kinds);
+        self.hub
+            .metrics
+            .inventory(&entry, devices.iter().map(|(d, _)| d.id.as_str()));
         if let Some(cameras) = &self.cameras {
             cameras.replace(&entry, streams);
         }
@@ -1121,6 +1130,7 @@ impl Actor {
             tracing::warn!(plugin, entity = %id, "state does not match its kind");
             return;
         }
+        self.hub.metrics.count(&msg.entry, &device, |c| c.states += 1);
         let (cause, depth) = match msg.request.as_ref().and_then(|r| {
             self.commands
                 .get(r)
@@ -1183,6 +1193,7 @@ impl Actor {
             {
                 chain = (Some(cause.clone()), *depth);
             }
+            self.hub.metrics.count(&msg.entry, &device, |c| c.events += 1);
             map.insert("device".into(), Value::String(device));
             if let Some(entity) = entity {
                 map.insert("entity".into(), Value::String(entity));
@@ -1459,7 +1470,7 @@ impl Actor {
             name: name.clone(),
             data,
         };
-        self.request(
+        if self.request(
             &device.plugin,
             "command",
             id,
@@ -1472,7 +1483,9 @@ impl Actor {
                 device: (device.id.clone(), device.name.clone()),
                 details,
             },
-        );
+        ) {
+            self.hub.metrics.count(&device.entry, &device.id, |c| c.commands += 1);
+        }
     }
 
     fn setup(&mut self, input: SetupInput, reply: ReplyTx) {

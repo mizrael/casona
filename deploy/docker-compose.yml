@@ -6,6 +6,7 @@ x-hardened: &hardened
 
 x-plugin: &plugin
   <<: *hardened
+  cgroup: private
   cpus: 0.5
   mem_limit: 384m
   pids_limit: 128
@@ -18,6 +19,7 @@ x-plugin: &plugin
 services:
   core:
     <<: *hardened
+    cgroup: private
     image: ghcr.io/mizrael/casona-core
     pull_policy: build
     build:

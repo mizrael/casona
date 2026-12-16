@@ -222,7 +222,6 @@ class Hub:
         self._handlers = 0
         self._peak = 0
         self._sent_bytes = 0
-        self._reported = time.monotonic()
         plugin.hub = self
 
     @property
@@ -345,16 +344,12 @@ class Hub:
         finally:
             self._queued -= 1
             self._queued_bytes -= len(payload)
-            if time.monotonic() - self._reported >= 60:
-                log.info(
-                    "plugin=%s suppressed=%d bytes=%d peak=%d",
-                    self.plugin_id,
-                    self._suppressed,
-                    self._sent_bytes,
-                    self._peak,
-                )
-                self._reported = time.monotonic()
-                self._suppressed = self._sent_bytes = self._peak = 0
+
+    def take_counters(self) -> dict[str, int]:
+        counters = {"sent_bytes": self._sent_bytes, "suppressed": self._suppressed, "peak": self._peak}
+        self._suppressed = self._sent_bytes = 0
+        self._peak = self._queued
+        return counters
 
     async def log(
         self,

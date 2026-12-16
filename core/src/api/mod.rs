@@ -8,6 +8,7 @@ pub mod devices;
 mod events;
 mod found;
 mod logs;
+mod metrics;
 mod plugins;
 pub(crate) mod rooms;
 mod users;
@@ -82,6 +83,7 @@ fn api() -> OpenApiRouter<AppState> {
         .merge(events::router())
         .merge(found::router())
         .merge(logs::router())
+        .merge(metrics::router())
         .merge(plugins::router())
         .merge(rooms::router())
         .merge(users::router())

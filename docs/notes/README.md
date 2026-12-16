@@ -12,6 +12,7 @@
 - [web](web.md): Vue SPA serving, page titles, favicon, noindex, generated API types, live store, dashboards, device page, rooms, wizard limits, dev seed, UI language, profile
 - [discovery](discovery.md): discovery container, loopback MQTT listener, found items, validation and limits
 - [logs](logs.md): log table bounds, message checks, details sanitizing, related entries, plugin lifecycle, rate limit, what core logs
+- [metrics](metrics.md): Linux and container scope, private metrics history, rollups and retention
 - [dependencies](dependencies.md): latest-versions rule and holds, dependency bar and PR evidence, Dependabot, locks and hashes, image digests, action SHAs, CI audits
 - [cameras](cameras.md): tapo plugin, stream URL checks, go2rtc registration, stream WebSocket relay, MSE player, sim camera
 - [backup](backup.md): settings file format, key derivation, sections, validation, restore order, settings gate, snapshots and rollback

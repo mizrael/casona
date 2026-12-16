@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import mqtt from 'mqtt'
 import { Hub, PublishError, type Plugin, type PublishOptions } from './hub.js'
+import { report } from './metrics.js'
 
 const PUBLISH_TIMEOUT_MS = 10_000
 
@@ -52,17 +53,22 @@ export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promis
     password,
     clientId: `casona-plugin-${pluginId}`,
     clean: true,
+    queueQoSZero: false,
     resubscribe: false,
     reconnectPeriod: 3000,
     connectTimeout: 10_000,
     will: { topic: hub.statusTopic, payload: Buffer.from('lost'), qos: 1, retain: true },
   })
 
+  let stopMetrics: (() => void) | undefined
+  client.on('close', () => stopMetrics?.())
   client.on('connect', () => {
     void (async () => {
       try {
         await client.subscribeAsync(hub.subscriptions, { qos: 1, nl: true })
         await hub.announce()
+        stopMetrics?.()
+        stopMetrics = report(client, hub)
         console.info(`connected as ${pluginId}`)
       } catch (error) {
         console.warn(`session setup failed (${error instanceof Error ? error.message : 'unknown'}), reconnecting`)
@@ -88,6 +94,7 @@ export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promis
   let stopping: Promise<void> | undefined
   const stop = (): Promise<void> =>
     (stopping ??= (async () => {
+      stopMetrics?.()
       await onStop?.().catch(() => undefined)
       await publish(hub.statusTopic, Buffer.from('offline'), { retain: true }).catch(() => undefined)
       let timer: NodeJS.Timeout | undefined

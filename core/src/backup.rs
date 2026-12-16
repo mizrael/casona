@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 5;
+pub const FORMAT: u32 = 6;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;

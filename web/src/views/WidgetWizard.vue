@@ -4,11 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type Room, type Widget, type WidgetType } from '../api/client'
 import Choice from '../components/Choice.vue'
 import Icon from '../components/Icon.vue'
+import Seg from '../components/Seg.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { WIDGET_KINDS, formatState, tileIcon } from '../kinds'
 import { t } from '../i18n'
 import { HOME, layout, loadLayout } from '../layout'
 import { live } from '../live'
+import { pluginTitle } from '../integrations'
+import { metricValue, reading, useMetrics, type Metric } from '../metrics'
 import { roomIcon, roomOf } from '../rooms'
 import { WIDGET_TYPES, candidates } from '../widgets'
 import type { IconName } from '../icons'
@@ -31,6 +34,13 @@ const dashboard = computed(() => Number(route.params.id))
 const step = ref(1)
 const type = ref<WidgetType | null>(null)
 const picked = ref<string[]>([])
+const system = ref(false)
+const { snapshot, error: metricsError } = useMetrics(() => type.value === 'value' && system.value && step.value >= 2)
+const metrics = computed(() => {
+  const services = ['core', ...(snapshot.value?.services.map((s) => s.plugin) ?? [])]
+  const keys: Metric['key'][] = ['cpu_cores', 'memory_bytes']
+  return services.flatMap((plugin) => keys.map((key) => ({ plugin, key })))
+})
 const query = ref('')
 const page = ref(0)
 const title = ref('')
@@ -42,7 +52,12 @@ const items = computed<Item[]>(() => {
   if (!type.value) return []
   const rank = (room: Room | null) => (room ? layout.rooms.indexOf(room) : layout.rooms.length)
   let list: Item[]
-  if (type.value === 'group') {
+  if (system.value) {
+    list = metrics.value.map((m) => {
+      const v = metricValue(reading(snapshot.value, m.plugin)?.sample, m.key)
+      return { key: `${m.plugin}:${m.key}`, icon: 'cpu', name: pluginTitle(m.plugin), small: v.label, val: `${v.value} ${v.unit}`, room: null }
+    })
+  } else if (type.value === 'group') {
     const rooms: Item[] = layout.rooms.map((r) => ({ key: `room:${r.id}`, icon: roomIcon(r), name: r.name, small: '', val: '', room: null }))
     const devices: Item[] = [...live.devices.values()].map((d) => ({
       key: `device:${d.id}`,
@@ -75,10 +90,19 @@ const groups = computed(() => {
 })
 
 watch(query, () => (page.value = 0))
+watch(system, () => {
+  picked.value = []
+  page.value = 0
+  query.value = ''
+})
 
 const draft = computed<Widget | null>(() => {
   if (!type.value || picked.value.length === 0) return null
   const base = { id: -1, type: type.value, title: title.value.trim() || null }
+  if (system.value) {
+    const metric = metrics.value.find((m) => `${m.plugin}:${m.key}` === picked.value[0])
+    return metric ? { ...base, metric } : null
+  }
   if (type.value !== 'group') return { ...base, entities: picked.value }
   const [kind, value] = picked.value[0].split(/:(.*)/s)
   return kind === 'room' ? { ...base, room: Number(value) } : { ...base, device: value }
@@ -86,6 +110,7 @@ const draft = computed<Widget | null>(() => {
 
 function choose(kind: WidgetType) {
   if (type.value !== kind) picked.value = []
+  if (kind !== 'value') system.value = false
   type.value = kind
 }
 
@@ -104,7 +129,7 @@ async function save() {
   if (!draft.value) return
   busy.value = true
   const d = draft.value
-  const body = { type: d.type, title: d.title, entities: d.entities ?? [], device: d.device ?? null, room: d.room ?? null }
+  const body = { type: d.type, title: d.title, entities: d.entities ?? [], device: d.device ?? null, room: d.room ?? null, metric: d.metric }
   const { data, error: e } = await api.POST('/dashboards/{id}/widgets', { params: { path: { id: dashboard.value } }, body })
   busy.value = false
   if (!data) {
@@ -138,6 +163,13 @@ async function save() {
     </template>
 
     <template v-else-if="step === 2">
+      <Seg
+        v-if="type === 'value'" v-model="system" small :label="t('widgets.value')" :options="[
+          { value: false, label: t('nav.devices'), icon: 'devices' },
+          { value: true, label: t('title.system'), icon: 'cpu' },
+        ]"
+      />
+      <p v-if="metricsError" class="error" role="alert">{{ metricsError }}</p>
       <div class="search">
         <Icon name="search" />
         <input v-model="query" class="field-input" :aria-label="t('common.search')" autocomplete="off" />
@@ -164,7 +196,7 @@ async function save() {
       </div>
       <div class="actions">
         <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="step = 1"><Icon name="back" /></button>
-        <button class="btn block" type="button" :disabled="picked.length === 0" @click="step = 3">{{ t('common.next') }}<Icon name="next" /></button>
+        <button class="btn block" type="button" :disabled="!draft" @click="step = 3">{{ t('common.next') }}<Icon name="next" /></button>
       </div>
     </template>
 
@@ -173,7 +205,7 @@ async function save() {
         <label for="title"><Icon name="edit" />{{ t('common.title') }}</label>
         <input id="title" v-model="title" maxlength="40" autocomplete="off" />
       </div>
-      <WidgetView v-if="draft" :widget="draft" preview />
+      <WidgetView v-if="draft" :widget="draft" :metrics="snapshot" preview />
       <p class="error" role="alert">{{ error }}</p>
       <div class="actions">
         <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="step = 2"><Icon name="back" /></button>

@@ -13,6 +13,7 @@ use crate::cameras::Cameras;
 use crate::entries::Entries;
 use crate::found::Found;
 use crate::logs::Logs;
+use crate::metric_history::MetricStore;
 use crate::plugins::Plugins;
 use crate::state::Hub;
 
@@ -23,6 +24,7 @@ pub struct AppState {
     pub hub: Hub,
     pub automations: Automations,
     pub logs: Logs,
+    pub metric_store: Option<MetricStore>,
     pub login_limit: Arc<RateLimiter>,
     pub token_limit: Arc<RateLimiter>,
     pub plugins: Option<(Plugins, Entries)>,
@@ -105,6 +107,7 @@ impl AppState {
             hub,
             automations,
             logs,
+            metric_store: None,
             login_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
             token_limit: Arc::new(RateLimiter::new(20, Duration::from_secs(60))),
             plugins: None,

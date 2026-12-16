@@ -1707,6 +1707,156 @@
         }
       }
     },
+    "/system/metrics": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "system_metrics",
+        "parameters": [
+          {
+            "name": "devices",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "plugin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsSnapshot"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {}
+        }
+      }
+    },
+    "/system/metrics/purge": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "purge_metrics",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricPurge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricStorage"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
+    "/system/metrics/storage": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "metric_storage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricStorage"
+                }
+              }
+            }
+          },
+          "403": {},
+          "503": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "set_metric_retention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetricRetention"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricStorage"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
     "/tokens": {
       "get": {
         "tags": [
@@ -1884,6 +2034,31 @@
   },
   "components": {
     "schemas": {
+      "Activity": {
+        "type": "object",
+        "required": [
+          "states",
+          "events",
+          "commands"
+        ],
+        "properties": {
+          "commands": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "events": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "states": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "AddressCheck": {
         "type": "object",
         "required": [
@@ -2242,6 +2417,27 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "DeviceActivity": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "counts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Activity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
           }
         }
       },
@@ -2865,6 +3061,257 @@
           }
         }
       },
+      "MetricBar": {
+        "type": "object",
+        "required": [
+          "index",
+          "value",
+          "peak",
+          "covered_ms"
+        ],
+        "properties": {
+          "covered_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "peak": {
+            "type": "number",
+            "format": "double"
+          },
+          "value": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "MetricHistory": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "step_ms",
+          "days",
+          "series"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "oldest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricSeries"
+            }
+          },
+          "start": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "step_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MetricKey": {
+        "type": "string",
+        "enum": [
+          "cpu_cores",
+          "memory_bytes"
+        ]
+      },
+      "MetricPurge": {
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MetricRetention": {
+        "type": "object",
+        "required": [
+          "days",
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "MetricSeries": {
+        "type": "object",
+        "required": [
+          "source",
+          "key",
+          "points"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetricBar"
+            }
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "MetricSource": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/MetricKey"
+          },
+          "plugin": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MetricStorage": {
+        "type": "object",
+        "required": [
+          "days",
+          "allocated_bytes",
+          "reusable_bytes",
+          "wal_bytes"
+        ],
+        "properties": {
+          "allocated_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "oldest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "reusable_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "wal_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "MetricsSnapshot": {
+        "type": "object",
+        "required": [
+          "core",
+          "services",
+          "devices",
+          "truncated"
+        ],
+        "properties": {
+          "age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "core": {
+            "$ref": "#/components/schemas/ResourceSample"
+          },
+          "cpu_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceActivity"
+            }
+          },
+          "history": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricHistory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceMetrics"
+            }
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "NewAdmin": {
         "type": "object",
         "required": [
@@ -2956,6 +3403,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "metric": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "room": {
             "type": [
@@ -3097,6 +3554,74 @@
         },
         "additionalProperties": false
       },
+      "ResourceSample": {
+        "type": "object",
+        "required": [
+          "interval_ms"
+        ],
+        "properties": {
+          "cpu_cores": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cpu_limit": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "peak": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "sent_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "suppressed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "RestoreRequest": {
         "type": "object",
         "required": [
@@ -3193,6 +3718,47 @@
         },
         "additionalProperties": false
       },
+      "ServiceMetrics": {
+        "type": "object",
+        "required": [
+          "plugin",
+          "online"
+        ],
+        "properties": {
+          "age_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "dropped": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "sample": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResourceSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "SetupInput": {
         "type": "object",
         "required": [
@@ -3280,6 +3846,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "metric": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "room": {
             "type": [

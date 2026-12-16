@@ -11,6 +11,7 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.subscribeoptions import SubscribeOptions
 
 from casona_plugin.hub import Hub, Plugin, PublishError
+from casona_plugin.metrics import report
 
 log = logging.getLogger("casona_plugin")
 
@@ -77,8 +78,14 @@ async def _session(client: aiomqtt.Client, hub: Hub, connection: _Connection, st
     log.info("connected as %s", hub.plugin_id)
     receiver = asyncio.create_task(_receive(client, hub))
     stopper = asyncio.create_task(stopping.wait())
-    await asyncio.wait({receiver, stopper}, return_when=asyncio.FIRST_COMPLETED)
-    stopper.cancel()
+    metrics = asyncio.create_task(report(client, hub))
+    try:
+        await asyncio.wait({receiver, stopper}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stopper.cancel()
+        metrics.cancel()
+        with suppress(asyncio.CancelledError):
+            await metrics
     if receiver.done():
         error = receiver.exception()
         if error is not None and not isinstance(error, (aiomqtt.MqttError, PublishError)):

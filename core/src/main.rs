@@ -197,8 +197,16 @@ async fn serve(
                 password,
             };
             let (found_tx, found_rx) = tokio::sync::mpsc::channel(256);
-            let events = mqtt::spawn(config, inputs_tx.clone(), found_tx, out_rx);
+            let (events, events_rx) = tokio::sync::mpsc::channel(1024);
             let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events, logs.devices()]);
+            mqtt::spawn(
+                config,
+                inputs_tx.clone(),
+                found_tx,
+                out_rx,
+                events_rx,
+                hub.metrics.clone(),
+            );
             let cameras = match mqtt.go2rtc {
                 Some(base) => {
                     let password = std::fs::read_to_string(&mqtt.go2rtc_password_file)
@@ -224,7 +232,12 @@ async fn serve(
                 .with_cameras(cameras)
         }
     };
-    let state = state.with_data(data.clone()).with_address(address);
+    let mut state = state.with_data(data.clone()).with_address(address);
+    match casona::metric_history::MetricStore::open(&data).await {
+        Ok(store) => state.metric_store = Some(store),
+        Err(error) => tracing::error!(%error, "metrics history unavailable"),
+    }
+    state.hub.metrics.start(state.metric_store.clone());
     state.assistant.start(&pool, state.logs.clone()).await?;
     if !auth::has_users(&pool).await.map_err(|e| anyhow::anyhow!("{e}"))? {
         let code = state.setup_code.generate();

@@ -11,6 +11,7 @@ import { commandError } from '../commands'
 import { t } from '../i18n'
 import { HOME, layout, loadLayout } from '../layout'
 import { live } from '../live'
+import { useMetrics } from '../metrics'
 import { isAdmin, logout } from '../session'
 import { MAX_WIDGETS, defaultHome } from '../widgets'
 import { usePageTitle } from '../title'
@@ -27,6 +28,8 @@ const widgets = computed<Widget[]>(() => {
   if (list.length || id.value !== HOME || editing.value) return list
   return defaultHome(layout.rooms, live.devices.values())
 })
+
+const { snapshot, error: metricsError } = useMetrics(() => widgets.value.some((w) => w.metric))
 
 watch(
   () => route.query.edit,
@@ -96,11 +99,11 @@ async function signOut() {
       </template>
     </header>
     <DashboardChips :current="id" :adding="!editing" />
-    <p class="error" role="alert">{{ error || commandError }}</p>
+    <p class="error" role="alert">{{ error || commandError || metricsError }}</p>
     <div v-if="!live.ready || !layout.loaded" class="empty" role="status" :aria-label="t('common.loading')"><Icon name="wifi" /></div>
     <div v-else-if="!dashboard" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
     <div v-else class="widgets">
-      <WidgetView v-for="(w, i) in widgets" :key="w.id" :widget="w">
+      <WidgetView v-for="(w, i) in widgets" :key="w.id" :widget="w" :metrics="w.metric ? snapshot : undefined">
         <div v-if="editing" class="tools">
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveUp')" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveDown')" :disabled="i === widgets.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
