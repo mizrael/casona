@@ -1,5 +1,6 @@
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -9,10 +10,22 @@ DEFAULT_API = "https://api.honeywellhome.com"
 TIMEOUT = 8.0
 
 
+def _retry_after(value: str | None) -> float:
+    if not value:
+        return 0
+    if value.isascii() and value.isdecimal() and len(value) <= 10:
+        return int(value)
+    try:
+        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+    except ValueError, OverflowError, OSError:
+        return 0
+
+
 class ResideoError(Exception):
-    def __init__(self, reason: str, status: int | None = None):
+    def __init__(self, reason: str, status: int | None = None, retry_after: float = 0):
         super().__init__(reason)
         self.status = status
+        self.retry_after = retry_after
 
 
 class AuthError(ResideoError):
@@ -88,7 +101,9 @@ class Client:
         if response.status_code in auth_error:
             raise AuthError(f"HTTP {response.status_code}", response.status_code)
         if response.status_code >= 400:
-            raise ResideoError(f"HTTP {response.status_code}", response.status_code)
+            raise ResideoError(
+                f"HTTP {response.status_code}", response.status_code, _retry_after(response.headers.get("Retry-After"))
+            )
         if not response.content:
             return None
         try:

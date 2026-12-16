@@ -15,17 +15,23 @@ export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promis
   const host = process.env.CASONA_MQTT_HOST ?? 'mosquitto'
   const port = Number(process.env.CASONA_MQTT_PORT ?? '1883')
   const password = readFileSync(process.env.CASONA_MQTT_PASSWORD_FILE ?? '/run/secrets/mqtt_password', 'utf8').trim()
+  let inflight = 0
   const publish = async (topic: string, payload: Buffer, options: PublishOptions = {}): Promise<void> => {
     const current = client
     if (!current.connected) throw new PublishError('not connected')
+    if (inflight >= 384) throw new PublishError('Publication queue full')
     const properties: mqtt.IClientPublishOptions['properties'] = {}
     if (options.responseTopic !== undefined) properties.responseTopic = options.responseTopic
     if (options.correlation !== undefined) properties.correlationData = options.correlation
     if (options.expiry !== undefined) properties.messageExpiryInterval = options.expiry
     let timer: NodeJS.Timeout | undefined
     try {
+      const publication = current.publishAsync(topic, payload, { qos: 1, retain: options.retain ?? false, properties })
+      inflight++
       await Promise.race([
-        current.publishAsync(topic, payload, { qos: 1, retain: options.retain ?? false, properties }),
+        publication.finally(() => {
+          inflight--
+        }),
         new Promise((_, reject) => (timer = setTimeout(() => reject(new PublishError('timed out')), PUBLISH_TIMEOUT_MS))),
       ])
     } catch (error) {
@@ -64,9 +70,17 @@ export function connect(plugin: Plugin, defaultId: string, onStop?: () => Promis
       }
     })()
   })
+  let dispatches = 0
   client.on('message', (topic, payload, packet) => {
     const properties = packet.properties
-    void hub.dispatch(topic, payload, properties?.responseTopic, properties?.correlationData)
+    if (dispatches >= 128 && !topic.startsWith(`hub/plugins/${pluginId}/reply/`)) {
+      console.warn('request queue full')
+      return
+    }
+    dispatches++
+    void hub.dispatch(topic, payload, properties?.responseTopic, properties?.correlationData).finally(() => {
+      dispatches--
+    })
   })
   client.on('error', (error) => console.warn(`mqtt error: ${error.message}`))
   client.on('offline', () => console.warn('mqtt connection lost, reconnecting'))

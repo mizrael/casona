@@ -14,6 +14,7 @@ import {
   MysaPlugin,
   SIGN_IN_REFUSED,
   THERMOSTAT,
+  WATCH_MS,
   type Api,
   type Cloud,
   type Connection,
@@ -232,6 +233,36 @@ describe('entry', () => {
     await tick()
     assert.deepEqual(recorder.state('inf', THERMOSTAT)!.state, { current: 21.3, mode: 'off', unit: '°C' })
     await plugin.stop('e1')
+  })
+
+  it('uses no fallback reads or state publishes for 50 devices reporting unchanged values', async (t) => {
+    const { plugin, recorder, cloud } = make()
+    const api = cloud.api
+    const ids = Array.from({ length: 50 }, (_, i) => `bb${i}`)
+    api.devices.DevicesObj = Object.fromEntries(ids.map((Id) => [Id, { ...api.devices.DevicesObj.bb!, Id }]))
+    api.states.DeviceStatesObj = Object.fromEntries(ids.map((Device) => [Device, { ...api.states.DeviceStatesObj.bb!, Device }]))
+    const reads = t.mock.method(api, 'getDeviceStates')
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+    await plugin.start('e', DATA, 's1')
+    try {
+      await tick()
+      assert.equal(api.live.length, 50)
+      const snapshot = recorder.on('state').length
+      for (let i = 0; i < 15; i++) {
+        for (const deviceId of ids) api.emitter.emit('stateChanged', { deviceId, mode: 'off' })
+        t.mock.timers.tick(WATCH_MS)
+        await tick()
+      }
+      assert.equal(reads.mock.callCount(), 1)
+      assert.equal(recorder.on('state').length, snapshot)
+      for (let i = 0; i < 3; i++) {
+        t.mock.timers.tick(WATCH_MS)
+        await tick()
+      }
+      assert.equal(reads.mock.callCount(), 2)
+    } finally {
+      await plugin.stop('e')
+    }
   })
 
   it('reports a sign-in error when the refresh token is refused', async () => {

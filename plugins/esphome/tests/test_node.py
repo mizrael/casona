@@ -158,6 +158,20 @@ async def test_disconnect_publishes_unavailable_after_pending_states(plugin):
     ]
 
 
+async def test_overloaded_writer_recovers_latest_reading_and_preserves_queued_events(plugin, monkeypatch):
+    monkeypatch.setattr(plugin_module, "MAX_PUBLICATIONS", 2)
+    await plugin.start("e1", REACHABLE, "s1")
+    node = plugin.nodes["e1"]
+    for _ in range(2):
+        node.client.on_state(Event(key=3, event_type="pressed"))
+    node.client.on_state(SensorState(key=1, state=12.0))
+    assert node.queue.qsize() == 2
+    await settle()
+    assert len([t for t, _ in plugin.recorder.messages if t == "event"]) == 2
+    assert plugin.recorder.states()[-2]["state"] == 12.0
+    await plugin.stop("e1")
+
+
 async def test_disconnect_during_initial_wait_is_not_reported_ready(plugin):
     start = asyncio.create_task(plugin.start("e1", SILENT, "s1"))
     await settle()

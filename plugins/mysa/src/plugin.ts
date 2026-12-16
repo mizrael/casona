@@ -3,6 +3,7 @@ import {
   PluginError,
   Problem,
   errorName,
+  watch,
   type Device,
   type Entity,
   type Failure,
@@ -184,12 +185,11 @@ export class Account {
   private readonly hub: Hub
   private readonly connection: Connection
   private readonly problem: Problem
-  private readonly sent = new Map<string, string>()
   private readonly waiters = new Set<Waiter>()
   private failures = 0
   private commands: Promise<void> = Promise.resolve()
-  private timer: NodeJS.Timeout | undefined
-  private watching: Promise<void> | undefined
+  private pendingCommands = 0
+  private cancelWatch?: () => void
   private closed = false
   private readonly onStatus: Handler<'statusChanged'>
   private readonly onState: Handler<'stateChanged'>
@@ -268,21 +268,16 @@ export class Account {
   }
 
   begin(): void {
-    if (this.timer !== undefined || this.closed) return
-    this.timer = setInterval(() => void this.watch(), WATCH_MS * (0.9 + Math.random() * 0.2))
-    void this.watch()
+    if (!this.closed) this.cancelWatch ??= watch(WATCH_MS, () => this.tick())
   }
 
-  watch(): Promise<void> {
-    this.watching ??= this.tick().finally(() => (this.watching = undefined))
-    return this.watching
-  }
-
-  private async tick(): Promise<void> {
+  private async tick(): Promise<boolean> {
     await this.goLive()
+    if (this.closed) return false
     const now = Date.now()
     if ([...this.devices.values()].some((t) => now - t.seen > STALE_MS)) await this.refresh()
     await this.persistToken()
+    return this.failures < FAILURES_BEFORE_UNAVAILABLE
   }
 
   private async goLive(): Promise<void> {
@@ -307,6 +302,7 @@ export class Account {
   async refresh(): Promise<void> {
     try {
       const states = await this.client.getDeviceStates()
+      if (this.closed) return
       this.failures = 0
       for (const t of this.devices.values()) {
         const state = states.DeviceStatesObj?.[t.id]
@@ -314,6 +310,7 @@ export class Account {
       }
       if ([...this.devices.values()].every((t) => t.live)) await this.problem.clear()
     } catch (error) {
+      if (this.closed) return
       this.failures += 1
       if (classify(error) === 'signin') this.failures = Math.max(this.failures, FAILURES_BEFORE_UNAVAILABLE)
       console.warn(`entry ${this.entry}: refresh failed (${reason(error)})`)
@@ -410,11 +407,8 @@ export class Account {
     for (const t of this.devices.values()) {
       if (only !== undefined && t.id !== only) continue
       for (const [key, state, available] of this.states(t)) {
-        const ref = `${t.id}/${key}`
-        const value = JSON.stringify([state, available])
-        if (request === undefined && this.sent.get(ref) === value) continue
+        if (this.closed) return
         await this.hub.publishState(this.entry, t.id, key, state, available, request)
-        this.sent.set(ref, value)
       }
     }
   }
@@ -453,7 +447,11 @@ export class Account {
       throw new PluginError('Unknown command', { reason: 'unsupported', code: 'unknown_command' })
     }
     const received = Date.now()
-    const operation = this.commands.then(() => this.send(t, setPoint, mode, received))
+    if (this.pendingCommands >= 64) throw new PluginError('Mysa is busy; try again', { reason: 'timeout', code: 'busy' })
+    this.pendingCommands++
+    const operation = this.commands.then(() => this.send(t, setPoint, mode, received)).finally(() => {
+      this.pendingCommands--
+    })
     this.commands = operation.then(
       () => undefined,
       () => undefined,
@@ -497,8 +495,7 @@ export class Account {
 
   async close(): Promise<void> {
     this.closed = true
-    clearInterval(this.timer)
-    this.timer = undefined
+    this.cancelWatch?.()
     const emitter = this.connection.client.emitter
     emitter.off('statusChanged', this.onStatus)
     emitter.off('stateChanged', this.onState)

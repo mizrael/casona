@@ -1185,7 +1185,7 @@ async fn setup_forms_keep_the_plugin_property_order() {
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
     let hub = Hub::spawn(vec![]);
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
-    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (out_tx, mut out) = mpsc::channel(1024);
     let (tx, rx) = mpsc::channel(64);
     let logs = Logs::spawn(pool.clone());
     let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
@@ -1276,7 +1276,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
     let hub = Hub::spawn(vec![]);
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
-    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (out_tx, mut out) = mpsc::channel(1024);
     let (tx, rx) = mpsc::channel(64);
     let logs = Logs::spawn(pool.clone());
     let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
@@ -1330,7 +1330,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
         )
         .await
     });
-    let next = async |out: &mut mpsc::UnboundedReceiver<casona::plugins::Outgoing>| -> Value {
+    let next = async |out: &mut mpsc::Receiver<casona::plugins::Outgoing>| -> Value {
         let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
             .await
             .unwrap()
@@ -1533,7 +1533,7 @@ async fn found_items_are_admin_only_prefill_setup_and_stay_hidden_once_ignored()
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
     let hub = Hub::spawn(vec![]);
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
-    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (out_tx, mut out) = mpsc::channel(1024);
     let (tx, rx) = mpsc::channel(64);
     let logs = Logs::spawn(pool.clone());
     let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
@@ -1676,7 +1676,7 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
     let hub = Hub::spawn(vec![]);
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
-    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (out_tx, mut out) = mpsc::channel(1024);
     let (tx, rx) = mpsc::channel(64);
     let logs = Logs::spawn(pool.clone());
     let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
@@ -1705,7 +1705,7 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
     .await
     .unwrap();
     tx.send(msg("hub/plugins/res/status", json!("online"))).await.unwrap();
-    let next = async |out: &mut mpsc::UnboundedReceiver<casona::plugins::Outgoing>| -> Value {
+    let next = async |out: &mut mpsc::Receiver<casona::plugins::Outgoing>| -> Value {
         let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
             .await
             .unwrap()
@@ -1713,7 +1713,7 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
         serde_json::from_slice(&o.payload).unwrap()
     };
     let answer = async |router: &Router,
-                        out: &mut mpsc::UnboundedReceiver<casona::plugins::Outgoing>,
+                        out: &mut mpsc::Receiver<casona::plugins::Outgoing>,
                         uri: &str,
                         auth: &str,
                         data: Value,
@@ -2076,7 +2076,7 @@ async fn backup_hub(users: bool) -> BackupHub {
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
     let hub = Hub::spawn(vec![]);
     let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
-    let (out_tx, mut out) = mpsc::unbounded_channel();
+    let (out_tx, mut out) = mpsc::channel(1024);
     tokio::spawn(async move { while out.recv().await.is_some() {} });
     let (tx, rx) = mpsc::channel(64);
     let logs = Logs::spawn(pool.clone());

@@ -51,6 +51,12 @@ async def _receive(client: aiomqtt.Client, hub: Hub) -> None:
     tasks: set[asyncio.Task[None]] = set()
     async for message in client.messages:
         properties = message.properties
+        if message.topic.value.startswith(f"hub/plugins/{hub.plugin_id}/reply/"):
+            await hub.dispatch(message.topic.value, bytes(message.payload))
+            continue
+        if len(tasks) >= 128:
+            log.warning("request queue full")
+            continue
         task = asyncio.create_task(
             hub.dispatch(
                 message.topic.value,
@@ -107,6 +113,8 @@ async def run(plugin: Plugin, default_id: str) -> None:
                 password=password,
                 identifier=f"casona-plugin-{plugin_id}",
                 protocol=aiomqtt.ProtocolVersion.V5,
+                max_queued_incoming_messages=256,
+                max_queued_outgoing_messages=256,
                 will=aiomqtt.Will(hub.status_topic, b"lost", qos=1, retain=True),
             ) as client:
                 backoff = 1.0

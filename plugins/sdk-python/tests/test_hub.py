@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from casona_plugin import Done, Hub, Plugin, PluginError, Problem, PublishError, Redirect
+from casona_plugin import Done, Hub, Plugin, PluginError, Problem, PublishError, Redirect, polls
 from casona_plugin import hub as hub_module
 
 PREFIX = "hub/plugins/demo/"
@@ -68,6 +68,25 @@ async def test_expired_request_is_ignored(setup):
     await hub.dispatch(PREFIX + "setup", request(expires_in=-1, data={}), PREFIX + "reply/r1", b"r1")
     assert plugin.calls == []
     assert recorder.messages == []
+
+
+async def test_poll_cadence_is_fixed_on_success_and_backs_off_until_recovery(monkeypatch):
+    delays = []
+
+    async def wait(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", wait)
+    schedule = polls(120, retry_max=480, stagger=False)
+    await anext(schedule)
+    (await anext(schedule)).failed()
+    (await anext(schedule)).failed(600)
+    await anext(schedule)
+    await anext(schedule)
+    await schedule.aclose()
+    assert delays[:2] == [120, 120]
+    assert 216 <= delays[2] <= 240
+    assert delays[3:] == [600, 120]
 
 
 async def test_repeated_request_resends_cached_reply_without_calling_handler(setup):
@@ -153,6 +172,34 @@ async def test_start_tags_state_with_request_id_before_replying(setup):
     assert recorder.on("reply/s1")[0][0] == {"type": "ok"}
 
 
+async def test_live_state_and_events_wait_for_the_start_reply(setup):
+    hub, plugin, recorder = setup
+    snapshot = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def start(entry, data, request):
+        await hub.publish_devices(entry, [], request)
+        snapshot.set()
+        await finish.wait()
+        await hub.publish_state(entry, "d", "x", 1, True, request)
+
+    plugin.start = start
+    task = asyncio.create_task(hub.dispatch(PREFIX + "start", request("s1", entry="e")))
+    await snapshot.wait()
+    live = asyncio.create_task(hub.publish_state("e", "d", "x", 2, True))
+    press = asyncio.create_task(hub.fire("e", "press", {}))
+    await asyncio.sleep(0)
+    finish.set()
+    await asyncio.gather(task, live, press)
+    assert [t.removeprefix(PREFIX) for t, _, _ in recorder.messages] == [
+        "devices",
+        "state",
+        "reply/s1",
+        "state",
+        "event",
+    ]
+
+
 async def test_update_entry_retries_until_ok(setup):
     hub, _, recorder = setup
     hub.request_timeout = 0.05
@@ -178,6 +225,41 @@ async def test_non_finite_state_is_published_as_null(setup):
     hub, _, recorder = setup
     await hub.dispatch(PREFIX + "start", request("s1", entry="e1", data={"temp": float("nan")}))
     assert recorder.on("state")[0][0]["state"] is None
+
+
+async def test_only_unchanged_background_state_is_suppressed(setup):
+    hub, _, recorder = setup
+    value = {"mode": "heat", "current": 20}
+    await hub.publish_state("e", "d", "x", value, True)
+    await hub.publish_state("e", "d", "x", {"current": 20, "mode": "heat"}, True)
+    value["current"] = 21
+    await hub.publish_state("e", "d", "x", value, True)
+    value["current"] = 20
+    await hub.publish_state("e", "d", "x", value, True)
+    await hub.publish_state("e", "d", "x", value, False)
+    await hub.publish_state("e", "d", "x", value, False, "cmd")
+    await hub.publish_state("other", "d", "x", value, False)
+    await hub.publish_devices("e", [])
+    await hub.publish_state("e", "d", "x", value, False)
+    for _ in range(2):
+        await hub.fire("e", "press", {})
+    states = [m for m, _ in recorder.on("state")]
+    assert [m["state"]["current"] for m in states] == [20, 21, 20, 20, 20, 20, 20]
+    assert states[4]["request"] == "cmd"
+    assert len(recorder.on("event")) == 2
+
+
+async def test_uncertain_publish_does_not_hide_recovery_or_reconnect(setup):
+    hub, _, recorder = setup
+    await hub.publish_state("e", "d", "x", True, True)
+    recorder.failing = True
+    with pytest.raises(PublishError):
+        await hub.publish_state("e", "d", "x", False, True)
+    recorder.failing = False
+    await asyncio.gather(*(hub.publish_state("e", "d", "x", True, True) for _ in range(3)))
+    await hub.announce()
+    await hub.publish_state("e", "d", "x", True, True)
+    assert len(recorder.on("state")) == 3
 
 
 async def test_command_receives_request_id(setup):

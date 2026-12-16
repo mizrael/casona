@@ -27,6 +27,8 @@ const COMMAND_MEMORY: Duration = Duration::from_secs(60);
 const MAX_EVENT_DATA: usize = 16 * 1024;
 const MAX_ENTRY_DATA: usize = 64 * 1024;
 const MAX_BUFFERED: usize = 4096;
+const MAX_PENDING: usize = 1024;
+const MAX_PLUGIN_PENDING: usize = 256;
 const MAX_DEVICES: usize = 1024;
 const MAX_ENTITIES: usize = 256;
 const MAX_LOG_PAYLOAD: usize = 6 * 1024;
@@ -101,6 +103,12 @@ pub enum EntryStatus {
 pub enum Input {
     Connected,
     Disconnected,
+    Overloaded(String, tokio::sync::OwnedSemaphorePermit),
+    Inbound {
+        topic: String,
+        payload: Vec<u8>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+    },
     Message {
         topic: String,
         payload: Vec<u8>,
@@ -136,7 +144,7 @@ impl Plugins {
     pub async fn spawn(
         hub: Hub,
         entries: Entries,
-        out: mpsc::UnboundedSender<Outgoing>,
+        out: mpsc::Sender<Outgoing>,
         tx: mpsc::Sender<Input>,
         rx: mpsc::Receiver<Input>,
         cameras: Option<Cameras>,
@@ -339,7 +347,7 @@ struct Barrier {
 struct Actor {
     hub: Hub,
     store: Entries,
-    out: mpsc::UnboundedSender<Outgoing>,
+    out: mpsc::Sender<Outgoing>,
     inputs: mpsc::Sender<Input>,
     connected: bool,
     plugins: BTreeMap<String, Plugin>,
@@ -387,6 +395,23 @@ impl Actor {
         match input {
             Input::Connected => self.connected = true,
             Input::Disconnected => self.disconnected().await,
+            Input::Overloaded(plugin, _permit) => {
+                let ids: Vec<_> = self
+                    .entries
+                    .iter()
+                    .filter(|(_, e)| e.plugin == plugin && !matches!(e.phase, Phase::Idle))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in ids {
+                    self.entry_down(&id).await;
+                    after(Input::Retry(id), RETRY_AFTER, self.inputs.clone());
+                }
+            }
+            Input::Inbound {
+                topic,
+                payload,
+                permit: _permit,
+            } => self.message(&topic, &payload).await,
             Input::Message { topic, payload } => self.message(&topic, &payload).await,
             Input::Command {
                 entity,
@@ -485,13 +510,27 @@ impl Actor {
     }
 
     fn publish(&self, topic: String, body: &impl Serialize, correlation: Option<String>) {
-        let _ = self.out.send(Outgoing {
-            topic,
-            payload: serde_json::to_vec(body).unwrap_or_default(),
-            correlation,
-            response_topic: None,
-            expiry: None,
-        });
+        if self.out.capacity() <= 128
+            || self
+                .out
+                .try_send(Outgoing {
+                    topic,
+                    payload: serde_json::to_vec(body).unwrap_or_default(),
+                    correlation,
+                    response_topic: None,
+                    expiry: None,
+                })
+                .is_err()
+        {
+            tracing::warn!("plugin reply queue full");
+        }
+    }
+
+    fn busy(&self, plugin: &str) -> bool {
+        self.out.is_closed()
+            || self.out.capacity() == 0
+            || self.pending.len() >= MAX_PENDING
+            || self.pending.values().filter(|p| p.plugin == plugin).count() >= MAX_PLUGIN_PENDING
     }
 
     fn request(
@@ -502,14 +541,29 @@ impl Actor {
         body: &impl Serialize,
         timeout: Duration,
         waiter: Waiter,
-    ) {
-        let _ = self.out.send(Outgoing {
-            topic: format!("hub/plugins/{plugin}/{topic}"),
-            payload: serde_json::to_vec(body).unwrap_or_default(),
-            correlation: Some(id.clone()),
-            response_topic: Some(format!("hub/plugins/{plugin}/reply/{id}")),
-            expiry: Some(timeout.as_secs() as u32),
-        });
+    ) -> bool {
+        if self.busy(plugin)
+            || self
+                .out
+                .try_send(Outgoing {
+                    topic: format!("hub/plugins/{plugin}/{topic}"),
+                    payload: serde_json::to_vec(body).unwrap_or_default(),
+                    correlation: Some(id.clone()),
+                    response_topic: Some(format!("hub/plugins/{plugin}/reply/{id}")),
+                    expiry: Some(timeout.as_secs() as u32),
+                })
+                .is_err()
+        {
+            tracing::warn!(plugin, topic, "plugin request queue full");
+            match waiter {
+                Waiter::Reply(tx) | Waiter::Command { reply: tx, .. } => {
+                    let _ = tx.send(Err(RequestError::NotReady("Plugin busy".into())));
+                }
+                Waiter::Stop(entry) => self.stopped(plugin, &entry, false),
+                Waiter::Start(_) => {}
+            }
+            return false;
+        }
         self.pending.insert(
             id.clone(),
             Pending {
@@ -518,6 +572,7 @@ impl Actor {
             },
         );
         after(Input::Expired(id), timeout, self.inputs.clone());
+        true
     }
 
     async fn start(&mut self, entry: &str) {
@@ -547,14 +602,16 @@ impl Actor {
             entry: entry.to_owned(),
             data,
         };
-        self.request(
+        if !self.request(
             &plugin,
             "start",
-            id,
+            id.clone(),
             &body,
             START_TIMEOUT,
             Waiter::Start(entry.to_owned()),
-        );
+        ) {
+            self.start_failed(entry, &id).await;
+        }
     }
 
     async fn entry_down(&mut self, entry: &str) {
@@ -614,18 +671,19 @@ impl Actor {
             .iter()
             .map(|(id, e)| (id.clone(), e.plugin.clone()))
             .collect();
-        let mut waiting = HashSet::new();
-        for (id, plugin) in ids {
-            if self.plugin_up(&plugin) {
-                waiting.insert((plugin, id.clone()));
-            }
-            self.entry_removed(id).await;
-        }
+        let waiting = ids
+            .iter()
+            .filter(|(_, plugin)| self.plugin_up(plugin))
+            .map(|(id, plugin)| (plugin.clone(), id.clone()))
+            .collect();
         self.barrier = Some(Barrier {
             waiting,
             ok: true,
             done,
         });
+        for (id, _) in ids {
+            self.entry_removed(id).await;
+        }
         if self.barrier.as_ref().is_some_and(|b| b.waiting.is_empty()) {
             self.finish_barrier();
         }
@@ -1351,6 +1409,10 @@ impl Actor {
             ))));
             return;
         }
+        if self.busy(&device.plugin) {
+            let _ = reply.send(Err(RequestError::NotReady("Plugin busy".into())));
+            return;
+        }
         let details = json!({ "command": name, "args": data, "source": source });
         let event = new_event(
             COMMAND_SENT,
@@ -1438,7 +1500,7 @@ mod tests {
         logs: Logs,
         plugins: Plugins,
         hub: Hub,
-        out: mpsc::UnboundedReceiver<Outgoing>,
+        out: mpsc::Receiver<Outgoing>,
         entries: Entries,
         _dir: tempfile::TempDir,
     }
@@ -1449,7 +1511,7 @@ mod tests {
         let logs = Logs::spawn(pool.clone());
         let entries = Entries::new(pool, MasterKey::from_bytes(&[1; 32]).unwrap());
         let hub = Hub::spawn(vec![]);
-        let (tx, out) = mpsc::unbounded_channel();
+        let (tx, out) = mpsc::channel(1024);
         let (itx, irx) = mpsc::channel(1024);
         let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw");
         let plugins = Plugins::spawn(
@@ -1701,7 +1763,7 @@ mod tests {
         assert_eq!(lost.correlation, started.correlation);
         assert_eq!(lost.version.as_deref(), Some("1"));
 
-        let (tx, _out) = mpsc::unbounded_channel();
+        let (tx, _out) = mpsc::channel(1024);
         let (itx, irx) = mpsc::channel(16);
         let again = Plugins::spawn(f.hub.clone(), f.entries.clone(), tx, itx, irx, None, f.logs.clone())
             .await

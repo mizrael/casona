@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any
 
-from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem
+from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, polls
 from onvif import ONVIFCamera
 from onvif.exceptions import ONVIFAuthError
 from onvif.util import is_auth_error
@@ -298,12 +298,14 @@ class Camera:
                 await self.sign_in.clear("Signed in again")
 
     async def _poll(self) -> None:
-        while True:
-            await asyncio.sleep(PRIVACY_POLL)
-            before = self.private
+        async for tick in polls(PRIVACY_POLL, retry_max=4 * PRIVACY_POLL):
             await self._refresh_privacy()
-            if self.private != before or self.private is None:
+            if self.private is None:
+                tick.failed()
+            try:
                 await self._publish("privacy", self.private, self.private is not None)
+            except PublishError:
+                log.warning("entry %s: privacy publish failed", self.entry)
 
     async def _set_online(self, online: bool) -> None:
         if online != self.online:
