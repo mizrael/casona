@@ -311,6 +311,8 @@ mod tests {
                     key: id.into(),
                     name: format!("Kitchen {id}"),
                     room: Some(1),
+                    display_type: None,
+                    icon: None,
                     model: None,
                     manufacturer: None,
                     available: true,
@@ -415,6 +417,8 @@ mod tests {
     #[test]
     fn room_lights_require_one_kind_and_percentages_select_only_dimmers() {
         let (mut s, rooms) = home();
+        s.devices.get_mut("ceiling").unwrap().display_type = Some(crate::model::DisplayType::Lamp);
+        s.devices.get_mut("desk").unwrap().display_type = Some(crate::model::DisplayType::Plug);
         s.entities.get_mut("desk").unwrap().kind = Kind::Dimmer;
         assert_eq!(resolve("turn on kitchen lights", None, &s, &rooms), None);
         for (text, lang) in [

@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use sqlx::{FromRow, Row, SqlitePool};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -10,7 +10,7 @@ use crate::app::AppState;
 use crate::auth::{Admin, AuthUser};
 use crate::contract::Reply;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{Device, Entity, Label};
+use crate::model::{Device, DeviceIcon, DisplayType, Entity, Label};
 use crate::state::{Hub, Update};
 
 const MAX_LABEL: usize = 64;
@@ -45,10 +45,16 @@ pub struct DevicePatch {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<i64>)]
     pub room: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<DisplayType>)]
+    pub display_type: Option<Option<DisplayType>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<DeviceIcon>)]
+    pub icon: Option<Option<DeviceIcon>>,
 }
 
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
-    Option::<i64>::deserialize(d).map(Some)
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 pub(crate) fn text(value: &str, what: &str, max: usize) -> ApiResult<Option<String>> {
@@ -66,7 +72,7 @@ pub(crate) fn required(value: &str, what: &str, max: usize) -> ApiResult<String>
 }
 
 #[utoipa::path(patch, path = "/devices/{id}", tag = "devices", request_body = DevicePatch,
-    responses((status = 200, body = Device, description = "A null room clears it"), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 200, body = Device, description = "Null clears room, display_type or icon"), (status = 400), (status = 403), (status = 404)))]
 async fn patch_device(
     _: Admin,
     State(state): State<AppState>,
@@ -78,15 +84,14 @@ async fn patch_device(
         .hub
         .read(|s| s.devices.get(&id).cloned())
         .ok_or(ApiError::NotFound)?;
-    let stored: Option<(Option<String>, Option<i64>)> =
-        sqlx::query_as("SELECT name, room FROM device_labels WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let mut label = stored.map(|(name, room)| Label { name, room }).unwrap_or(Label {
-        name: None,
-        room: device.room,
-    });
+    let mut label = sqlx::query_as::<_, Label>("SELECT name, room, display_type, icon FROM device_labels WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or(Label {
+            room: device.room,
+            ..Label::default()
+        });
     if let Some(name) = &patch.name {
         label.name = Some(required(name, "name", MAX_LABEL)?);
     }
@@ -102,17 +107,23 @@ async fn patch_device(
         }
         label.room = room;
     }
-    if let Some(name) = &label.name {
-        device.name = name.clone();
+    if let Some(display_type) = patch.display_type {
+        label.display_type = display_type;
     }
-    device.room = label.room;
+    if let Some(icon) = patch.icon {
+        label.icon = icon;
+    }
+    label.apply(&mut device);
     sqlx::query(
-        "INSERT INTO device_labels (id, name, room) VALUES (?, ?, ?) \
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room",
+        "INSERT INTO device_labels (id, name, room, display_type, icon) VALUES (?, ?, ?, ?, ?) \
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room, \
+         display_type = excluded.display_type, icon = excluded.icon",
     )
     .bind(&id)
     .bind(&label.name)
     .bind(label.room)
+    .bind(label.display_type)
+    .bind(label.icon)
     .execute(&state.pool)
     .await?;
     state.hub.send(Update::Label { device: id, label }).await?;
@@ -120,15 +131,14 @@ async fn patch_device(
 }
 
 pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
-    let rows: Vec<(String, Option<String>, Option<i64>)> = sqlx::query_as("SELECT id, name, room FROM device_labels")
+    let rows = sqlx::query("SELECT id, name, room, display_type, icon FROM device_labels")
         .fetch_all(pool)
         .await?;
-    hub.send(Update::ReplaceLabels(
-        rows.into_iter()
-            .map(|(device, name, room)| (device, Label { name, room }))
-            .collect(),
-    ))
-    .await
+    let labels = rows
+        .iter()
+        .map(|row| Ok((row.try_get("id")?, Label::from_row(row)?)))
+        .collect::<sqlx::Result<_>>()?;
+    hub.send(Update::ReplaceLabels(labels)).await
 }
 
 #[utoipa::path(get, path = "/entities", tag = "entities", responses((status = 200, body = Vec<Entity>)))]

@@ -840,7 +840,9 @@ export interface components {
         };
         Device: {
             available: boolean;
+            display_type?: components["schemas"]["DisplayType"] | null;
             entry: string;
+            icon?: components["schemas"]["DeviceIcon"] | null;
             id: string;
             key: string;
             manufacturer?: string | null;
@@ -850,11 +852,17 @@ export interface components {
             /** Format: int64 */
             room?: number | null;
         };
+        /** @enum {string} */
+        DeviceIcon: "bulb" | "plug" | "moon" | "sun" | "desk" | "star" | "leaf";
         DevicePatch: {
+            display_type?: components["schemas"]["DisplayType"] | null;
+            icon?: components["schemas"]["DeviceIcon"] | null;
             name?: string | null;
             /** Format: int64 */
             room?: number | null;
         };
+        /** @enum {string} */
+        DisplayType: "lamp" | "plug";
         Do: {
             command?: string | null;
             data?: Record<string, unknown> | null;
@@ -2267,7 +2275,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A null room clears it */
+            /** @description Null clears room, display_type or icon */
             200: {
                 headers: {
                     [name: string]: unknown;

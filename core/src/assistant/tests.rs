@@ -512,8 +512,8 @@ async fn one_risky_target_holds_the_group_and_partial_delivery_is_unknown() {
         .send(Update::Label {
             device,
             label: crate::model::Label {
-                name: None,
                 room: Some(room),
+                ..Default::default()
             },
         })
         .await

@@ -116,6 +116,8 @@ async fn add_device(hub: &Hub) -> Entity {
         key: "dev1".into(),
         name: "Living room".into(),
         room: None,
+        display_type: None,
+        icon: None,
         model: None,
         manufacturer: None,
         available: true,
@@ -576,7 +578,7 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     )
     .await;
     let uri = format!("/api/v1/devices/{}", entity.device);
-    let patch = json!({ "name": " Heater ", "room": kitchen["id"] });
+    let patch = json!({ "name": " Heater ", "room": kitchen["id"], "display_type": "plug", "icon": "moon" });
 
     assert_eq!(
         call(&t.router, "PATCH", &uri, Some(&bob), Some(patch.clone())).await.0,
@@ -587,6 +589,8 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
         json!({ "name": "x".repeat(65) }),
         json!({ "room": 999 }),
         json!({ "room": "Kitchen" }),
+        json!({ "display_type": "dimmer" }),
+        json!({ "icon": "unknown" }),
         json!({ "colour": "red" }),
     ] {
         assert!(
@@ -603,8 +607,13 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     );
 
     let mut device = t.state.hub.read(|s| s.devices[&entity.device].clone());
+    assert_eq!(got["display_type"], "plug");
+    assert_eq!(got["icon"], "moon");
     device.name = "Living room".into();
     device.room = None;
+    device.display_type = None;
+    device.icon = None;
+    device.model = Some("refreshed".into());
     t.state
         .hub
         .send(Update::UpsertDevice {
@@ -616,11 +625,14 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     let mut got = Value::Null;
     for _ in 0..100 {
         got = call(&t.router, "GET", &uri, Some(&bob), None).await.1;
-        if got["name"] == "Heater" {
+        if got["model"] == "refreshed" {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    assert_eq!(got["model"], "refreshed");
+    assert_eq!(got["display_type"], "plug");
+    assert_eq!(got["icon"], "moon");
     assert_eq!(
         (got["name"].clone(), got["room"].clone()),
         (json!("Heater"), kitchen["id"].clone())
@@ -632,6 +644,21 @@ async fn device_labels_rename_and_move_and_survive_plugin_updates() {
     add_device(&hub).await;
     let device = hub.read(|s| s.devices[&entity.device].clone());
     assert_eq!((device.name.as_str(), device.room), ("Heater", None));
+    assert_eq!(json!(device.display_type), "plug");
+    assert_eq!(json!(device.icon), "moon");
+    let (_, reset, _) = call(&t.router, "PATCH", &uri, Some(&admin), Some(json!({ "icon": null }))).await;
+    assert_eq!(reset["display_type"], "plug");
+    assert!(reset["icon"].is_null());
+    let (_, reset, _) = call(
+        &t.router,
+        "PATCH",
+        &uri,
+        Some(&admin),
+        Some(json!({ "display_type": null })),
+    )
+    .await;
+    assert!(reset["display_type"].is_null());
+    assert_eq!(reset["name"], "Heater");
 }
 
 #[tokio::test]
@@ -1972,6 +1999,8 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 key: "cam1".into(),
                 name: "Camera".into(),
                 room: None,
+                display_type: None,
+                icon: None,
                 model: None,
                 manufacturer: None,
                 available: true,

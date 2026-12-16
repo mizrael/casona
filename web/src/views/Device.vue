@@ -5,6 +5,7 @@ import type { Entity } from '../api/client'
 import EntityMain from '../components/EntityMain.vue'
 import Icon from '../components/Icon.vue'
 import { commandError } from '../commands'
+import { deviceIcon, displayType } from '../devices'
 import { clock, useHistory } from '../history'
 import { t } from '../i18n'
 import { PRIMARY, deviceEntities, formatState, tileIcon } from '../kinds'
@@ -21,6 +22,7 @@ const device = computed(() => live.devices.get(id.value))
 usePageTitle(() => device.value?.name)
 const room = computed(() => roomOf(layout.rooms, device.value))
 const entities = computed(() => deviceEntities(id.value, live.entities.values()))
+const type = computed(() => displayType(device.value?.display_type, entities.value[0]))
 const picked = ref('')
 const selected = computed(() => entities.value.find((e) => e.key === picked.value) ?? entities.value[0])
 const buttons = computed(() => entities.value.filter((e) => e.kind === 'button').slice(0, 2).map((e) => e.id))
@@ -55,14 +57,14 @@ function back() {
 
 <template>
   <main class="app" :class="{ narrow: selected?.kind !== 'media_player' }">
-    <header class="top">
+    <header class="top device-header">
       <button class="icon-btn" type="button" :aria-label="t('common.back')" @click="back"><Icon name="back" /></button>
-      <h1>
-        {{ device?.name ?? '' }}
-        <span v-if="room" class="pill"><Icon :name="roomIcon(room)" />{{ room.name }}</span>
-      </h1>
-      <RouterLink v-if="device && isAdmin()" class="icon-btn" :to="{ name: 'device-edit', params: { id } }" :aria-label="t('device.edit')">
-        <Icon name="edit" />
+      <div v-if="device" class="name">
+        <h1><Icon :name="deviceIcon(device, entities[0])" />{{ device.name }}</h1>
+        <small class="where"><Icon v-if="room" :name="roomIcon(room)" />{{ room?.name ?? t('rooms.none') }}<template v-if="type"> · {{ type }}</template></small>
+      </div>
+      <RouterLink v-if="device && isAdmin()" class="edit-device" :to="{ name: 'device-edit', params: { id }, state: { fromDevice: true } }">
+        <Icon name="edit" />{{ t('title.editDevice') }}
       </RouterLink>
     </header>
     <p class="error" role="alert">{{ commandError }}</p>

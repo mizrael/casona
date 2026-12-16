@@ -262,6 +262,16 @@ a.choice { color: inherit; }
 .filters .seg { flex: 1; min-width: 260px; }
 .remove { margin-top: 20px; }
 .name small.where { display: flex; gap: 6px; align-items: center; }
+.device-header { flex-wrap: wrap; }
+.device-header h1 .i { color: var(--accent); }
+.device-header .name, .device-row > a, .device-row .name { min-width: 0; overflow-wrap: anywhere; }
+.device-row, .device-row > a { gap: 8px; }
+.edit-device, .device-row > .edit-device { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; min-height: 48px; border-radius: 99px; color: var(--accent-ink); font-weight: 700; }
+.device-row > .edit-device { flex: none; background: var(--accent-soft); }
+.edit-device .i { width: 20px; height: 20px; }
+.device-header .edit-device { width: 100%; background: var(--card); box-shadow: 0 1px 0 var(--line); }
+@media (min-width: 900px) { .device-header .edit-device { width: auto; } }
+.ico.device-preview { width: var(--tap); height: var(--tap); border-radius: 50%; }
 .log .msg small .i { width: 16px; height: 16px; }
 
 nav.tabs a { flex: 1; min-width: 0; max-width: 96px; font-size: 11px; }
@@ -321,6 +331,7 @@ nav.tabs .sub { display: none; }
 .icongrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .icongrid button { aspect-ratio: 1; max-height: 76px; border-radius: 18px; border: 3px solid transparent; background: var(--card); display: grid; place-items: center; cursor: pointer; box-shadow: 0 1px 0 var(--line); }
 .icongrid button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+.device-icons button { aspect-ratio: auto; min-height: 66px; align-content: center; font-size: 13px; font-weight: 700; }
 .chipset a.new { min-height: 48px; min-width: 48px; border-radius: 99px; border: 2px dashed var(--line); display: grid; place-items: center; }
 .seg.small.four a { flex-direction: column; gap: 2px; font-size: 12px; min-height: 56px; }
 @media (min-width: 900px) { .seg.small.four a { flex-direction: row; font-size: 15px; gap: 8px; min-height: 48px; } }

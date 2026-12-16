@@ -497,6 +497,8 @@ mod tests {
             key: "aa".into(),
             name: "n".into(),
             room: None,
+            display_type: None,
+            icon: None,
             model: None,
             manufacturer: None,
             available: true,

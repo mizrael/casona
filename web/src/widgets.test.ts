@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Device, Entity, Room } from './api/client'
+import { deviceDraft, deviceIcon, devicePatch, displayType } from './devices'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
 import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
@@ -29,6 +30,37 @@ const entities = new Map(
   ].map((e) => [e.id, e]),
 )
 const world = { devices, entities, rooms }
+
+describe('device labels', () => {
+  it('sends only actual edits, without pinning the integration name', () => {
+    const original: Device = { ...device('a', 1), name: ` ${'a'.repeat(70)} ` }
+    const draft = deviceDraft(original)
+    draft.name = draft.name.trim()
+    draft.room = 2
+    expect(devicePatch(original, draft)).toEqual({ room: 2 })
+    draft.name = ' Night light '
+    draft.display_type = 'lamp'
+    draft.icon = 'moon'
+    expect(devicePatch(original, draft)).toEqual({ name: 'Night light', room: 2, display_type: 'lamp', icon: 'moon' })
+  })
+
+  it('clears overrides independently and falls back to the first entity without changing its control', () => {
+    const original: Device = { ...device('d', 1), display_type: 'plug', icon: 'moon' }
+    const draft = deviceDraft(original)
+    const dimmer = entity('d', 'light', 'dimmer', { on: true, brightness: 35 })
+    expect(deviceIcon(draft, dimmer)).toBe('moon')
+    draft.icon = null
+    expect(devicePatch(original, draft)).toEqual({ icon: null })
+    expect(deviceIcon(draft, dimmer)).toBe('plug')
+    expect(candidates('control', [dimmer])).toEqual([dimmer])
+    draft.display_type = null
+    draft.room = null
+    expect(devicePatch(original, draft)).toEqual({ display_type: null, room: null, icon: null })
+    expect(deviceIcon(draft, dimmer)).toBe('bulb')
+    expect(displayType(draft.display_type, dimmer)).toBe('Dimmer')
+    expect(deviceIcon(draft)).toBe('cpu')
+  })
+})
 
 describe('widgets', () => {
   it('offers dimmer controls and shows a level only when the light is on', () => {
