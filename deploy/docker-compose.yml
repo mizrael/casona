@@ -45,7 +45,9 @@ services:
 
   mosquitto:
     <<: *hardened
-    image: eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    image: casona-mosquitto
+    pull_policy: build
+    build: images/mosquitto
     user: "1883:1883"
     restart: unless-stopped
     volumes: [./mosquitto:/mosquitto/config:ro, mosquitto-data:/mosquitto/data]
@@ -54,7 +56,9 @@ services:
 
   go2rtc:
     <<: *hardened
-    image: alexxit/go2rtc:1.10.0@sha256:1908d097d1747e52abc5d17b337869d8bc7c3929938b7d26606550b23287752f
+    image: casona-go2rtc
+    pull_policy: build
+    build: images/go2rtc
     restart: unless-stopped
     user: "1001:1001"
     command: [go2rtc, -config, /config/go2rtc.yaml, -config, /etc/go2rtc/base.yaml]

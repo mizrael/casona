@@ -21,6 +21,7 @@ if [ -d "$source_dir" ] || [ -d "$target" ]; then
     cat "$source_dir/link.json" > "$tmp"
     digest=$(openssl dgst -sha256 -r "$tmp")
     revision=${digest%% *}
+    docker compose -f docker-compose.yml build -q mosquitto
     image=$(docker compose -f docker-compose.yml config --images mosquitto)
     helper() {
       docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
