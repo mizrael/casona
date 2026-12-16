@@ -64,7 +64,13 @@ def key(value: str) -> str:
     return re.sub(r"[^a-z0-9_]", "", value.lower())[:64]
 
 
+def camera_child(device: Device) -> bool:
+    return device.device_type in (DeviceType.Camera, DeviceType.Doorbell) or device.sys_info.get("category") == "camera"
+
+
 def specs(device: Device) -> list[Spec]:
+    if camera_child(device):
+        return [s for s in SPECS if s.key in ("battery", "battery_low") and s.feature in device.features]
     if device.device_type == DeviceType.Dimmer:
         brightness = device.features.get("brightness")
         if brightness and brightness.attribute_setter and "state" in device.features:
@@ -81,6 +87,12 @@ def entity(device: Device, spec: Spec) -> Entity:
 
 
 def value(device: Device, spec: Spec) -> Any:
+    if camera_child(device):
+        if spec.key == "battery":
+            level = device.sys_info.get("battery_percent")
+            return level if type(level) is int and 0 <= level <= 100 else None
+        low = device.sys_info.get("low_battery")
+        return low if isinstance(low, bool) else None
     raw = device.features[spec.feature].value
     if spec.kind == "dimmer":
         level = device.features["brightness"].value
@@ -93,14 +105,23 @@ def value(device: Device, spec: Spec) -> Any:
 
 
 def online(device: Device) -> bool:
+    if camera_child(device):
+        return device.is_available and device.sys_info.get("online") is True
     status = device.sys_info.get("status")
     return status is None or status == "online"
 
 
+def model(device: Device) -> str:
+    if camera_child(device):
+        return str(device.sys_info.get("model") or device.model)[:64]
+    return str(device.model)[:64]
+
+
 def name(device: Device) -> str:
     alias = (device.alias or "").strip()
-    brand = "Kasa" if device.model.startswith("HS") else "Tapo"
-    return (alias or f"{brand} {device.model}")[:64]
+    product = model(device)
+    brand = "Kasa" if product.startswith("HS") else "Tapo"
+    return (alias or f"{brand} {product}")[:64]
 
 
 def failure(error: BaseException, host: str) -> dict[str, Any]:
@@ -257,30 +278,28 @@ class Link:
     def members(self) -> list[tuple[str, Device]]:
         assert self.device is not None
         top = self.device
-        result = [(key(top.mac), top)] if specs(top) else []
-        result += [(key(c.device_id), c) for c in top.children if specs(c)]
-        return result
+        return [(key(top.mac), top)] + [(key(c.device_id), c) for c in top.children]
 
-    def devices(self) -> list[HubDevice]:
-        return [
-            HubDevice(
-                key=k,
-                name=name(d),
-                model=str(d.model)[:64],
-                manufacturer="TP-Link",
-                entities=[entity(d, s) for s in specs(d)],
-            )
-            for k, d in self.members()
-        ]
-
-    def readings(self) -> dict[tuple[str, str], tuple[Any, bool]]:
-        result = {}
-        for k, d in self.members():
-            up = online(d)
-            for s in specs(d):
-                state = value(d, s) if up else None
-                result[(k, s.key)] = (state, up and state is not None)
-        return result
+    def _inventory(self) -> tuple[list[HubDevice], dict[tuple[str, str], tuple[Any, bool]], list[str]]:
+        devices, readings, skipped = [], {}, []
+        for k, device in self.members():
+            up = online(device)
+            entities = []
+            camera = camera_child(device)
+            supported = specs(device)
+            for spec in supported:
+                state = value(device, spec) if up or camera else None
+                if camera and state is None and (k, spec.key) not in self.states:
+                    continue
+                entities.append(entity(device, spec))
+                readings[k, spec.key] = (state if up else None, up and state is not None)
+            if entities:
+                devices.append(
+                    HubDevice(key=k, name=name(device), model=model(device), manufacturer="TP-Link", entities=entities)
+                )
+            elif not supported and device is not self.device:
+                skipped.append(model(device))
+        return devices, readings, skipped
 
     async def snapshot(self, request: str | None) -> None:
         if self.task is not None and self.task.done():
@@ -396,10 +415,8 @@ class Link:
                     await self.hub.publish_state(self.entry, device, entity_key, state, available)
 
     async def _publish(self, request: str | None) -> None:
-        readings = self.readings()
-        devices = self.devices()
+        devices, readings, skipped = self._inventory()
         layout = tuple((d.key, d.name, tuple((e.key, e.unit) for e in d.entities)) for d in devices)
-        skipped = [c.model for c in self.device.children if not specs(c)] if self.device is not None else []
         async with self.publish_lock:
             relayout = layout != self.layout
             before = self.states

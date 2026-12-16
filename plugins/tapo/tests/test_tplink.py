@@ -4,6 +4,7 @@ import json
 import pytest
 from casona_plugin import Done, Form, Hub, PluginError, PublishError
 from kasa.exceptions import AuthenticationError
+from kasa.smartcam.smartcamchild import SmartCamChild
 from kasa.transports.xortransport import XorTransport
 
 import casona_tapo.plugin as plugin_module
@@ -144,6 +145,60 @@ async def test_low_battery_and_offline_child():
     assert states[("aa01", "battery_low")] == (True, True)
     assert states[("aa02", "open")] == (None, False)
     await plugin.stop("e1")
+
+
+@pytest.mark.parametrize("model,family", [("D230", "SMART.TAPODOORBELL"), ("C410", "SMART.IPCAMERA")])
+async def test_hub_camera_children_only_expose_verified_battery_readings(plugin, model, family):
+    hub, transport = device(hub_fixture({}), HOST)
+    await hub.update()
+    info = {
+        "device_id": "aa05",
+        "device_model": model,
+        "device_type": family,
+        "category": "camera",
+        "status": "configured",
+        "online": True,
+        "hw_ver": "1.20",
+        "sw_ver": "1.1.19",
+    }
+    components = {"app_component_list": [{"name": c, "version": 1} for c in ("battery", "video", "lensMask")]}
+    child = await SmartCamChild.create(hub, info, components)
+    hub._children["aa05"] = child
+    child._update_internal_state(info)
+    await child._initialize_features()
+    assert "state" in child.features
+    link = tplink.Link(plugin.hub, "e1", {"kind": "hub", "host": HOST, "config": CONFIG})
+    link.device = hub
+    calls = list(transport.calls)
+
+    async def publish(**changes):
+        info.update(changes)
+        child._update_internal_state(info)
+        await link._publish(None)
+        return {m["entity"]: (m["state"], m["available"]) for m in sent(plugin, "state") if m["device"] == "aa05"}
+
+    await publish()
+    await link.snapshot("s1")
+    assert "aa05" not in entities(plugin)
+    assert not any(m.get("code") == "child_model" for m in sent(plugin, "log"))
+    assert await publish(battery_percent=90, low_battery=False) == {"battery": (90, True), "battery_low": (False, True)}
+    assert entities(plugin)["aa05"] == [("battery", "sensor", "%"), ("battery_low", "binary", None)]
+    assert sent(plugin, "devices")[-1]["devices"][-1]["model"] == model
+    with pytest.raises(PluginError, match="Unknown entity"):
+        await link.command("aa05", "power", "turn_off", {}, "c1")
+    offline = {"battery": (None, False), "battery_low": (None, False)}
+    assert await publish(online=False) == offline
+    assert await publish(online=None) == offline
+    assert await publish(online=True, battery_percent=True, low_battery="false") == offline
+    info.pop("low_battery")
+    assert await publish(battery_percent=101) == offline
+    assert await publish(battery_percent=0) == {"battery": (0, True), "battery_low": (None, False)}
+    assert await publish(low_battery=True) == {"battery": (0, True), "battery_low": (True, True)}
+    assert sent(plugin, "log")[-1]["message"] == "Battery low"
+    assert not sent(plugin, "event") and transport.calls == calls
+    hub._children.clear()
+    await publish()
+    assert "aa05" not in entities(plugin)
 
 
 async def test_unreachable_then_refused_is_logged_once_each_without_secrets(monkeypatch):

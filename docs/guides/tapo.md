@@ -82,6 +82,7 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
   - T100: **Motion**. Event `tapo.motion_detected`.
   - S200B: events `tapo.pressed`, `tapo.double_pressed`, `tapo.rotated`.
   - Every sensor: **Battery low**, plus **Battery** in % on sensors that report it. A low battery also writes a warning to the log.
+  - Paired cameras and doorbells: read-only battery percentage and low-battery status only when reported by the hub. Offline or missing readings are unavailable. D230 reports these fields on some H200 firmware; C410 reporting is unverified. No power, video, motion or doorbell press is inferred.
 - Casona asks the hub every 2 seconds, so events arrive up to 2 seconds late.
 
 ## Troubleshooting
@@ -113,8 +114,8 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
 
 ## Limits
 
-- Tapo bulbs, light strips, the H200's camera features and hub sensors other than the ones listed above aren't supported yet.
-- Plugs and hubs are tested against python-kasa's recorded device data, not yet on every model; the H200 hasn't been tested.
+- Tapo bulbs, light strips, video through the H200 and hub sensors other than the ones listed above aren't supported yet.
+- Plugs and hubs are tested against python-kasa's recorded device data, not every firmware revision.
 - A door opened and closed between two hub checks still fires `opened` and `closed`, but **Open** may not change.
 - Newer firmware sign-in methods, H.265 video and person detection haven't been tested on every camera; results depend on the model and firmware.
 - At most 16 live views can be open at once, across all cameras and people.
