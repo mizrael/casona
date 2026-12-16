@@ -26,7 +26,9 @@
 ## Distribution
 
 - Protect `v*` tags against creation by untrusted actors, updates and deletion. Require approval on the `release` environment and restrict it to protected release tags. Set its `RELEASE_SIGNING_KEY` to a PEM RSA private key. Verify source and notice obligations for redistribution before approving.
-- A protected `vX.Y.Z` tag must match `core/Cargo.toml` on main history. The release workflow reruns CI, scans the exact linux/amd64 images it pushes and locks Compose to their digests. Only the release job can publish.
+- Choose the version in `core/Cargo.toml` and update `core/Cargo.lock` on main. Release only from a matching protected `vX.Y.Z` tag on main history. PRs, main and nightly CI build and scan without publishing.
+- Tag CI skips only the two image build jobs. Approving `release` authorizes both build and publication: one runner builds all nine images once, scans them before GHCR login, then pushes the checked IDs and pins the registry digests. No second approval.
+- The check log records local IDs, detected packages, licenses and FFmpeg build flags. These are evidence, not redistribution clearance. Resolve source and notice requirements before approval.
 - All nine GHCR packages must allow anonymous reads and grant the repository Actions write access. New packages default to private. The anonymous install gate must pass before a GitHub release is published.
 - The trusted release command pins the archive hash. For independent verification, compare `release.pub` with a trusted copy, then run `openssl dgst -sha256 -verify release.pub -signature casona.tar.gz.sig casona.tar.gz` before extracting.
 - `LICENSES/SOURCES.txt` uses the core build revision. Refresh `THIRD-PARTY.txt` against the final image digests before distribution, including distro packages. Verify covered sources, patches and build scripts; a URL or base tag alone does not establish a match.

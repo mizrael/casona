@@ -18,8 +18,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: |
-          [[ "$GITHUB_REF_PROTECTED" == true ]]
-          [[ "$GITHUB_REF_NAME" == "v$(yq -oy '.package.version' core/Cargo.toml)" ]]
+          [[ "$GITHUB_REF_PROTECTED" == true ]] || { echo '::error::Release tag is not protected'; exit 1; }
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ &&
+             "$GITHUB_REF_NAME" == "v$(yq -oy '.package.version' core/Cargo.toml)" ]] ||
+            { echo '::error::Expected vX.Y.Z matching core/Cargo.toml'; exit 1; }
           git merge-base --is-ancestor HEAD origin/main
 
   checks:
@@ -30,6 +32,8 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     environment: release
+    env:
+      CASONA_REVISION: ${{ github.sha }}
     permissions:
       contents: write
       packages: write
@@ -46,9 +50,12 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: openssl pkey -in <(printf '%s\n' "$SIGNING_KEY") -pubout -out "$RUNNER_TEMP/release.pub"
-      - name: Build, scan and publish versioned images
+      - name: Build and check release images
         env:
           GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: deploy/release/check-images.sh
+      - name: Publish checked images
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
