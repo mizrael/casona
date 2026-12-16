@@ -159,7 +159,7 @@ impl SetupCode {
             .map(|c| String::from_utf8_lossy(c).into_owned())
             .collect::<Vec<_>>()
             .join("-");
-        crate::tls::replace(&path, &code)?;
+        crate::tls::replace(&path, code.as_bytes())?;
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((digest(&raw), path));
         Ok(())
     }
