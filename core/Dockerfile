@@ -9,6 +9,10 @@ FROM rust:1.100.1-alpine3.25@sha256:f587195ee282d37eb3c3e28484e447e299e2ff1d397b
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY core/Cargo.toml core/Cargo.lock ./
+RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs \
+    && cargo build --release --locked \
+    && cargo clean --release --locked -p casona \
+    && rm src/lib.rs src/main.rs
 COPY core/migrations migrations
 COPY core/src src
 ARG CASONA_REVISION

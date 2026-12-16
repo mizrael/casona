@@ -132,10 +132,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: docker build --build-arg CASONA_REVISION="$GITHUB_SHA" -t casona-core -f core/Dockerfile .
-      - run: docker build -t casona-plugin-esphome -f plugins/esphome/Dockerfile plugins
-      - run: docker build -t casona-plugin-mcp -f plugins/mcp/Dockerfile plugins
-      - run: docker build -t casona-plugin-resideo -f plugins/resideo/Dockerfile plugins
-      - run: docker build -t casona-discovery -f plugins/discovery/Dockerfile plugins
-      - run: docker build -t casona-plugin-mysa -f plugins/mysa/Dockerfile plugins
-      - run: docker build -t casona-plugin-tapo -f plugins/tapo/Dockerfile plugins
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: core/Dockerfile
+          build-args: CASONA_REVISION=${{ github.sha }}
+          tags: casona-core
+          load: true
+          cache-from: type=gha,scope=casona-core
+          cache-to: type=gha,scope=casona-core,mode=max
+
+  plugin-image:
+    if: github.event_name == 'push'
+    needs: [core, plugins, python-plugin, node-plugins, web]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { plugin: esphome, image: casona-plugin-esphome }
+          - { plugin: mcp, image: casona-plugin-mcp }
+          - { plugin: resideo, image: casona-plugin-resideo }
+          - { plugin: discovery, image: casona-discovery }
+          - { plugin: mysa, image: casona-plugin-mysa }
+          - { plugin: tapo, image: casona-plugin-tapo }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: docker build -t ${{ matrix.image }} -f plugins/${{ matrix.plugin }}/Dockerfile plugins
