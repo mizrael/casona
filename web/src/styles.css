@@ -405,3 +405,8 @@ nav.tabs.solo { display: none; }
 .addr-big { font-size: 22px; font-weight: 800; overflow-wrap: anywhere; text-align: center; margin: 8px 0 20px; }
 .fix { margin-top: 16px; }
 a.card.row + a.card.row { margin-top: 12px; }
+.grid:has(> a.card.row) { container-type: inline-size; }
+@container (min-width: 656px) {
+  .grid > a.card.row { align-self: stretch; }
+  .grid > a.card.row + a.card.row { margin-top: 0; }
+}
