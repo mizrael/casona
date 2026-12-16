@@ -68,6 +68,8 @@ updates:
       - /plugins/tapo
       - /plugins/discovery
       - /plugins/mysa
+      - /deploy/images/mosquitto
+      - /deploy/images/go2rtc
     schedule:
       interval: weekly
     ignore:

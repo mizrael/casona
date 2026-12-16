@@ -5,10 +5,10 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "0 6 * * *"
 
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -129,7 +129,6 @@ jobs:
       - run: npm run build
 
   image:
-    if: github.event_name == 'push'
     needs: [core, plugins, python-plugin, node-plugins, web]
     runs-on: ubuntu-latest
     steps:
@@ -146,23 +145,63 @@ jobs:
           load: true
           cache-from: type=gha,scope=casona-core
           cache-to: type=gha,scope=casona-core,mode=max
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6
+        with:
+          image: casona-core
+          grype-version: v0.122.1
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
 
-  plugin-image:
-    if: github.event_name == 'push'
+  local-image:
     needs: [core, plugins, python-plugin, node-plugins, web]
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { plugin: esphome, image: casona-plugin-esphome }
-          - { plugin: mcp, image: casona-plugin-mcp }
-          - { plugin: resideo, image: casona-plugin-resideo }
-          - { plugin: discovery, image: casona-discovery }
-          - { plugin: mysa, image: casona-plugin-mysa }
-          - { plugin: tapo, image: casona-plugin-tapo }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: docker build -t ${{ matrix.image }} -f plugins/${{ matrix.plugin }}/Dockerfile plugins
+      - id: grype
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        with:
+          grype-version: v0.122.1
+          cache-db: true
+      - env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: |
+          status=0
+          for f in plugins/*/Dockerfile deploy/images/*/Dockerfile; do
+            name=casona-$(basename "$(dirname "$f")")
+            case $f in plugins/*) ctx=plugins ;; *) ctx=$(dirname "$f") ;; esac
+            docker build -q -t "$name" -f "$f" "$ctx" > /dev/null
+            "$GRYPE" "$name" -q --only-fixed --fail-on high -c .github/grype-allowlist.yaml \
+              || { status=1; echo "::error::$name has fixable high or critical CVEs"; }
+          done
+          exit $status
+
+  third-party-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: grype
+        uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
+        with:
+          grype-version: v0.122.1
+          cache-db: true
+      - env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+        run: |
+          yq -N '.services[].image' deploy/docker-compose.yml | grep -v -e '^null$' -e '^ghcr.io/mizrael/' -e '^casona-' | sort -u > /tmp/shipped || true
+          { git ls-files '*Dockerfile' | xargs grep -h '^FROM' | awk '$2 ~ /[:@]/ {print $2}'; yq -N '.services[].image' deploy/docker-compose.dev.yml; } \
+            | grep -v -e '^null$' -e '^ghcr.io/mizrael/' | sort -u | comm -23 - /tmp/shipped > /tmp/build-and-dev
+          status=0
+          while read -r image; do
+            "$GRYPE" "$image" -q --only-fixed --fail-on high -c .github/grype-allowlist.yaml \
+              < /dev/null || { status=1; echo "::error::$image has fixable high or critical CVEs"; }
+          done < /tmp/shipped
+          while read -r image; do
+            "$GRYPE" "$image" -q --only-fixed --fail-on high \
+              < /dev/null || echo "::warning::$image has fixable high or critical CVEs (build or dev only)"
+          done < /tmp/build-and-dev
+          exit $status

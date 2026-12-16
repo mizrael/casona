@@ -12,7 +12,8 @@ chmod 700 secrets
 secret="secrets/mqtt_${name}_password"
 [ -s "$secret" ] || openssl rand -base64 32 | tr -d '\n' > "$secret"
 chmod 644 "$secret"
-docker run --rm -v "$PWD/mosquitto:/m" -v "$PWD/$secret:/pw:ro" eclipse-mosquitto:2 sh -c '
+docker compose build -q mosquitto
+docker run --rm -v "$PWD/mosquitto:/m" -v "$PWD/$secret:/pw:ro" casona-mosquitto sh -c '
   f="/m/$2"
   [ -e "$f" ] || : > "$f"
   chown root:root "$f"
