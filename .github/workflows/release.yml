@@ -50,6 +50,8 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: openssl pkey -in <(printf '%s\n' "$SIGNING_KEY") -pubout -out "$RUNNER_TEMP/release.pub"
+      - name: Pull public Docker Hub images anonymously
+        run: docker logout
       - name: Build and check release images
         env:
           GRYPE: ${{ steps.grype.outputs.cmd }}
