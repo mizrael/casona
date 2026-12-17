@@ -1,6 +1,6 @@
 # Using Casona
 
-The tab bar has five tabs: **Dashboards**, **Devices**, **Automations**, **Integrations** and **Settings**. Other users see only dashboards and their profile.
+On a computer, the menu on the left lists **Home** and each dashboard, then **Devices**, **Automations**, **Integrations** and **Settings**. On a phone, the tab bar has **Dashboards** and the other four tabs. Other users see only dashboards and their profile.
 
 - [Rooms](rooms.md)
 - [Devices](devices.md)

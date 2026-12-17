@@ -9,7 +9,7 @@ import Voice from '../components/Voice.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { commandError } from '../commands'
 import { t } from '../i18n'
-import { HOME, layout, loadLayout } from '../layout'
+import { homeId, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { useMetrics } from '../metrics'
 import { isAdmin, logout } from '../session'
@@ -18,22 +18,27 @@ import { usePageTitle } from '../title'
 
 const route = useRoute()
 const router = useRouter()
-const id = computed(() => (route.params.id ? Number(route.params.id) : HOME))
+const atHome = computed(() => !route.params.id)
+const id = computed(() => (atHome.value ? homeId() : Number(route.params.id)))
 const dashboard = computed(() => layout.dashboards.find((d) => d.id === id.value))
-usePageTitle(() => dashboard.value?.name)
-const editing = ref(false)
+usePageTitle(() => dashboard.value?.name ?? t('title.home'))
+const editing = computed(() => route.query.edit === '1' && isAdmin() && !!dashboard.value)
 const error = ref('')
 const widgets = computed<Widget[]>(() => {
   const list = dashboard.value?.widgets ?? []
-  if (list.length || id.value !== HOME || editing.value) return list
+  if (list.length || !atHome.value || editing.value) return list
   return defaultHome(layout.rooms, live.devices.values())
 })
 
 const { snapshot, error: metricsError } = useMetrics(() => widgets.value.some((w) => w.metric))
 
 watch(
-  () => route.query.edit,
-  (v) => (editing.value = v === '1' && isAdmin()),
+  () => [layout.loaded, atHome.value, dashboard.value?.id, dashboard.value?.home],
+  () => {
+    if (layout.loaded && !atHome.value && (!dashboard.value || dashboard.value.home)) {
+      router.replace({ name: 'home', query: dashboard.value ? route.query : {} })
+    }
+  },
   { immediate: true },
 )
 
@@ -121,17 +126,6 @@ async function remove(widget: Widget) {
   void loadLayout()
 }
 
-async function removeDashboard() {
-  const { response, error: e } = await api.DELETE('/dashboards/{id}', { params: { path: { id: id.value } } })
-  if (!response.ok) {
-    error.value = errorText(e)
-    return
-  }
-  layout.dashboards = layout.dashboards.filter((d) => d.id !== id.value)
-  void loadLayout()
-  router.replace({ name: 'home' })
-}
-
 async function signOut() {
   await logout()
   router.replace({ name: 'login' })
@@ -141,7 +135,7 @@ async function signOut() {
 <template>
   <main :class="['app', { editing }]">
     <header class="top">
-      <h1>{{ dashboard?.name ?? '' }}</h1>
+      <h1>{{ dashboard?.name ?? t('title.home') }}</h1>
       <template v-if="isAdmin() && dashboard">
         <button v-if="editing" class="btn" type="button" @click="setEditing(false)"><Icon name="check" />{{ t('common.done') }}</button>
         <button v-else class="icon-btn" type="button" :aria-label="t('dashboard.edit')" @click="setEditing(true)"><Icon name="edit" /></button>
@@ -151,10 +145,10 @@ async function signOut() {
         <button class="icon-btn" type="button" :aria-label="t('common.signOut')" @click="signOut"><Icon name="logout" /></button>
       </template>
     </header>
-    <DashboardChips :current="id" :adding="!editing" />
+    <DashboardChips v-if="!editing" :current="atHome ? null : id" />
     <p class="error" role="alert">{{ error || commandError || metricsError }}</p>
     <div v-if="!live.ready || !layout.loaded" class="empty" role="status" :aria-label="t('common.loading')"><Icon name="wifi" /></div>
-    <div v-else-if="!dashboard" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
+    <div v-else-if="!dashboard && !atHome" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
     <div v-else class="widgets">
       <WidgetView
         v-for="(w, i) in widgets"
@@ -177,15 +171,12 @@ async function signOut() {
       <RouterLink
         v-if="editing && widgets.length < MAX_WIDGETS"
         class="addtile"
-        :to="{ name: 'widget-new', params: { id } }"
+        :to="{ name: 'widget-new', params: { id: dashboard?.id ?? '' } }"
         :aria-label="t('title.addWidget')"
       >
         <Icon name="plus" size="xl" />
       </RouterLink>
       <div v-else-if="!editing && widgets.length === 0" class="empty" role="img" :aria-label="t('common.empty')"><Icon name="layout" /></div>
-    </div>
-    <div v-if="editing && dashboard && id !== HOME" class="center room-delete">
-      <ConfirmButton big :label="t('common.delete')" :confirm="t('common.deleteName', { name: dashboard.name })" @confirm="removeDashboard" />
     </div>
     <Voice v-if="!editing" />
   </main>

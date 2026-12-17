@@ -548,6 +548,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_home"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/logs": {
         parameters: {
             query?: never;
@@ -1005,6 +1021,7 @@ export interface components {
             secret: string;
         };
         Dashboard: {
+            home: boolean;
             /** Format: int64 */
             id: number;
             name: string;
@@ -1175,6 +1192,10 @@ export interface components {
             prefill: {
                 [key: string]: string;
             };
+        };
+        Home: {
+            /** Format: int64 */
+            dashboard?: number | null;
         };
         If: {
             /** Format: double */
@@ -2498,13 +2519,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Home can't be deleted */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3017,6 +3031,40 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_home: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Home"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown dashboard */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
