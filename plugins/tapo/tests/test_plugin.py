@@ -9,7 +9,8 @@ from onvif.client import AsyncTransportProtocolErrorHandler
 from onvif.exceptions import ONVIFAuthError
 
 import casona_tapo.plugin as plugin_module
-from casona_tapo.plugin import CAMERA_FORM, CLOUD_FORM, AuthError, Info, TapoPlugin
+from casona_tapo import direct
+from casona_tapo.plugin import BATTERY_FORM, CAMERA_FORM, CLOUD_FORM, AuthError, Info, TapoPlugin
 from tests.test_events import MOTION, message
 
 DATA = {"host": "192.168.1.40", "account": "cam", "password": "secret"}
@@ -196,8 +197,37 @@ async def test_identifies_camera_before_asking_for_credentials(plugin, monkeypat
     form = await plugin.setup({"host": DATA["host"]}, None, "")
     assert form.schema == {**CAMERA_FORM, "x-tapo": "camera", "title": "Tapo C100"}
     model = "C410(EU)"
-    with pytest.raises(PluginError, match="Direct setup is unavailable for Tapo C410"):
-        await plugin.setup({"host": DATA["host"]}, None, "")
+    form = await plugin.setup({"host": DATA["host"]}, None, "")
+    assert form.schema == {**BATTERY_FORM, "title": "Tapo C410"}
+    assert form.context == {"step": "battery", "host": DATA["host"], "model": "C410"}
+
+
+async def test_battery_camera_streams_directly_with_the_cloud_password_hash(plugin, monkeypatch):
+    checked = []
+
+    async def check(host, digest):
+        checked.append((host, digest))
+        return digest == direct.password_hash("right")
+
+    monkeypatch.setattr(plugin_module.direct, "check", check)
+    context = {"step": "battery", "host": DATA["host"], "model": "C410"}
+    with pytest.raises(PluginError, match="Tapo cloud sign-in refused"):
+        await plugin.setup({"cloud_password": "wrong"}, context, "")
+    done = await plugin.setup({"cloud_password": "right"}, context, "")
+    digest = direct.password_hash("right")
+    assert done == Done(
+        title="Tapo C410", data={"kind": "battery", "host": DATA["host"], "model": "C410", "hash": digest}
+    )
+    assert "right" not in json.dumps(done.data) and checked[-1] == (DATA["host"], digest)
+    await plugin.start("e1", done.data, "s1")
+    devices, state = (m for _, m in plugin.recorder.messages)
+    assert devices["devices"][0]["secrets"] == {"stream": f"tapo://admin:{digest}@{DATA['host']}/"}
+    assert [e["key"] for e in devices["devices"][0]["entities"]] == ["camera"]
+    assert (state["entity"], state["available"]) == ("camera", True)
+    with pytest.raises(PluginError, match="Unknown entity"):
+        await plugin.command("e1", "camera", "camera", "turn_on", {}, "c1")
+    with pytest.raises(PluginError, match="set it up again"):
+        await plugin.start("e2", {**done.data, "hash": "abc"}, "s2")
 
 
 async def test_onvif_model_rejects_battery_camera_before_stream_check(plugin, monkeypatch):
@@ -206,7 +236,7 @@ async def test_onvif_model_rejects_battery_camera_before_stream_check(plugin, mo
         Model="Tapo C410(US)"
     )
     monkeypatch.setattr(plugin_module, "_camera", lambda data: camera)
-    with pytest.raises(PluginError, match="Direct setup is unavailable for Tapo C410"):
+    with pytest.raises(PluginError, match="does not support"):
         await plugin.setup(DATA, {"step": "camera", "host": DATA["host"]}, "")
     camera.create_events_service.assert_not_awaited()
     camera.close.assert_awaited_once()

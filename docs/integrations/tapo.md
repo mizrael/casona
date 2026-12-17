@@ -5,7 +5,8 @@ Connects TP-Link devices on your network:
 - Kasa HS220: power and brightness.
 - Kasa HS103: power only on legacy local models.
 - Compatible cameras such as C100: live view, motion events, person events when available and the privacy switch.
-- Battery cameras and doorbells paired to an H200, such as C410 and D230: live view through the hub, on your network. They [have no RTSP](https://www.tp-link.com/us/support/faq/4465/), so add the H200, not the camera.
+- C410 battery camera on Wi-Fi: live view on your network. It [has no RTSP](https://www.tp-link.com/us/support/faq/4465/), so Casona uses TP-Link's local stream and signs in with your TP-Link ID password.
+- Cameras and doorbells paired to an H200, such as D230: live view through the hub, on your network. Add the H200, not the camera.
 - Smart plugs and power strips (P100, P105, P110, P110M, P115, P300 and similar): on/off per outlet; power and energy today on models that measure them.
 - Hubs H100 and H200 with their sensors: T310/T315 temperature and humidity, T110 contact, T100 motion, S200B button.
 
@@ -40,8 +41,9 @@ Some firmware refuses local sign-in unless this is enabled. In Tapo, check **Me 
    - **Camera username** and **Camera password**: the local account from the camera steps above.
    - Tap **Next**. Casona checks the camera over ONVIF, asks for its video stream and signs in.
    - Some firmware won't accept the camera account for the privacy switch. Casona then asks for **Tapo cloud password**: enter your TP-Link cloud password and tap **Next**.
-4. For a plug, hub or dimmer that asks for an account: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on firmware whose sign-in needs them.
-5. Pick a room for each new device (each outlet of a power strip, each hub sensor), then tap **Done**.
+4. For a C410: enter your **Tapo cloud password** (your TP-Link ID password) and tap **Next**. Casona keeps only a hash of it, encrypted.
+5. For a plug, hub or dimmer that asks for an account: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on firmware whose sign-in needs them.
+6. Pick a room for each new device (each outlet of a power strip, each hub sensor), then tap **Done**.
 
 ## What you get
 

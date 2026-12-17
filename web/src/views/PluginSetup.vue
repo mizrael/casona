@@ -42,10 +42,7 @@ const title = computed(() => pluginTitle(plugin.value))
 const clock = computed(() => plugin.value === 'mcp')
 const host = ref('')
 const guide = computed(() => plugin.value === 'tapo' && schema.value && !done.value ? tapoGuide(schema.value, error.value) : null)
-const deviceTitle = computed(() => {
-  if (guide.value?.blocked) return 'Tapo C410'
-  return guide.value && typeof schema.value?.title === 'string' ? schema.value.title : title.value
-})
+const deviceTitle = computed(() => (guide.value && typeof schema.value?.title === 'string' ? schema.value.title : title.value))
 const resideo = computed(() => plugin.value === 'resideo')
 const methods = computed(() => (resideo.value && !flow.value && !done.value ? resideoMethods(error.value) : null))
 const resideoLink = computed(() => (resideo.value && flow.value && schema.value ? resideoSignIn(schema.value) : null))
@@ -226,7 +223,7 @@ async function finish() {
       </RouterLink>
       <h1 v-if="guide">
         <span class="mono tapo" aria-hidden="true">{{ deviceTitle.charAt(0) }}</span>
-        <span>{{ deviceTitle }}<small v-if="host && (flow || guide.blocked)" class="setup-host">{{ host }}</small></span>
+        <span>{{ deviceTitle }}<small v-if="host && flow" class="setup-host">{{ host }}</small></span>
       </h1>
       <h1 v-else><span v-if="done || clock" :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>{{ title }}</h1>
     </header>
@@ -283,7 +280,7 @@ async function finish() {
         </div>
       </section>
       <div v-else-if="!portal && !clock && !guide" class="center setup-mark"><span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span></div>
-      <section v-if="guide && (!found || flow || error)" class="card setup-help" :role="guide.retry || guide.blocked ? 'alert' : 'status'">
+      <section v-if="guide && (!found || flow || error)" class="card setup-help" :role="guide.retry ? 'alert' : 'status'">
         <h2 :class="{ error: guide.retry }"><Icon :name="guide.retry ? 'warn' : guide.icon" />{{ guide.heading }}</h2>
         <p>{{ guide.body }}</p>
         <p v-if="guide.path" class="setup-path">{{ guide.path }}</p>
@@ -291,14 +288,11 @@ async function finish() {
         <a v-if="guide.link" :href="guide.link.href" target="_blank" rel="noopener noreferrer">{{ guide.link.label }}<Icon name="ext" /></a>
       </section>
       <a v-if="resideoLink" class="btn secondary block" :href="resideoLink" target="_blank" rel="noopener noreferrer"><Icon name="ext" />{{ t('resideo.open') }}</a>
-      <div v-if="(error && !guide?.retry && !guide?.blocked) || different" class="errbox" role="alert">
+      <div v-if="(error && !guide?.retry) || different" class="errbox" role="alert">
         <Icon name="err" />{{ different ? t('clock.mismatch') : shownError }}
         <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
       </div>
-      <div v-if="guide?.blocked" class="actions">
-        <RouterLink class="btn block" :to="{ name: 'integrations' }">{{ t('tapo.back') }}</RouterLink>
-      </div>
-      <div v-else-if="methods">
+      <div v-if="methods">
         <Choice v-for="m in methods" :key="m.method" :icon="m.icon" :label="m.label" :pressed="m.first" :disabled="busy" @pick="choose(m.method)" />
       </div>
       <SchemaForm v-else-if="!clock" :key="flow ?? 'first'" :schema="schema" :busy="busy" :labels="resideo ? resideoLabels() : guide?.labels" :retry="guide?.retry" @submit="submit" />
