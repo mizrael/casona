@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entity } from './api/client'
-import { deviceEntities, shownSetpoints, supportedModes } from './kinds'
+import { deviceEntities, entityIcon, shownSetpoints, supportedModes } from './kinds'
 import { displayType } from './devices'
 
 const thermostat = (modes?: string[]): Entity => ({
@@ -36,5 +36,14 @@ describe('device entities', () => {
     const list = deviceEntities('c', [e('privacy', 'switch'), e('camera', 'camera')])
     expect(list.map((x) => x.key)).toEqual(['camera', 'privacy'])
     expect(displayType({ plugin: 'tapo', model: 'C100' }, list[0])).toBe('Camera')
+  })
+})
+
+describe('entity icons', () => {
+  it('shows batteries as batteries, not humidity', () => {
+    const e = (key: string, kind: Entity['kind'], unit: string | null): Entity => ({ id: `d.${key}`, device: 'd', key, kind, name: key, state: 50, unit, available: true })
+    expect(entityIcon(e('battery', 'sensor', '%'))).toBe('battery')
+    expect(entityIcon(e('battery_low', 'binary', null))).toBe('battery')
+    expect(entityIcon(e('humidity', 'sensor', '%'))).toBe('drop')
   })
 })

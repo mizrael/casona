@@ -6,6 +6,7 @@ export const ICONS = {
   auto: [["path", {"d": "M17 2l3 3-3 3"}], ["path", {"d": "M4 11V9a4 4 0 0 1 4-4h12"}], ["path", {"d": "M7 22l-3-3 3-3"}], ["path", {"d": "M20 13v2a4 4 0 0 1-4 4H4"}]],
   back: [["path", {"d": "m15 18-6-6 6-6"}]],
   balcony: [["path", {"d": "M6 12V4h12v8M12 4v8M2 12h20M3 20h18M4 12v8m4-8v8m4-8v8m4-8v8m4-8v8"}]],
+  battery: [["rect", {"x": "2", "y": "7", "width": "18", "height": "10", "rx": "2"}], ["path", {"d": "M22 11v2M6 11v2"}]],
   bath: [["path", {"d": "M4 12h16v3a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"}], ["path", {"d": "M6 12V5a2 2 0 0 1 4 0"}]],
   bed: [["path", {"d": "M2 20V5M2 13h20v7M22 20v-7"}], ["path", {"d": "M5 13v-3h6v3"}]],
   bell: [["path", {"d": "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"}], ["path", {"d": "M10 21h4"}]],

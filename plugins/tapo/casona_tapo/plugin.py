@@ -29,6 +29,7 @@ PULL_LIMIT = 32
 ONVIF_TIMEOUT = 20.0
 TAPO_TIMEOUT = 20.0
 PRIVACY_POLL = 60.0
+BATTERY_POLL = 1800.0
 RETRY_MIN = 5.0
 RETRY_MAX = 60.0
 CLOUD_USER = "admin"
@@ -242,7 +243,21 @@ def clean_battery(data: Any) -> dict[str, str]:
         result = {}
     if not result or result["model"] not in tplink.BATTERY or not direct.HASH.fullmatch(result["hash"]):
         raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
+    password = data.get("cloud_password")
+    if isinstance(password, str) and password and direct.password_hash(password) == result["hash"]:
+        result["cloud_password"] = password
     return result
+
+
+def battery_percent(info: Any) -> int | None:
+    basic = ((info or {}).get("device_info") or {}).get("basic_info") or {}
+    level = basic.get("battery_percent")
+    return level if type(level) is int and 0 <= level <= 100 else None
+
+
+async def read_battery(data: dict[str, str]) -> int | None:
+    tapo = await login({"host": data["host"], "cloud_password": data["cloud_password"]})
+    return battery_percent(tapo.basicInfo)
 
 
 def clean(data: Any) -> dict[str, str]:
@@ -413,28 +428,67 @@ LinkFactory = Callable[[Hub, str, dict[str, Any]], tplink.Link]
 
 
 class BatteryCamera:
-    def __init__(self, hub: Hub, entry: str, data: dict[str, str]):
+    def __init__(self, hub: Hub, entry: str, data: dict[str, str], reader=None):
         self.hub = hub
         self.entry = entry
         self.data = data
+        self.reader = reader
+        self.level: int | None = None
+        self.announced = False
+        self.task: asyncio.Task[None] | None = None
+        self.publish_lock = asyncio.Lock()
+
+    @property
+    def battery(self) -> bool:
+        return "cloud_password" in self.data
 
     async def start(self) -> None:
-        pass
+        if self.battery:
+            self.task = asyncio.create_task(self._poll())
 
     async def stop(self) -> None:
-        pass
+        self.announced = False
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await self.task
 
     async def snapshot(self, request: str | None) -> None:
+        entities = [Entity("camera", "camera", "Camera")]
+        if self.battery:
+            entities.append(Entity("battery", "sensor", "Battery", "%"))
         device = Device(
             key="camera",
             name=f"Tapo {self.data['model']}",
             model=self.data["model"],
             manufacturer="TP-Link",
             secrets={"stream": direct.stream_url(self.data["host"], self.data["hash"])},
-            entities=[Entity("camera", "camera", "Camera")],
+            entities=entities,
         )
-        await self.hub.publish_devices(self.entry, [device], request)
-        await self.hub.publish_state(self.entry, device.key, "camera", None, True, request)
+        async with self.publish_lock:
+            await self.hub.publish_devices(self.entry, [device], request)
+            await self.hub.publish_state(self.entry, device.key, "camera", None, True, request)
+            if self.battery:
+                await self.hub.publish_state(
+                    self.entry, device.key, "battery", self.level, self.level is not None, request
+                )
+            self.announced = True
+
+    async def _poll(self) -> None:
+        while True:
+            try:
+                level = await (self.reader or read_battery)(self.data)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001
+                log.info("entry %s: battery unavailable (%s)", self.entry, type(error).__name__)
+                level = None
+            self.level = level
+            if self.announced:
+                async with self.publish_lock:
+                    with suppress(PublishError):
+                        await self.hub.publish_state(self.entry, "camera", "battery", level, level is not None)
+            await asyncio.sleep(BATTERY_POLL)
 
 
 class TapoPlugin(Plugin):
@@ -514,7 +568,7 @@ class TapoPlugin(Plugin):
         password = str((data or {}).get("cloud_password") or "")
         if not password:
             raise PluginError("Cloud password is required", reason="wrong_credentials", code="cloud_password")
-        entry = clean_battery({**context, "hash": direct.password_hash(password)})
+        entry = clean_battery({**context, "hash": direct.password_hash(password), "cloud_password": password})
         try:
             ok = await direct.check(entry["host"], entry["hash"])
         except Exception as error:  # noqa: BLE001

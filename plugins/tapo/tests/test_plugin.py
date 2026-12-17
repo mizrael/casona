@@ -216,18 +216,60 @@ async def test_battery_camera_streams_directly_with_the_cloud_password_hash(plug
     done = await plugin.setup({"cloud_password": "right"}, context, "")
     digest = direct.password_hash("right")
     assert done == Done(
-        title="Tapo C410", data={"kind": "battery", "host": DATA["host"], "model": "C410", "hash": digest}
+        title="Tapo C410",
+        data={"kind": "battery", "host": DATA["host"], "model": "C410", "hash": digest, "cloud_password": "right"},
     )
-    assert "right" not in json.dumps(done.data) and checked[-1] == (DATA["host"], digest)
+    assert checked[-1] == (DATA["host"], digest)
+    monkeypatch.setattr(plugin_module, "read_battery", AsyncMock(return_value=64))
     await plugin.start("e1", done.data, "s1")
-    devices, state = (m for _, m in plugin.recorder.messages)
+    await settle()
+    devices = plugin.recorder.messages[0][1]
+    states = {m["entity"]: (m["state"], m["available"]) for t, m in plugin.recorder.messages if t == "state"}
     assert devices["devices"][0]["secrets"] == {"stream": f"tapo://admin:{digest}@{DATA['host']}/"}
-    assert [e["key"] for e in devices["devices"][0]["entities"]] == ["camera"]
-    assert (state["entity"], state["available"]) == ("camera", True)
+    assert "right" not in json.dumps(plugin.recorder.messages)
+    assert [e["key"] for e in devices["devices"][0]["entities"]] == ["camera", "battery"]
+    assert states == {"camera": (None, True), "battery": (64, True)}
     with pytest.raises(PluginError, match="Unknown entity"):
         await plugin.command("e1", "camera", "camera", "turn_on", {}, "c1")
     with pytest.raises(PluginError, match="set it up again"):
         await plugin.start("e2", {**done.data, "hash": "abc"}, "s2")
+    await plugin.stop("e1")
+
+
+async def test_battery_camera_reports_its_battery_level(monkeypatch):
+    levels = [57, RuntimeError("asleep")]
+
+    async def reader(data):
+        assert data["cloud_password"] == "right"
+        level = levels.pop(0)
+        if isinstance(level, Exception):
+            raise level
+        return level
+
+    monkeypatch.setattr(plugin_module, "BATTERY_POLL", 0)
+    data = {"kind": "battery", "host": DATA["host"], "model": "C410", "hash": direct.password_hash("right")}
+    assert "cloud_password" not in plugin_module.clean_battery({**data, "cloud_password": "other"})
+    data = plugin_module.clean_battery({**data, "cloud_password": "right"})
+    instance = TapoPlugin()
+    instance.recorder = Recorder()
+    Hub("tapo", instance, instance.recorder)
+    camera = plugin_module.BatteryCamera(instance.hub, "e1", data, reader)
+    await camera.snapshot("s1")
+    devices = instance.recorder.messages[0][1]
+    assert [(e["key"], e.get("unit")) for e in devices["devices"][0]["entities"]] == [
+        ("camera", None),
+        ("battery", "%"),
+    ]
+    await camera.start()
+    for _ in range(20):
+        await asyncio.sleep(0)
+    await camera.stop()
+    battery = [
+        (m["state"], m["available"]) for t, m in instance.recorder.messages if t == "state" and m["entity"] == "battery"
+    ]
+    assert battery[:3] == [(None, False), (57, True), (None, False)]
+    assert plugin_module.battery_percent({"device_info": {"basic_info": {"battery_percent": 101}}}) is None
+    assert plugin_module.battery_percent({"device_info": {"basic_info": {"battery_percent": 80}}}) == 80
 
 
 async def test_onvif_model_rejects_battery_camera_before_stream_check(plugin, monkeypatch):
