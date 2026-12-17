@@ -93,7 +93,7 @@ docker compose kill -s HUP mosquitto
 docker compose -f docker-compose.yml -f ../plugins/examples/hello/compose.yml --profile hello up -d --build hello
 ```
 
-`mqtt-user.sh` is the approval: without its password the plugin can't connect.
+Casona keeps running throughout; see [Install another integration](../integrations/install.md) for what each step does.
 
 In Casona:
 
