@@ -261,8 +261,9 @@ async def test_battery_camera_reports_its_battery_level(monkeypatch):
         ("camera", None),
         ("battery", "%"),
     ]
+    monkeypatch.setattr(plugin_module, "PASSWORD_WAIT", 0)
     await camera.start()
-    for _ in range(20):
+    for _ in range(200):
         await asyncio.sleep(0)
     await camera.stop()
     battery = [

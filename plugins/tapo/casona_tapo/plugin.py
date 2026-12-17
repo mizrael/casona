@@ -479,27 +479,31 @@ class BatteryCamera:
             self.announced = True
 
     async def _poll(self) -> None:
-        while True:
-            password = self.password()
-            if password is None:
-                await asyncio.sleep(PASSWORD_WAIT)
-                continue
-            try:
-                level = await (self.reader or read_battery)(self.data["host"], password)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:  # noqa: BLE001
-                log.info("entry %s: battery unavailable (%s)", self.entry, type(error).__name__)
-                level = None
-            self.level = level
-            if self.announced:
-                with suppress(PublishError):
-                    if not self.battery:
-                        await self.snapshot(None)
-                    else:
-                        async with self.publish_lock:
-                            await self.hub.publish_state(self.entry, "camera", "battery", level, level is not None)
-            await asyncio.sleep(BATTERY_POLL)
+        read_at = await self._read(None)
+        async for _ in polls(PASSWORD_WAIT, retry_max=PASSWORD_WAIT):
+            read_at = await self._read(read_at)
+
+    async def _read(self, read_at: float | None) -> float | None:
+        now = asyncio.get_running_loop().time()
+        password = self.password()
+        if password is None or (read_at is not None and now - read_at < BATTERY_POLL):
+            return read_at
+        try:
+            level = await (self.reader or read_battery)(self.data["host"], password)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log.info("entry %s: battery unavailable (%s)", self.entry, type(error).__name__)
+            level = None
+        self.level = level
+        if self.announced:
+            with suppress(PublishError):
+                if not self.battery:
+                    await self.snapshot(None)
+                else:
+                    async with self.publish_lock:
+                        await self.hub.publish_state(self.entry, "camera", "battery", level, level is not None)
+        return now
 
 
 class TapoPlugin(Plugin):
