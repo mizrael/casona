@@ -26,10 +26,41 @@ export COMPOSE_PROJECT_NAME=casona
 compose() { docker compose -f docker-compose.yml "$@"; }
 compose config -q
 fresh=false
+storage() {
+  image=$(compose config --images scanner)
+  space=$(docker run --rm --pull never --network none -v /v --entrypoint df "$image" -Pk /v | awk 'END {print $4}')
+  [ "$space" -ge 12582912 ] || fail "Need 12 GiB free in Docker's storage for the image scanner"
+}
+newer() {
+  printf '%s\n%s\n' "$1" "$2" | sed 's/^v//' | awk -F. '
+    NR == 1 { a = $1 * 1000000 + $2 * 1000 + $3 }
+    NR == 2 { b = $1 * 1000000 + $2 * 1000 + $3 }
+    END { exit !(b > a) }'
+}
+copy() {
+  cp -R "$bundle/LICENSES" .
+  cp "$bundle/"*.sh "$bundle/"*.yaml "$bundle/docker-compose.yml" "$bundle/release.pub" "$bundle/VERSION" .
+}
 if [ -e "$root" ]; then
-  cd "$root"
-  cmp -s installed "$bundle/VERSION" || fail "Existing or incomplete install at $root; not changing it"
-  echo "Already installed at $root"
+  [ -f "$root/installed" ] || fail "Incomplete install at $root; not changing it"
+  if cmp -s "$root/installed" "$bundle/VERSION"; then
+    cd "$root"
+    echo "Already installed at $root"
+  else
+    newer "$(cat "$root/installed")" "$(cat VERSION)" ||
+      fail "Installed $(cat "$root/installed") is newer than $(cat VERSION); not changing it"
+    compose pull --policy always
+    storage
+    cd "$root"
+    copy
+    cp "$bundle/mosquitto/"* mosquitto/
+    chmod 644 mosquitto/mosquitto.conf mosquitto/acl mosquitto/acl-discovery go2rtc.yaml
+    ./init.sh
+    compose up -d --no-build --pull never --wait --wait-timeout 120
+    compose kill -s HUP mosquitto
+    cp VERSION installed
+    echo "Upgraded $root to $(cat VERSION)"
+  fi
 else
   containers=$(docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Image}}')
   volumes=$(docker volume ls -q)
@@ -44,10 +75,11 @@ else
   space=$(df -Pk "$(dirname "$root")" | awk 'END {print $4}')
   [ "$space" -ge 1048576 ] || fail "Need 1 GiB free for Casona data"
   compose pull --policy always
+  storage
   mkdir "$root"
   cd "$root"
-  cp -R "$bundle/mosquitto" "$bundle/LICENSES" .
-  cp "$bundle/"*.sh "$bundle/"*.yaml "$bundle/docker-compose.yml" "$bundle/release.pub" "$bundle/VERSION" .
+  cp -R "$bundle/mosquitto" .
+  copy
   chmod 755 mosquitto
   chmod 644 mosquitto/* go2rtc.yaml
   ./init.sh
