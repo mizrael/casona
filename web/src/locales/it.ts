@@ -362,6 +362,8 @@ export const it: Record<keyof typeof en, string> = {
   'clock.compare': 'Confronta con Impostazioni → TLS sull’orologio',
   'clock.code': 'Apri il lucchetto TLS sull’orologio per il codice monouso',
   'devices.empty': 'Nessun dispositivo',
+  'devices.removeCount': 'Rimuovi {n} dispositivi',
+  'devices.update': 'Aggiorna',
   'devices.connecting': 'Connessione…',
   'devices.offline': 'Non connesso',
   'backup.busy': 'Occupato, riprova',

@@ -28,8 +28,8 @@ Subclass `casona_plugin.Plugin` and override what you need:
 | Method | Called when | Return or raise |
 |---|---|---|
 | `setup(data, context, callback)` | The user submits a wizard step | `Done(title, data)` to create the entry, `Form(schema, context)` for another step, `Redirect(url, context)` for a sign-in page |
-| `start(entry, data, request)` | The entry starts, and after every reconnect | Publish devices and states, tagged with `request` |
-| `stop(entry)` | The entry is removed or stopped | Release its resources |
+| `start(entry, data, request)` | The entry starts, and after every reconnect | Publish devices and states, tagged with `request`. If `data` differs from the running entry's, replace that session. |
+| `stop(entry)` | The entry is removed, updated or stopped | Release its resources. Finish any pending `update_entry` first, and send none after returning. |
 | `command(entry, device, entity, name, data, request)` | Someone uses a control or an automation runs | Do it, publish the new state tagged with `request` |
 
 Raise `PluginError("Fixed message")` to refuse; the user sees the message. Keep messages short, fixed and free of secrets.
@@ -67,7 +67,7 @@ Core checks command data against the kind before the plugin sees it.
 
 From any method, `self.hub` publishes for you:
 
-- `publish_devices(entry, devices, request)`: the full device list of the entry. Entities start unavailable with no state.
+- `publish_devices(entry, devices, request)`: the full device list of the entry. Entities start unavailable with no state. Publish it again, untagged, whenever devices or entities appear or go; Casona keeps the states of the ones that stay.
 - `publish_state(entry, device, entity, state, available, request=None)`: one entity's state. Use keys, not ids.
 - `fire(entry, name, data, device=None, entity=None)`: event `<plugin>.<name>`, usable as an automation trigger. Declare it in the manifest.
 - `log(level, message, entry)` or `Problem(hub, entry)`: log lines shown in **Settings > System > Logs**. `Problem` logs only when the message changes.

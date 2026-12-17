@@ -550,3 +550,6 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .row.pick { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .row.pick:hover { background: var(--bg); }
 .row.pick .picked { color: var(--accent); display: grid; }
+.actions .btn.danger { border: 2px solid #f0d2ce; }
+.actions .btn.danger[data-armed] { border-color: #a3251a; }
+@media (max-width: 899px) { .actions.pair { flex-direction: column; } }

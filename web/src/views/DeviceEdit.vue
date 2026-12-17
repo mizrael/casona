@@ -130,7 +130,10 @@ async function save() {
         </div>
       </div>
       <p class="error" role="alert">{{ error }}</p>
-      <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button></div>
+      <div class="actions">
+        <RouterLink class="btn danger" :to="{ name: 'device-group', params: { entry: device.entry } }"><Icon name="trash" />{{ t('common.remove') }}</RouterLink>
+        <button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button>
+      </div>
     </form>
     <div v-else-if="live.ready" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
   </main>

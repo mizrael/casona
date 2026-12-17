@@ -198,19 +198,16 @@ impl Entries {
         if seen {
             return Ok(true);
         }
-        let updated = sqlx::query("UPDATE entries SET data = ? WHERE id = ? AND plugin = ?")
-            .bind(sealed)
-            .bind(entry)
-            .bind(plugin)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-            > 0;
-        if !updated {
+        if !write(&mut tx, plugin, entry, sealed).await? {
             return Ok(false);
         }
         tx.commit().await?;
         Ok(true)
+    }
+
+    pub async fn replace(&self, plugin: &str, entry: &str, data: &Value) -> anyhow::Result<bool> {
+        let sealed = self.key.seal(&aad(plugin, entry), data)?;
+        write(&mut *self.pool.acquire().await?, plugin, entry, sealed).await
     }
 
     pub async fn purge_requests(&self, before: i64) -> anyhow::Result<()> {
@@ -220,6 +217,16 @@ impl Entries {
             .await?;
         Ok(())
     }
+}
+
+async fn write(conn: &mut SqliteConnection, plugin: &str, entry: &str, sealed: Vec<u8>) -> anyhow::Result<bool> {
+    let done = sqlx::query("UPDATE entries SET data = ? WHERE id = ? AND plugin = ?")
+        .bind(sealed)
+        .bind(entry)
+        .bind(plugin)
+        .execute(conn)
+        .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 pub fn spawn_purge(entries: Entries) {
@@ -281,5 +288,8 @@ mod tests {
         assert!(!store.update("tapo", "r2", &e.id, &json!({"v": 4})).await.unwrap());
         assert!(!store.update("tapo", "r2", &e.id, &json!({"v": 4})).await.unwrap());
         assert_eq!(store.data(&e.id).await.unwrap(), json!({"v": 2}));
+        assert!(!store.replace("tapo", &e.id, &json!({"v": 5})).await.unwrap());
+        assert!(store.replace("esphome", &e.id, &json!({"v": 6})).await.unwrap());
+        assert_eq!(store.data(&e.id).await.unwrap(), json!({"v": 6}));
     }
 }

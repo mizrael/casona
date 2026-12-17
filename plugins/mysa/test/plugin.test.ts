@@ -78,6 +78,9 @@ class FakeApi implements Api {
   async startRealtimeUpdates(deviceId: string): Promise<void> {
     this.live.push(deviceId)
   }
+  async stopRealtimeUpdates(deviceId: string): Promise<void> {
+    this.live = this.live.filter((id) => id !== deviceId)
+  }
 }
 
 class FakeCloud implements Cloud {
@@ -328,6 +331,37 @@ describe('entry', () => {
     await plugin.hub.dispatch(`${PREFIX}reply/${update.id}`, Buffer.from('{"type":"ok"}'))
     await saving
     assert.equal(account.data.refresh_token, 'refresh-2')
+    await plugin.stop('e1')
+  })
+
+  it('stops only after a pending token save settles', async () => {
+    const { plugin, recorder, cloud } = make()
+    await plugin.start('e1', DATA, 's1')
+    cloud.token = 'refresh-2'
+    void plugin.accounts.get('e1')!.persistToken()
+    await tick()
+    const stopping = plugin.stop('e1')
+    await tick()
+    assert.equal(cloud.closed, 0)
+    const update = recorder.on('entry/update')[0]!
+    await plugin.hub.dispatch(`${PREFIX}reply/${update.id}`, Buffer.from('{"type":"ok"}'))
+    await stopping
+    assert.equal(cloud.closed, 1)
+  })
+
+  it('republishes the device list when thermostats come and go', async () => {
+    const { plugin, recorder, cloud } = make()
+    await plugin.start('e1', DATA, 's1')
+    await tick()
+    const objects = cloud.api.devices.DevicesObj!
+    delete objects.bb
+    objects.new = { Id: 'new', Model: 'BB-V1-1', Name: 'Hall', Home: 'h1' }
+    await plugin.accounts.get('e1')!.relist()
+    const latest = recorder.on('devices').at(-1)!
+    assert.equal(latest.request, undefined)
+    assert.deepEqual((latest.devices as { key: string }[]).map((d) => d.key), ['inf', 'new'])
+    assert.equal(recorder.state('inf', THERMOSTAT)!.available, true)
+    assert.deepEqual(cloud.api.live, ['inf'])
     await plugin.stop('e1')
   })
 })

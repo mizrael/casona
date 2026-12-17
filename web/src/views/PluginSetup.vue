@@ -7,7 +7,7 @@ import Icon from '../components/Icon.vue'
 import RoomChips from '../components/RoomChips.vue'
 import RoomForm from '../components/RoomForm.vue'
 import SchemaForm from '../components/SchemaForm.vue'
-import { foundForm } from '../found'
+import { foundForm, withoutField } from '../found'
 import { t } from '../i18n'
 import { pluginTitle } from '../integrations'
 import { deviceEntities, entityIcon } from '../kinds'
@@ -23,6 +23,8 @@ const PER_SCREEN = 5
 const route = useRoute()
 const router = useRouter()
 const plugin = computed(() => String(route.params.id))
+const entryId = computed(() => (typeof route.query.entry === 'string' && plugin.value !== 'mcp' ? route.query.entry : null))
+const entryTitle = ref('')
 const foundId = computed(() => (typeof route.query.found === 'string' ? Number(route.query.found) : null))
 const found = ref<FoundItem | null>(null)
 const schema = ref<Record<string, unknown> | null>(null)
@@ -42,6 +44,7 @@ const title = computed(() => pluginTitle(plugin.value))
 const clock = computed(() => plugin.value === 'mcp')
 const host = ref('')
 const guide = computed(() => plugin.value === 'tapo' && schema.value && !done.value ? tapoGuide(schema.value, error.value) : null)
+const showGuide = computed(() => !!guide.value && !entryId.value)
 const deviceTitle = computed(() => (guide.value && typeof schema.value?.title === 'string' ? schema.value.title : title.value))
 const resideo = computed(() => plugin.value === 'resideo')
 const methods = computed(() => (resideo.value && !flow.value && !done.value ? resideoMethods(error.value) : null))
@@ -54,6 +57,7 @@ const tokenStep = ref(false)
 const prefix = computed(() => fingerprint.value.toUpperCase().replace(/^(.{4})/, '$1 '))
 const stepIcons = computed<IconName[]>(() => {
   if (clock.value) return ['wifi', 'shield', 'key', 'house']
+  if (entryId.value) return ['key', 'user']
   return portal.value ? ['key', 'user', 'house'] : ['key', 'house']
 })
 const step = computed(() => {
@@ -84,16 +88,23 @@ onMounted(async () => {
   if (returned) {
     flow.value = returned
     busy.value = true
-    await router.replace({ query: {} })
+    await router.replace({ query: entryId.value ? { entry: entryId.value } : {} })
   }
-  const [plugins, list] = await Promise.all([api.GET('/plugins'), foundId.value === null ? null : api.GET('/found')])
+  const [plugins, list, entries] = await Promise.all([
+    api.GET('/plugins'),
+    foundId.value === null ? null : api.GET('/found'),
+    entryId.value === null ? null : api.GET('/entries'),
+  ])
   const info = plugins.data?.find((p) => p.id === plugin.value)
   const setup = info?.setup ?? null
   portal.value = info?.oauth_portal ?? null
   found.value = list?.data?.find((f) => f.id === foundId.value && f.plugin === plugin.value) ?? null
-  initialSchema = setup && found.value ? foundForm(setup, found.value.prefill) : setup
+  entryTitle.value = entries?.data?.find((e) => e.id === entryId.value)?.title ?? ''
+  if (setup && entryId.value) initialSchema = withoutField(setup, 'host')
+  else initialSchema = setup && found.value ? foundForm(setup, found.value.prefill) : setup
   schema.value = initialSchema
-  if (returned) await submit({})
+  const empty = !Object.keys((initialSchema?.properties as object | undefined) ?? {}).length
+  if (returned || (entryId.value && initialSchema && empty)) await submit({})
 })
 
 async function copy() {
@@ -136,6 +147,8 @@ async function submit(data: Record<string, unknown>) {
   try {
     result = flow.value
       ? await api.POST('/setup/{flow}', { params: { path: { flow: flow.value } }, body: { data } })
+      : entryId.value
+      ? await api.POST('/entries/{id}/setup', { params: { path: { id: entryId.value } }, body: { data } })
       : await api.POST('/plugins/{id}/setup', {
           params: { path: { id: plugin.value } },
           body: { data, found: found.value?.id ?? null, address: found.value?.address ?? null },
@@ -180,6 +193,8 @@ async function submit(data: Record<string, unknown>) {
       if (fields.confirm?.const) fingerprint.value = fields.confirm.const
       tokenStep.value = !!fields.token
     }
+  } else if (entryId.value) {
+    await router.replace({ name: 'device-group', params: { entry: result.data.entry.id } })
   } else {
     token.value = ''
     done.value = result.data.entry
@@ -218,10 +233,11 @@ async function finish() {
       <button v-if="clock && fingerprint && !done" class="icon-btn" type="button" :disabled="busy" :aria-label="t('common.back')" @click="clockBack"><Icon name="back" /></button>
       <button v-else-if="signIn" class="icon-btn" type="button" :aria-label="t('common.back')" @click="restart"><Icon name="back" /></button>
       <button v-else-if="resideo && flow && !done" class="icon-btn" type="button" :aria-label="t('common.back')" @click="resideoBack"><Icon name="back" /></button>
-      <RouterLink v-else-if="!done" class="icon-btn" :to="found ? { name: 'found' } : { name: 'integration', params: { id: plugin } }" :aria-label="t('common.back')">
+      <RouterLink v-else-if="!done" class="icon-btn" :to="entryId ? { name: 'device-group', params: { entry: entryId } } : found ? { name: 'found' } : { name: 'integration', params: { id: plugin } }" :aria-label="t('common.back')">
         <Icon name="back" />
       </RouterLink>
-      <h1 v-if="guide">
+      <h1 v-if="entryId"><span :class="['mono', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span>{{ entryTitle }}</h1>
+      <h1 v-else-if="guide">
         <span class="mono tapo" aria-hidden="true">{{ deviceTitle.charAt(0) }}</span>
         <span>{{ deviceTitle }}<small v-if="host && flow" class="setup-host">{{ host }}</small></span>
       </h1>
@@ -279,8 +295,8 @@ async function finish() {
           <span class="pill ok" role="img" :aria-label="t('setup.found')"><Icon name="wifi" /></span>
         </div>
       </section>
-      <div v-else-if="!portal && !clock && !guide" class="center setup-mark"><span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span></div>
-      <section v-if="guide && (!found || flow || error)" class="card setup-help" :role="guide.retry ? 'alert' : 'status'">
+      <div v-else-if="!portal && !clock && !guide && !entryId" class="center setup-mark"><span :class="['mono', 'lg', plugin]" aria-hidden="true">{{ title.charAt(0) }}</span></div>
+      <section v-if="guide && showGuide && (!found || flow || error)" class="card setup-help" :role="guide.retry ? 'alert' : 'status'">
         <h2 :class="{ error: guide.retry }"><Icon :name="guide.retry ? 'warn' : guide.icon" />{{ guide.heading }}</h2>
         <p>{{ guide.body }}</p>
         <p v-if="guide.path" class="setup-path">{{ guide.path }}</p>
@@ -288,7 +304,7 @@ async function finish() {
         <a v-if="guide.link" :href="guide.link.href" target="_blank" rel="noopener noreferrer">{{ guide.link.label }}<Icon name="ext" /></a>
       </section>
       <a v-if="resideoLink" class="btn secondary block" :href="resideoLink" target="_blank" rel="noopener noreferrer"><Icon name="ext" />{{ t('resideo.open') }}</a>
-      <div v-if="(error && !guide?.retry) || different" class="errbox" role="alert">
+      <div v-if="(error && (!guide?.retry || !showGuide)) || different" class="errbox" role="alert">
         <Icon name="err" />{{ different ? t('clock.mismatch') : shownError }}
         <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
       </div>

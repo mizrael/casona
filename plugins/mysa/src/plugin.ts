@@ -42,6 +42,7 @@ export const HUMIDITY = 'humidity'
 export const FLOOR = 'floor'
 export const STALE_MS = 5 * 60_000
 export const WATCH_MS = 120_000
+export const INVENTORY_MS = 30 * 60_000
 export const FAILURES_BEFORE_UNAVAILABLE = 3
 export const COMMAND_TIMEOUT_MS = 9_000
 export const CONFIRM_MS = 6_000
@@ -78,6 +79,7 @@ export interface Api {
   getHomes(): Promise<Homes>
   setDeviceState(deviceId: string, setPoint?: number, mode?: MysaDeviceMode): Promise<void>
   startRealtimeUpdates(deviceId: string): Promise<void>
+  stopRealtimeUpdates(deviceId: string): Promise<void>
 }
 
 export interface Connection {
@@ -191,6 +193,8 @@ export class Account {
   private pendingCommands = 0
   private cancelWatch?: () => void
   private closed = false
+  private listed = 0
+  private saving?: Promise<void>
   private readonly onStatus: Handler<'statusChanged'>
   private readonly onState: Handler<'stateChanged'>
   private readonly onSetPoint: Handler<'setPointChanged'>
@@ -217,7 +221,8 @@ export class Account {
   async load(): Promise<void> {
     const devices = await this.client.getDevices()
     const states = await this.client.getDeviceStates()
-    this.devices.clear()
+    this.listed = Date.now()
+    const listed = new Map<string, Thermostat>()
     this.skipped = []
     for (const device of Object.values(devices.DevicesObj ?? {})) {
       if (device.Home !== undefined && device.Home !== this.data.home) continue
@@ -225,21 +230,30 @@ export class Account {
         this.skipped.push(model(device.Model ?? ''))
         continue
       }
+      const known = this.devices.get(device.Id)
       const thermostat: Thermostat = {
+        connected: true,
+        seen: 0,
+        live: false,
+        ...known,
         id: device.Id,
         name: label(device.Name, 'Mysa'),
         model: model(device.Model),
         inFloor: IN_FLOOR.test(device.Model),
         min: num(device.MinSetpoint),
         max: num(device.MaxSetpoint),
-        connected: true,
-        seen: 0,
-        live: false,
       }
-      this.devices.set(device.Id, thermostat)
+      listed.set(device.Id, thermostat)
       const state = states.DeviceStatesObj?.[device.Id]
       if (state !== undefined) this.rest(thermostat, state)
     }
+    for (const [id, gone] of this.devices) {
+      if (gone.live && !listed.has(id)) {
+        await this.client.stopRealtimeUpdates(id).catch((error: unknown) => console.warn(`entry ${this.entry}: live updates not stopped (${reason(error)})`))
+      }
+    }
+    this.devices.clear()
+    for (const [id, thermostat] of listed) this.devices.set(id, thermostat)
   }
 
   async logSkipped(): Promise<void> {
@@ -262,7 +276,7 @@ export class Account {
     })
   }
 
-  async announce(request: string): Promise<void> {
+  async announce(request?: string): Promise<void> {
     await this.hub.publishDevices(this.entry, this.deviceList(), request)
     await this.publish(request)
   }
@@ -272,6 +286,7 @@ export class Account {
   }
 
   private async tick(): Promise<boolean> {
+    if (Date.now() - this.listed > INVENTORY_MS) await this.relist()
     await this.goLive()
     if (this.closed) return false
     const now = Date.now()
@@ -321,7 +336,22 @@ export class Account {
     await this.publish().catch((error) => console.warn(`entry ${this.entry}: state not published (${errorName(error)})`))
   }
 
-  async persistToken(): Promise<void> {
+  async relist(): Promise<void> {
+    this.listed = Date.now()
+    try {
+      await this.load()
+      if (!this.closed) await this.announce()
+    } catch (error) {
+      console.warn(`entry ${this.entry}: device list not refreshed (${reason(error)})`)
+    }
+  }
+
+  persistToken(): Promise<void> {
+    this.saving ??= this.save().finally(() => (this.saving = undefined))
+    return this.saving
+  }
+
+  private async save(): Promise<void> {
     const token = this.connection.refreshToken
     if (token === undefined || token === this.data.refresh_token || this.closed) return
     const data = { ...this.data, refresh_token: token }
@@ -502,6 +532,7 @@ export class Account {
     emitter.off('setPointChanged', this.onSetPoint)
     for (const waiter of this.waiters) waiter.resolve()
     this.waiters.clear()
+    await this.saving
     await this.connection.close()
   }
 }

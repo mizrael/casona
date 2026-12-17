@@ -15,3 +15,10 @@ export function foundForm(schema: Record<string, unknown>, prefill: Record<strin
   )
   return { ...schema, properties, required: required.filter((key) => !(key in prefill)) }
 }
+
+export function withoutField(schema: Record<string, unknown>, key: string): Record<string, unknown> {
+  const properties = { ...((schema.properties as Record<string, unknown> | undefined) ?? {}) }
+  delete properties[key]
+  const required = Array.isArray(schema.required) ? (schema.required as string[]).filter((k) => k !== key) : schema.required
+  return { ...schema, properties, ...(required === undefined ? {} : { required }) }
+}

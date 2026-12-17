@@ -33,7 +33,7 @@ it('shows connecting, then not connected once the live socket drops', async () =
 })
 
 async function edit(id: string) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/devices/:id/edit', name: 'device-edit', component: DeviceEdit }, { path: '/devices/:id', name: 'device', component: DeviceEdit }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/devices/:id/edit', name: 'device-edit', component: DeviceEdit }, { path: '/devices/:id', name: 'device', component: DeviceEdit }, { path: '/group/:entry', name: 'device-group', component: DeviceEdit }] })
   await router.push(`/devices/${id}/edit`)
   return renderToString(createSSRApp(DeviceEdit).use(router))
 }
@@ -61,6 +61,11 @@ it('offers live view modes on cameras and warns only for battery cameras kept al
   expect(await edit('plug')).not.toContain('Always on')
   setLang('it')
   expect(await edit('bell')).toContain('Ogni anteprima sveglia la telecamera')
+})
+
+it('removes a device through its connection page', async () => {
+  live.devices.set('plug', { plugin: 'tapo', entry: 'e1', room: null, available: true, enabled: true, id: 'plug', key: 'plug', name: 'Plug', always_on: false })
+  expect(await edit('plug')).toMatch(/href="\/group\/e1"[^>]*>[\s\S]*Remove/)
 })
 
 it('waits for a tap before streaming a manual camera', async () => {

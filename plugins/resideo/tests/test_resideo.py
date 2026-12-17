@@ -293,6 +293,27 @@ async def test_start_publishes_celsius_and_persists_the_rotation(world):
     await plugin.stop("e1")
 
 
+async def test_stop_waits_for_a_pending_token_save(world):
+    plugin, cloud = world
+    hub = await started(plugin, cloud)
+    gate = asyncio.Event()
+    saved = []
+
+    async def slow_update(entry, data):
+        await gate.wait()
+        saved.append(data)
+
+    hub.update_entry = slow_update
+    account = plugin.accounts["e1"]
+    account.saving = asyncio.create_task(account.save({"refresh_token": "r9"}))
+    stopping = asyncio.create_task(plugin.stop("e1"))
+    await asyncio.sleep(0.01)
+    assert not stopping.done()
+    gate.set()
+    await stopping
+    assert saved == [{"refresh_token": "r9"}]
+
+
 async def test_old_entries_must_be_set_up_again(world):
     plugin, _ = world
     with pytest.raises(PluginError) as error:
