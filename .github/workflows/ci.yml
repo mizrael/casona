@@ -64,13 +64,20 @@ jobs:
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: plugins/sdk-python/pyproject.toml
-      - run: pip install ruff pip-audit==2.10.1 -e "plugins/sdk-python[test]"
-      - run: ruff check plugins && ruff format --check plugins
+          cache-dependency-path: |
+            plugins/ci-requirements.txt
+            plugins/test-requirements.txt
+            plugins/examples/hello/requirements.txt
+      - run: python -m venv /tmp/ci && /tmp/ci/bin/pip install --require-hashes -r plugins/ci-requirements.txt
+      - run: pip install --require-hashes -r plugins/test-requirements.txt -r plugins/examples/hello/requirements.txt
+      - run: pip install --no-deps -e plugins/sdk-python && pip check
+      - run: /tmp/ci/bin/ruff check plugins && /tmp/ci/bin/ruff format --check plugins
       - run: cd plugins/sdk-python && pytest
       - run: cd plugins/examples/hello && pytest
-      - run: pip-audit --require-hashes --disable-pip -r plugins/examples/hello/requirements.txt
-      - run: pip-audit --require-hashes --disable-pip -r plugins/build-requirements.txt
+      - run: |
+          for lock in examples/hello/requirements.txt build-requirements.txt ci-requirements.txt test-requirements.txt; do
+            /tmp/ci/bin/pip-audit --require-hashes --disable-pip -r "plugins/$lock"
+          done
 
   python-plugin:
     runs-on: ubuntu-latest
@@ -88,15 +95,17 @@ jobs:
           cache: pip
           cache-dependency-path: |
             plugins/build-requirements.txt
+            plugins/ci-requirements.txt
+            plugins/test-requirements.txt
             plugins/${{ matrix.plugin }}/requirements.txt
       - run: python -m venv /tmp/build && /tmp/build/bin/pip install --require-hashes -r plugins/build-requirements.txt
       - run: /tmp/build/bin/pip wheel --no-deps --no-build-isolation -w /tmp/wheels plugins/sdk-python plugins/${{ matrix.plugin }}
       - run: pip install --require-hashes -r plugins/${{ matrix.plugin }}/requirements.txt
       - run: pip install --no-deps /tmp/wheels/*.whl && pip check
-      - run: pip install pytest pytest-asyncio
+      - run: pip install --require-hashes -r plugins/test-requirements.txt
       - run: cd plugins/${{ matrix.plugin }} && pytest
-      - run: pip install pip-audit==2.10.1
-      - run: pip-audit --require-hashes --disable-pip -r plugins/${{ matrix.plugin }}/requirements.txt
+      - run: python -m venv /tmp/ci && /tmp/ci/bin/pip install --require-hashes -r plugins/ci-requirements.txt
+      - run: /tmp/ci/bin/pip-audit --require-hashes --disable-pip -r plugins/${{ matrix.plugin }}/requirements.txt
 
   node-plugins:
     runs-on: ubuntu-latest

@@ -12,7 +12,9 @@
 - The build stage installs hatchling from the hash-locked `plugins/build-requirements.txt` and builds wheels with `--no-build-isolation`, so pip never fetches an unpinned build backend. The runtime stage installs the wheels with `--no-deps`, then `pip check` fails the build if `pyproject.toml` and `requirements.in` drift.
 - Python runtime images run `apt-get upgrade`: Debian fixes OpenSSL and other packages before the python image is rebuilt. Base image digest stays pinned.
 - Node plugins (`plugins/` npm workspace): exact versions in each `package.json`, `package-lock.json` with integrity hashes, `npm ci --ignore-scripts`.
+- `plugins/package.json` overrides uuid to 11.1.1 (GHSA-w5hq-g745-h8pq) under aws-iot-device-sdk-v2's `^8.3.2`; it only calls `v4()`, unchanged in 11.x. `npm ls` calls it invalid; `npm ci` accepts it.
 - Node: one LTS line across the build images, `distroless/nodejs<N>` runtime, CI `node-version`, `engines` and `@types/node`; a major moves all of them in one PR, once it is LTS and has a distroless image.
+- CI tools are hash-locked too: `plugins/ci-requirements.txt` (ruff, pip-audit) installs into its own venv, `plugins/test-requirements.txt` (pytest) into the test env; Scorecard flags any `pip install` without `--require-hashes`. Re-lock both with the command above.
 - CI builds each Python plugin like its image (wheels with locked hatchling, lock with `--require-hashes`, wheels with `--no-deps`, `pip check`), then runs its tests; a Dependabot PR that breaks a lock fails there.
 - CI audits: `cargo audit`, `pip-audit --require-hashes` once per lock (locks pin different versions), `npm audit --omit=dev --audit-level=high` for `web/` and `plugins/`. CI also runs nightly (06:00 UTC) to catch new advisories against unchanged locks.
 - Image scan: CI builds every image (`plugins/*/Dockerfile` found automatically) on PRs, main pushes and nightly, and scans it with Grype (`anchore/scan-action`, pinned via `grype-version`); fixable high or critical CVEs fail. No secrets, so fork PRs scan too. Dependabot doesn't alert on OS packages in SHA-pinned images.
@@ -31,12 +33,12 @@
 | typescript (`web/`) | 5.9 | 7.0 | openapi-typescript 7.13 peer is `^5.x` | openapi-typescript accepts TS 6 or later; then follow the `plugins/` row |
 | typescript (`plugins/`) | 6.0 | 7.0 | typescript-eslint 8.75 peer `<6.1.0`; TS 7 has no JS API, so vue-tsc fails (`ERR_PACKAGE_PATH_NOT_EXPORTED`) | typescript-eslint, openapi-typescript and vue-tsc support TS 7 |
 | amazon-cognito-identity-js | 6.3.20 | 10.0 | mysa-js-sdk 3.5.0 pins it exactly | mysa-js-sdk moves to a newer version; bump both together |
+| uuid (override) | 11.1.1 | 14.0 | aws-iot-device-sdk-v2 `require`s it; 12+ is ESM-only | aws-iot-device-sdk-v2 depends on a fixed uuid; then drop the override |
 | node, @types/node | 26 | 26 (27 is alpha) | 27 is Current until LTS on 2027-10-20; distroless ships LTS lines only; Dependabot ignores 27.x | 27 reaches LTS and `distroless/nodejs27` exists; then drop both 27.x ignores |
 
 ## Known gaps
 
 - python-kasa is GPL-3.0 (discovery, and tapo for plugs and hubs; accepted by the owner); defusedxml has had no release since 2021.
-- mysa pulls uuid 8.3.2 (GHSA-w5hq-g745-h8pq, moderate, only `v4()` is called, unaffected) through mysa-js-sdk and aws-iot-device-sdk-v2.
 - go2rtc 1.10.0's binary is built with Go 1.27.4 and golang.org/x/net 0.63.0, which have fixable high CVEs (allowlisted); take the next go2rtc release.
 - Scorecard (`scorecard.yml`) runs on main pushes and weekly; `publish_results: true` feeds the README badge and needs `id-token: write`, SARIF goes to code scanning. Workflow is `read-all`; write scopes sit on the job, as publishing requires.
 - CodeQL is GitHub default setup, so its badge uses the `github-code-scanning/codeql` workflow.

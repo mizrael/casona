@@ -37,6 +37,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,6 +74,10 @@ jobs:
           tar -czf casona.tar.gz bundle
           openssl dgst -sha256 -sign <(printf '%s\n' "$SIGNING_KEY") -out casona.tar.gz.sig casona.tar.gz
           openssl dgst -sha256 -verify bundle/release.pub -signature casona.tar.gz.sig casona.tar.gz
+      - id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ${{ runner.temp }}/casona.tar.gz
       - name: Install anonymously and verify first run
         run: |
           "$RUNNER_TEMP/bundle/install.sh"
@@ -80,8 +86,10 @@ jobs:
       - name: Publish verified installer
         env:
           GH_TOKEN: ${{ github.token }}
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
           cd "$RUNNER_TEMP"
+          cp "$PROVENANCE" casona.tar.gz.intoto.jsonl
           "$GITHUB_WORKSPACE/deploy/release/notes.sh" "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes-file notes.md casona.tar.gz casona.tar.gz.sig bundle/release.pub
+            --notes-file notes.md casona.tar.gz casona.tar.gz.sig casona.tar.gz.intoto.jsonl bundle/release.pub
