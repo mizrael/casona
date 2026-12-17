@@ -123,14 +123,14 @@ secrets:
     file: ./secrets/mqtt_hello_password
 ```
 
-`./integration.sh check <file>` runs the same check and prints `id=… image=…` or `error=<code>`. Casona never runs your file: it generates its own from your service id, image and environment.
+`./integration.sh check <file>` runs the install check and prints `id=… image=…` or `error=<code>`. Casona never runs your file: it generates its own from your service id, image and environment.
 
 - One service, named after its profile and the plugin id (not built in or reserved, such as `core` or `assistant`).
 - The image pinned by digest; `environment` as a map of up to 32 plain values.
-- Other keys only with the values above, or the `x-plugin` limits in `deploy/docker-compose.yml`. Anything else is refused, for example `command`, volumes, ports, `privileged`, `network_mode`, `container_name`, `hostname`, aliases, `include` and `extends`.
+- Other keys only with the values above, or the `x-plugin` limits in `deploy/docker-compose.yml`. Anything else is refused, such as `command`, volumes, ports, `privileged`, `network_mode`, `container_name`, `hostname`, aliases, `include` and `extends`.
 - Plain ASCII, without `$`, `\`, `!`, `&` or `*`: no variables, escapes, tags, anchors or aliases.
 
-Keep one stable link and image repository: users upgrade by running `add` with the same link, and Casona refuses an update whose link or repository changed. For each new version, update the digest in the file behind that link. Users are asked to trust you by your GitHub, GitLab or Codeberg account, or your website, and every install and update is scanned for known vulnerabilities.
+Keep one stable link and image repository: users upgrade by running `add` with the same link, and Casona refuses an update whose link or repository changed. For each version, update the digest in the file behind that link. Users trust you by your GitHub, GitLab or Codeberg account, or your website; every install and update is scanned for known vulnerabilities.
 
 ## Test it
 
