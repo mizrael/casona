@@ -314,3 +314,30 @@ async fn export_and_import_carry_the_settings_to_another_instance() {
     };
     assert!(other.address.import(&mut conn, Some(&bad)).await.is_err());
 }
+
+#[tokio::test]
+async fn setup_failure_waits_and_restore_issues_promptly() {
+    let f = Fixture::new().await;
+    tokio::spawn(f.address.clone().renewals());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    f.issuer.fail.store(true, Ordering::SeqCst);
+    f.setup("demo", [192, 168, 1, 20]).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        f.calls(),
+        ["demo clear", "demo a 192.168.1.20", "demo txt proof", "demo clear"]
+    );
+
+    f.issuer.fail.store(false, Ordering::SeqCst);
+    let mut conn = f.pool.acquire().await.unwrap();
+    let saved = f.address.export(&mut conn).await.unwrap();
+    f.address.import(&mut conn, saved.as_ref()).await.unwrap();
+    f.address.reload().await;
+    for _ in 0..500 {
+        if f.address.status().ok {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(f.address.serves("demo.duckdns.org") && f.address.status().ok);
+}

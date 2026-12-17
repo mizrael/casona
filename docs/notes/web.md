@@ -31,3 +31,4 @@
 - Profile (`/profile`, every role): language and password. Admins reach it from their row in Settings > Users, others from the dashboard header.
 - [Recognition](assistant.md): managed links show health, logs when offline and instant language saves with rollback. Manual links keep endpoint setup and explicit approval. Auto EN/IT never follows the profile.
 - Dashboard and Recognition share hold, cancel and microphone consent. The first grant releases the stream without sending audio. Only the dashboard takes typed commands; Test speech shows one ephemeral result, cleared on next hold, language change or exit.
+- Devices shows connecting until the socket opens and not connected after it drops (`live.lost`), instead of an empty list. When not connected on another host than the Secure address, it links there (admins only, from `GET /address`).

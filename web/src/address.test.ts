@@ -38,6 +38,8 @@ describe('input errors', () => {
     expect(inputError('demo', ' ')).toEqual({ field: 'token', message: 'Enter the token' })
     expect(inputError('demo', 'abc123')).toEqual({ field: 'token', message: 'Invalid token' })
     expect(inputError('Demo.duckdns.org', token)).toBeNull()
+    expect(inputError('demo', null)).toBeNull()
+    expect(inputError('', null)).toEqual({ field: 'name', message: 'Enter the name' })
   })
 
   it('wants a LAN IP', () => {

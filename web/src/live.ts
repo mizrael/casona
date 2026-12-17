@@ -14,6 +14,7 @@ export interface LiveState {
   floor: number
   ready: boolean
   connected: boolean
+  lost: boolean
   devices: Map<string, Device>
   entities: Map<string, Entity>
   found: number
@@ -24,7 +25,7 @@ export interface LiveState {
 }
 
 export function emptyState(): LiveState {
-  return { floor: 0, ready: false, connected: false, devices: new Map(), entities: new Map(), found: 0, foundRevision: 0, logsRevision: 0, layoutRevision: 0, event: null }
+  return { floor: 0, ready: false, connected: false, lost: false, devices: new Map(), entities: new Map(), found: 0, foundRevision: 0, logsRevision: 0, layoutRevision: 0, event: null }
 }
 
 interface Change<T> {
@@ -87,6 +88,7 @@ export function connect(): void {
   socket = ws
   ws.onopen = () => {
     live.connected = true
+    live.lost = false
     delay = 1000
   }
   ws.onmessage = (e) => {
@@ -95,6 +97,7 @@ export function connect(): void {
   ws.onclose = () => {
     socket = null
     live.connected = false
+    live.lost = true
     live.ready = false
     reconnect()
   }

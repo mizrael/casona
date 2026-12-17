@@ -25,14 +25,16 @@ pub fn router() -> OpenApiRouter<AppState> {
 #[serde(deny_unknown_fields)]
 pub struct AddressCheck {
     pub name: String,
-    pub token: String,
+    #[serde(default)]
+    pub token: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddressSetup {
     pub name: String,
-    pub token: String,
+    #[serde(default)]
+    pub token: Option<String>,
     pub ip: String,
 }
 
@@ -48,9 +50,13 @@ fn address(state: &AppState) -> ApiResult<&Address> {
         .ok_or_else(|| ApiError::Unavailable("master key not configured".into()))
 }
 
-fn parse(name: &str, token: &str) -> ApiResult<(String, Token)> {
+fn parse(address: &Address, name: &str, token: Option<&str>) -> ApiResult<(String, Token)> {
     let name = address::parse_name(name).ok_or_else(|| ApiError::BadRequest("invalid name".into()))?;
-    let token = Token::parse(token).ok_or_else(|| ApiError::BadRequest("invalid token".into()))?;
+    let token = match token {
+        Some(token) => Token::parse(token),
+        None => address.saved_token(&name),
+    }
+    .ok_or_else(|| ApiError::BadRequest("invalid token".into()))?;
     Ok((name, token))
 }
 
@@ -78,8 +84,9 @@ async fn check_address(
     State(state): State<AppState>,
     Json(body): Json<AddressCheck>,
 ) -> ApiResult<StatusCode> {
-    let (name, token) = parse(&body.name, &body.token)?;
-    address(&state)?
+    let address = address(&state)?;
+    let (name, token) = parse(address, &body.name, body.token.as_deref())?;
+    address
         .check(&name, &token)
         .await
         .map_err(|_| ApiError::Conflict("a setup or renewal is running".into()))??;
@@ -94,10 +101,11 @@ async fn setup_address(
     State(state): State<AppState>,
     Json(body): Json<AddressSetup>,
 ) -> ApiResult<StatusCode> {
-    let (name, token) = parse(&body.name, &body.token)?;
+    let address = address(&state)?;
+    let (name, token) = parse(address, &body.name, body.token.as_deref())?;
     let ip =
         address::parse_ip(&body.ip).ok_or_else(|| ApiError::BadRequest("ip must be a private IPv4 address".into()))?;
-    address(&state)?
+    address
         .start(name, token, ip)
         .map_err(|_| ApiError::Conflict("a setup or renewal is running".into()))?;
     Ok(StatusCode::ACCEPTED)

@@ -834,7 +834,7 @@ export interface components {
         };
         AddressCheck: {
             name: string;
-            token: string;
+            token?: string | null;
         };
         /** @enum {string} */
         AddressFailure: "token_refused" | "duckdns_unavailable" | "certificate_failed" | "internal";
@@ -849,7 +849,7 @@ export interface components {
         AddressSetup: {
             ip: string;
             name: string;
-            token: string;
+            token?: string | null;
         };
         /** @enum {string} */
         AddressStage: "token" | "record" | "certificate" | "done";
