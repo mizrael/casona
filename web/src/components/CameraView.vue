@@ -29,7 +29,7 @@ onBeforeUnmount(() => stop?.())
   <div ref="box" class="live">
     <video ref="video" muted autoplay playsinline :aria-label="t('camera.live')"></video>
     <span v-if="playing" class="tag"><span class="dot"></span>{{ t('camera.liveTag') }}</span>
-    <Icon v-else name="video" size="xl" />
+    <Icon v-else name="auto" size="xl" class="spin" />
     <button class="icon-btn full" type="button" :aria-label="t('camera.fullScreen')" @click="full"><Icon name="expand" /></button>
   </div>
 </template>
