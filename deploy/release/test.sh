@@ -27,6 +27,7 @@ docker compose -f "$tmp/bundle/docker-compose.yml" config --format json |
     (.services.core.tmpfs | any(startswith("/data/setup:")))
   ' >/dev/null
 test -x "$tmp/bundle/integration.sh"
+test -x "$tmp/bundle/integration-check.sh"
 (cd "$tmp/bundle" && ./broker-image.sh) | grep -Fx "$(jq -r .mosquitto "$lock")"
 jq 'del(.core)' "$lock" > "$tmp/missing.json"
 if deploy/release/package.sh v1.2.3 "$tmp/missing.json" "$tmp/incomplete" 2>/dev/null; then

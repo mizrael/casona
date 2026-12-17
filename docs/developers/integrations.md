@@ -100,6 +100,38 @@ In Casona:
 3. **Devices** shows **Hello Desk** with a **Power** switch. Toggle it.
 4. Each toggle fires `hello.toggled`; pick it as an **Event** trigger in a new automation.
 
+## Share it
+
+Publish the image to a registry, then share a link to a Compose file like this one. Users install it with `./integration.sh add <link>`.
+
+```yaml
+services:
+  hello:
+    profiles: [hello]
+    image: ghcr.io/example/hello@sha256:<digest>
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: hello
+    secrets:
+      - source: mqtt_hello_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
+secrets:
+  mqtt_hello_password:
+    file: ./secrets/mqtt_hello_password
+```
+
+`./integration.sh check <file>` runs the same check and prints `id=… image=…` or `error=<code>`. The file must be plain ASCII and have:
+
+- exactly one service, named after its profile, with the plugin id (not a built-in or reserved one such as `core` or `assistant`);
+- the image pinned by digest;
+- a numeric, non-root `user`;
+- only the `bus` network, the `mqtt_<id>_password` secret and `depends_on: [mosquitto]`.
+
+Only `environment` (a map) and `command` are yours to set, with plain values: `$`, `\` and `!` are refused. Casona applies its own read-only, no-capabilities, CPU, memory and log limits, ignoring yours. Anything else is refused, for example volumes, ports, devices, `privileged`, `cap_add`, `network_mode`, `container_name`, `hostname`, network aliases, `include` and `extends`. For each new version, update the digest; users upgrade by running `add` with the link again.
+
 ## Test it
 
 ```sh
