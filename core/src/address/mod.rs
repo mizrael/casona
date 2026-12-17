@@ -359,6 +359,10 @@ impl Address {
         self.state().config.as_ref().map(|c| host(&c.name))
     }
 
+    pub fn saved_token(&self) -> Option<Token> {
+        self.state().config.as_ref().map(|c| c.token.clone())
+    }
+
     pub fn serves(&self, host: &str) -> bool {
         self.0.parts.certs.serves(host)
     }

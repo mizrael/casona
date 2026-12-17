@@ -29,9 +29,10 @@ export function privateIp(text: string): boolean {
 export type Field = 'name' | 'token' | 'ip'
 export type InputError = { field: Field; message: string }
 
-export function inputError(name: string, token: string): InputError | null {
+export function inputError(name: string, token: string | null): InputError | null {
   if (!name.trim()) return { field: 'name', message: t('address.enterName') }
   if (!validName(cleanName(name))) return { field: 'name', message: t('address.invalidName') }
+  if (token === null) return null
   if (!token.trim()) return { field: 'token', message: t('address.enterToken') }
   if (!validToken(token)) return { field: 'token', message: t('address.invalidToken') }
   return null

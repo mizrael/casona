@@ -2063,15 +2063,17 @@
       "AddressCheck": {
         "type": "object",
         "required": [
-          "name",
-          "token"
+          "name"
         ],
         "properties": {
           "name": {
             "type": "string"
           },
           "token": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -2125,7 +2127,6 @@
         "type": "object",
         "required": [
           "name",
-          "token",
           "ip"
         ],
         "properties": {
@@ -2136,7 +2137,10 @@
             "type": "string"
           },
           "token": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

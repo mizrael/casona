@@ -2661,6 +2661,7 @@ async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
     let check = |name: &str, token: &str| json!({"name": name, "token": token});
     for (body, want) in [
         (check("demo", "nope"), StatusCode::BAD_REQUEST),
+        (json!({"name": "demo"}), StatusCode::BAD_REQUEST),
         (check("bad name", TOKEN), StatusCode::BAD_REQUEST),
         (check("refused", TOKEN), StatusCode::UNPROCESSABLE_ENTITY),
         (check("demo", TOKEN), StatusCode::NO_CONTENT),
@@ -2721,6 +2722,15 @@ async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
     );
     assert!(!body.to_string().contains("6c3a1f2e"));
     assert_eq!(body["lan_ip"], "192.168.1.94");
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/address/check",
+        Some(&admin),
+        Some(json!({"name": "demo"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let (status, headers, ping) = headers_for(&t.router, "demo.duckdns.org:8443", "/api/v1/address/ping").await;
     assert_eq!(status, StatusCode::OK);

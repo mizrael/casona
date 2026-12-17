@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { addressUrl, SUFFIX } from '../address'
+import { api } from '../api/client'
 import DeviceTree from '../components/DeviceTree.vue'
 import Icon from '../components/Icon.vue'
 import { deviceRows, deviceTree } from '../deviceTree'
@@ -26,6 +28,19 @@ const filters = computed(() => [
 ] as const)
 const tree = computed(() => deviceTree(rows.value, type.value?.value, room.value?.value))
 
+const secure = ref<{ host: string; url: string } | null>(null)
+watch(
+  () => live.lost,
+  async (lost) => {
+    if (!lost || secure.value) return
+    const data = await api.GET('/address').then((r) => r.data, () => undefined)
+    if (data?.name && `${data.name}${SUFFIX}` !== location.hostname) {
+      secure.value = { host: `${data.name}${SUFFIX}`, url: addressUrl(data.name, location.port) }
+    }
+  },
+  { immediate: true },
+)
+
 function change(key: string, event: Event) {
   if (event.target instanceof HTMLSelectElement) {
     router.replace({ query: { ...route.query, [key]: event.target.value || undefined } })
@@ -50,5 +65,11 @@ function change(key: string, event: Event) {
     </div>
     <section v-if="tree.count" class="card device-list"><DeviceTree :branches="tree.branches" details /></section>
     <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="search" /></div>
+    <div v-else-if="live.lost" class="empty state" role="alert">
+      <Icon name="wifioff" />
+      <strong>{{ t('devices.offline') }}</strong>
+      <a v-if="secure" class="btn" :href="secure.url"><Icon name="ext" />{{ t('common.open') }} {{ secure.host }}</a>
+    </div>
+    <div v-else class="empty state" role="status"><Icon name="auto" class="spin" /><strong>{{ t('devices.connecting') }}</strong></div>
   </main>
 </template>

@@ -29,6 +29,8 @@ const leave = computed(() => {
 const step = ref(1)
 const name = ref('')
 const token = ref('')
+const saved = ref(false)
+const pending = ref(false)
 const ip = ref('')
 const invalid = ref<'' | Field>('')
 const error = ref('')
@@ -70,8 +72,12 @@ onMounted(async () => {
     return
   }
   name.value ||= data.name ?? ''
+  saved.value = !!data.name
   ip.value ||= data.ip || lanIp(data.lan_ip, location.hostname)
-  if (route.query.verify === '1' && data.name) {
+  if (route.query.verify !== '1' && data.name && !data.expires && !data.setup) {
+    pending.value = true
+    timer = setInterval(issued, 3000)
+  } else if (route.query.verify === '1' && data.name) {
     job.value = data.setup ?? { name: data.name, stage: 'done', error: null }
     nonce.value = data.nonce
     step.value = 3
@@ -105,18 +111,46 @@ async function send<T>(request: () => Promise<T>): Promise<T | null> {
   }
 }
 
+function body() {
+  return { name: name.value, token: saved.value ? undefined : token.value.trim() }
+}
+
+async function refused() {
+  saved.value = false
+  await fail({ field: 'token', message: t(FAILURE.token_refused) })
+}
+
+function edit() {
+  stop()
+  pending.value = false
+}
+
+async function change() {
+  saved.value = false
+  token.value = ''
+  await nextTick()
+  document.getElementById('token')?.focus()
+}
+
+async function issued() {
+  const data = await api.GET('/address').then((r) => r.data, () => undefined)
+  if (!timer || !data?.expires) return
+  stop()
+  location.replace(router.resolve({ name: 'address-setup', query: { ...route.query, verify: '1' } }).href)
+}
+
 async function check() {
   error.value = ''
   invalid.value = ''
-  const bad = inputError(name.value, token.value)
+  const bad = inputError(name.value, saved.value ? null : token.value)
   if (bad) return fail(bad)
   name.value = cleanName(name.value)
-  const result = await send(() => api.POST('/address/check', { body: { name: name.value, token: token.value.trim() } }))
+  const result = await send(() => api.POST('/address/check', { body: body() }))
   if (!result) return
   if (result.response.ok) {
     step.value = 2
   } else if (result.response.status === 422) {
-    await fail({ field: 'token', message: t(FAILURE.token_refused) })
+    await refused()
   } else {
     error.value = errorText(result.error)
   }
@@ -128,7 +162,7 @@ async function start() {
   const bad = ipError(ip.value)
   if (bad) return fail(bad)
   const result = await send(() =>
-    api.POST('/address/setup', { body: { name: name.value, token: token.value.trim(), ip: ip.value.trim() } }),
+    api.POST('/address/setup', { body: { ...body(), ip: ip.value.trim() } }),
   )
   if (!result) return
   if (!result.response.ok) {
@@ -167,6 +201,7 @@ async function poll() {
     stop()
     if (data.setup.error === 'token_refused') {
       step.value = 1
+      saved.value = false
       invalid.value = 'token'
     }
     error.value = t(FAILURE[data.setup.error])
@@ -214,7 +249,7 @@ function open() {
 <template>
   <main class="app narrow">
     <header class="top"><h1><Icon name="globe" />{{ t('title.address') }}</h1></header>
-    <nav class="steps" :aria-label="t('common.steps')">
+    <nav v-if="!pending" class="steps" :aria-label="t('common.steps')">
       <span
         v-for="(icon, i) in STEPS"
         :key="i"
@@ -229,7 +264,17 @@ function open() {
       <RouterLink v-if="step === 3" class="icon-btn" :to="{ name: 'logs', query: { plugin: 'core' } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
     </div>
 
-    <form v-if="step === 1" novalidate @submit.prevent="check">
+    <template v-if="pending">
+      <div class="done-mark off"><Icon name="lock" size="xl" /></div>
+      <div class="addr-big">{{ host }}</div>
+      <p class="pending" role="status"><span class="pill hot"><Icon name="auto" class="spin" />{{ t('address.pending') }}</span></p>
+      <div class="actions">
+        <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin: 'core' } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
+        <button class="btn secondary block" type="button" @click="edit"><Icon name="edit" />{{ t('address.change') }}</button>
+      </div>
+    </template>
+
+    <form v-else-if="step === 1" novalidate @submit.prevent="check">
       <div class="field">
         <label for="name"><Icon name="globe" />{{ t('common.name') }}</label>
         <div class="suffix">
@@ -239,7 +284,12 @@ function open() {
       </div>
       <div class="field">
         <label for="token"><Icon name="key" />{{ t('address.token') }}</label>
-        <input id="token" v-model="token" type="password" autocomplete="off" spellcheck="false" required :aria-invalid="invalid === 'token'" />
+        <div v-if="saved" class="saved-token">
+          <span class="dots" aria-hidden="true">••••••••</span>
+          <span class="pill ok"><Icon name="check" />{{ t('address.saved') }}</span>
+          <button id="token" type="button" @click="change"><Icon name="edit" />{{ t('address.change') }}</button>
+        </div>
+        <input v-else id="token" v-model="token" type="password" autocomplete="off" spellcheck="false" required :aria-invalid="invalid === 'token'" />
       </div>
       <div class="actions">
         <RouterLink class="btn secondary" :to="leave">{{ t('common.skip') }}</RouterLink>
