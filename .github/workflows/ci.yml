@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: shellcheck deploy/{broker-image,init,mqtt-user}.sh deploy/release/*.sh
+      - run: shellcheck deploy/{broker-image,init,integration,mqtt-user}.sh deploy/release/*.sh
       - run: deploy/release/test.sh
 
   core:

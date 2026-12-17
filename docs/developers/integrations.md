@@ -88,12 +88,10 @@ For polling, use `polls(interval, retry_max=...)`: it staggers, backs off failur
 You need a [source checkout running](README.md#run-from-source), for example with `deploy/dev-seed.sh`. In `deploy/`:
 
 ```sh
-./mqtt-user.sh hello
-docker compose kill -s HUP mosquitto
-docker compose -f docker-compose.yml -f ../plugins/examples/hello/compose.yml --profile hello up -d --build hello
+./integration.sh add hello ../plugins/examples/hello/compose.yml
 ```
 
-Casona keeps running throughout; see [Install another integration](../integrations/install.md) for what each step does.
+Casona keeps running; see [Install another integration](../integrations/install.md).
 
 In Casona:
 

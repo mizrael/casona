@@ -17,12 +17,10 @@ Open https://localhost:8443 and create the admin, or restore a settings backup, 
 
 The built-in plugins and the `discovery` container start with the stack. Found devices show on the Integrations tab; or add an ESPHome node with `POST /api/v1/plugins/esphome/setup` and `{"data": {"host": "...", "encryption_key": "..."}}`. Mysa thermostats are added from the Integrations tab with the Mysa app's email and password. After upgrading, run `./init.sh` again to create users for new built-in plugins, then `docker compose kill -s HUP mosquitto`.
 
-Approve any other plugin by creating its MQTT user, then start it with its profile:
+Approve and start any other plugin (see [Install another integration](../integrations/install.md)):
 
 ```sh
-./mqtt-user.sh <plugin>
-docker compose kill -s HUP mosquitto
-docker compose --profile <plugin> up -d
+./integration.sh add <plugin> <compose file>
 ```
 
 Core serves the web UI and API on https://localhost:8443 (self-signed until you put `cert.pem` and `key.pem` in `/data/tls`). For a certificate the browser trusts, run `deploy/local-cert.sh` (needs `brew install mkcert`; add names or IPs used by other devices, and install `$(mkcert -CAROOT)/rootCA.pem` on phones; see [deploy notes](../notes/deploy.md)). API: `/api/v1`, spec at `/api/v1/openapi.json`.
