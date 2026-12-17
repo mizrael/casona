@@ -2166,7 +2166,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
 
     let (g2r, fake) = fake_go2rtc().await;
     let mut t = setup().await;
-    let cameras = Cameras::spawn(format!("http://{g2r}"), "g2r-pass");
+    let cameras = Cameras::spawn(format!("http://{g2r}"), "g2r-pass", t.state.hub.clone());
     t.state = t.state.clone().with_cameras(Some(cameras.clone()));
     t.router = api::router(t.state.clone(), false, None);
     let sensor = add_device(&t.state.hub).await;
@@ -2212,7 +2212,8 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     }
     cameras.replace(
         "entry1",
-        vec![(camera.clone(), "rtsp://u:p@192.168.1.40/stream1".into(), false)],
+        "tapo",
+        vec![(camera.clone(), "rtsp://u:p@192.168.1.40/stream1".into())],
     );
     let name = stream_name(&camera);
     for _ in 0..200 {
@@ -2294,8 +2295,19 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
         [("GET".into(), String::new()), ("DELETE".into(), "src=old".into())]
     );
 
-    let url = "rtsp://u:p@192.168.1.40/stream1".to_owned();
-    cameras.replace("entry1", vec![(camera.clone(), url.clone(), true)]);
+    t.state
+        .hub
+        .send(Update::Label {
+            device: device_id("entry1", "cam1"),
+            label: casona::model::Label {
+                always_on: true,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    t.state.hub.sync().await;
+    cameras.touch();
     for _ in 0..200 {
         if fake.preloads.lock().unwrap().contains(&name) {
             break;
@@ -2303,7 +2315,48 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert!(fake.preloads.lock().unwrap().contains(&name));
-    cameras.replace("entry1", Vec::new());
+    t.state
+        .hub
+        .send(Update::Label {
+            device: device_id("entry1", "cam1"),
+            label: casona::model::Label {
+                always_on: true,
+                enabled: false,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    t.state.hub.sync().await;
+    cameras.touch();
+    for _ in 0..200 {
+        if fake.preloads.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(fake.preloads.lock().unwrap().is_empty());
+    assert!(fake.streams.lock().unwrap().contains(&name));
+    t.state
+        .hub
+        .send(Update::Label {
+            device: device_id("entry1", "cam1"),
+            label: casona::model::Label {
+                always_on: true,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    t.state.hub.sync().await;
+    cameras.touch();
+    for _ in 0..200 {
+        if fake.preloads.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    cameras.replace("entry1", "tapo", Vec::new());
     for _ in 0..200 {
         if !fake.streams.lock().unwrap().contains(&name) {
             break;

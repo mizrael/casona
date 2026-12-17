@@ -150,7 +150,7 @@ async fn patch_device(
         .await?;
     state.hub.sync().await;
     if let Some(cameras) = &state.cameras {
-        cameras.relabel(&state.hub);
+        cameras.touch();
     }
     if let Some(enabled) = toggled {
         let action = if enabled { "Turned on" } else { "Turned off" };

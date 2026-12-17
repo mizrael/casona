@@ -38,16 +38,44 @@ const REVALIDATE: Duration = Duration::from_secs(30);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_MIN: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
+const REGISTER_RETRY_MAX: Duration = Duration::from_secs(300);
+const RECONCILE: Duration = Duration::from_secs(60);
+
+fn hex(value: &str, lengths: &[usize], upper_only: bool) -> bool {
+    lengths.contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'A'..=b'F') || (!upper_only && matches!(b, b'a'..=b'f')))
+}
+
+fn valid_tapo(authority: &str, tail: Option<&str>) -> bool {
+    let user_ok = authority
+        .rsplit_once('@')
+        .and_then(|(user, _)| user.strip_prefix("admin:"))
+        .is_some_and(|hash| hex(hash, &[32, 64], true));
+    let tail_ok = match tail {
+        None | Some("") => true,
+        Some(tail) => tail
+            .strip_prefix("?deviceId=")
+            .is_some_and(|id| hex(id, &(1..=64).collect::<Vec<_>>(), false)),
+    };
+    user_ok && tail_ok
+}
 
 pub fn valid_stream(url: &str, host: IpAddr) -> bool {
     if url.len() > MAX_URL || !url.bytes().all(|b| b.is_ascii_graphic()) || url.contains('#') {
         return false;
     }
-    let Some(rest) = url.strip_prefix("rtsp://").or_else(|| url.strip_prefix("tapo://")) else {
-        return false;
+    let (rest, tapo) = match (url.strip_prefix("rtsp://"), url.strip_prefix("tapo://")) {
+        (Some(rest), _) => (rest, false),
+        (_, Some(rest)) => (rest, true),
+        _ => return false,
     };
-    let authority = rest.split('/').next().unwrap_or_default();
-    if authority.contains('?') {
+    let (authority, tail) = match rest.split_once('/') {
+        Some((authority, tail)) => (authority, Some(tail)),
+        None => (rest, None),
+    };
+    if authority.contains('?') || (tapo && !valid_tapo(authority, tail)) {
         return false;
     }
     let hostport = authority.rsplit('@').next().unwrap_or_default();
@@ -104,10 +132,9 @@ fn valid_mime(mime: &str) -> bool {
 
 #[derive(Default)]
 struct Streams {
-    urls: HashMap<String, String>,
+    urls: HashMap<String, (String, String)>,
     owned: HashMap<String, Vec<String>>,
     dirty: HashSet<String>,
-    always: HashSet<String>,
     applied: HashMap<String, Applied>,
 }
 
@@ -119,6 +146,8 @@ struct Applied {
 
 struct Inner {
     base: String,
+    hub: Hub,
+    put_lock: tokio::sync::Mutex<()>,
     auth: String,
     http: Client<HttpConnector, Empty<Bytes>>,
     streams: Mutex<Streams>,
@@ -133,18 +162,20 @@ pub struct Cameras {
 }
 
 impl Cameras {
-    pub fn spawn(base: String, password: &str) -> Cameras {
-        let cameras = Cameras::new(base, password);
+    pub fn spawn(base: String, password: &str, hub: Hub) -> Cameras {
+        let cameras = Cameras::new(base, password, hub);
         tokio::spawn(cameras.clone().sync());
         cameras
     }
 
-    fn new(base: String, password: &str) -> Cameras {
+    fn new(base: String, password: &str, hub: Hub) -> Cameras {
         use base64::Engine;
         let credentials = base64::engine::general_purpose::STANDARD.encode(format!("core:{password}"));
         Cameras {
             inner: Arc::new(Inner {
                 base: base.trim_end_matches('/').to_owned(),
+                hub,
+                put_lock: tokio::sync::Mutex::new(()),
                 auth: format!("Basic {credentials}"),
                 http: Client::builder(TokioExecutor::new()).build_http(),
                 streams: Mutex::default(),
@@ -155,25 +186,20 @@ impl Cameras {
         }
     }
 
-    pub fn replace(&self, entry: &str, streams: Vec<(String, String, bool)>) {
+    pub fn replace(&self, entry: &str, plugin: &str, streams: Vec<(String, String)>) {
         let mut s = self.inner.streams.lock().unwrap();
         let old = s.owned.remove(entry).unwrap_or_default();
-        let new: HashSet<&str> = streams.iter().map(|(e, _, _)| e.as_str()).collect();
+        let new: HashSet<&str> = streams.iter().map(|(e, _)| e.as_str()).collect();
         for entity in old.iter().filter(|e| !new.contains(e.as_str())) {
             s.urls.remove(entity);
-            s.always.remove(entity);
             s.dirty.insert(entity.clone());
         }
         let mut owned = Vec::with_capacity(streams.len());
-        for (entity, url, always) in streams {
-            if s.urls.get(&entity) != Some(&url) || s.always.contains(&entity) != always {
+        for (entity, url) in streams {
+            let source = (url, plugin.to_owned());
+            if s.urls.get(&entity) != Some(&source) {
                 s.dirty.insert(entity.clone());
-                s.urls.insert(entity.clone(), url);
-                if always {
-                    s.always.insert(entity.clone());
-                } else {
-                    s.always.remove(&entity);
-                }
+                s.urls.insert(entity.clone(), source);
             }
             owned.push(entity);
         }
@@ -191,36 +217,20 @@ impl Cameras {
         self.inner.kick.notify_waiters();
     }
 
-    pub fn relabel(&self, hub: &Hub) {
-        let entities: Vec<String> = self.inner.streams.lock().unwrap().urls.keys().cloned().collect();
-        let wanted: HashSet<String> = hub.read(|s| {
-            entities
-                .into_iter()
-                .filter(|e| {
-                    let device = e.split_once('.').map_or(e.as_str(), |(d, _)| d);
-                    s.devices.get(device).is_some_and(|d| always_on(s, &d.id, &d.plugin))
-                })
-                .collect()
-        });
-        let mut guard = self.inner.streams.lock().unwrap();
-        let s = &mut *guard;
-        let changed: Vec<String> = s
-            .urls
-            .keys()
-            .filter(|e| s.always.contains(*e) != wanted.contains(*e))
-            .cloned()
-            .collect();
-        for entity in &changed {
-            if !s.always.remove(entity) {
-                s.always.insert(entity.clone());
-            }
-        }
-        let notify = !changed.is_empty();
-        s.dirty.extend(changed);
-        drop(guard);
+    pub fn touch(&self) {
+        let mut s = self.inner.streams.lock().unwrap();
+        let all: Vec<String> = s.urls.keys().chain(s.applied.keys()).cloned().collect();
+        let notify = !all.is_empty();
+        s.dirty.extend(all);
+        drop(s);
         if notify {
             self.inner.wake.notify_one();
         }
+    }
+
+    fn wants_preload(&self, entity: &str, plugin: &str) -> bool {
+        let device = entity.split_once('.').map_or(entity, |(d, _)| d);
+        self.inner.hub.read(|s| always_on(s, device, plugin))
     }
 
     fn applied(&self, entity: &str) -> Applied {
@@ -247,7 +257,7 @@ impl Cameras {
         self.inner.streams.lock().unwrap().urls.contains_key(entity)
     }
 
-    fn url(&self, entity: &str) -> Option<String> {
+    fn source(&self, entity: &str) -> Option<(String, String)> {
         self.inner.streams.lock().unwrap().urls.get(entity).cloned()
     }
 
@@ -267,14 +277,32 @@ impl Cameras {
         Ok(body.to_bytes())
     }
 
+    async fn preloads(&self) -> anyhow::Result<HashSet<String>> {
+        let body = self.call(Method::GET, "preload", String::new()).await?;
+        let names: HashMap<String, serde_json::Value> = serde_json::from_slice(&body)?;
+        Ok(names.into_keys().collect())
+    }
+
+    async fn unpreload(&self, name: &str) -> anyhow::Result<()> {
+        match self.call(Method::DELETE, "preload", format!("src={name}")).await {
+            Ok(_) => Ok(()),
+            Err(_) if !self.preloads().await?.contains(name) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn put(&self, entity: &str, force: bool) -> anyhow::Result<()> {
+        let _serial = self.inner.put_lock.lock().await;
         let name = stream_name(entity);
-        let url = self.url(entity);
-        let preload = url.is_some() && self.inner.streams.lock().unwrap().always.contains(entity);
+        let source = self.source(entity);
+        let preload = source
+            .as_ref()
+            .is_some_and(|(_, plugin)| self.wants_preload(entity, plugin));
+        let url = source.map(|(url, _)| url);
         let mut now = self.applied(entity);
         let restream = force || now.url != url;
         if now.preload && (restream || !preload) {
-            self.call(Method::DELETE, "preload", format!("src={name}")).await?;
+            self.unpreload(&name).await?;
             now.preload = false;
             self.set_applied(entity, &now);
         }
@@ -308,6 +336,27 @@ impl Cameras {
         Ok(())
     }
 
+    async fn reconcile(&self) -> anyhow::Result<()> {
+        let preloaded: Vec<String> = {
+            let s = self.inner.streams.lock().unwrap();
+            s.applied
+                .iter()
+                .filter(|(_, a)| a.preload)
+                .map(|(e, _)| e.clone())
+                .collect()
+        };
+        if preloaded.is_empty() {
+            return Ok(());
+        }
+        let live = self.preloads().await?;
+        let mut s = self.inner.streams.lock().unwrap();
+        for entity in preloaded.into_iter().filter(|e| !live.contains(&stream_name(e))) {
+            s.applied.remove(&entity);
+            s.dirty.insert(entity);
+        }
+        Ok(())
+    }
+
     async fn sync(self) {
         let mut delay = RETRY_MIN;
         while let Err(e) = self.clear().await {
@@ -321,7 +370,13 @@ impl Cameras {
                 .into_iter()
                 .collect();
             if dirty.is_empty() {
-                self.inner.wake.notified().await;
+                if tokio::time::timeout(RECONCILE, self.inner.wake.notified())
+                    .await
+                    .is_err()
+                    && let Err(e) = self.reconcile().await
+                {
+                    tracing::warn!(error = %e, "go2rtc preload check failed");
+                }
                 continue;
             }
             let mut failed = Vec::new();
@@ -337,7 +392,7 @@ impl Cameras {
             }
             self.inner.streams.lock().unwrap().dirty.extend(failed);
             tokio::time::sleep(delay).await;
-            delay = (delay * 2).min(RETRY_MAX);
+            delay = (delay * 2).min(REGISTER_RETRY_MAX);
         }
     }
 
@@ -534,16 +589,31 @@ mod tests {
         let host: IpAddr = "192.168.1.40".parse().unwrap();
         assert!(valid_stream("rtsp://u:p%40x@192.168.1.40:554/stream1", host));
         assert!(valid_stream("rtsp://192.168.1.40/stream1", host));
+        let hash = "A".repeat(64);
         assert!(valid_stream(
-            "tapo://admin:ABC123@192.168.1.40/?deviceId=0A1B&subtype=1",
+            &format!("tapo://admin:{hash}@192.168.1.40/?deviceId=0a1B"),
+            host
+        ));
+        assert!(valid_stream(
+            &format!("tapo://admin:{}@192.168.1.40", "B".repeat(32)),
             host
         ));
         for bad in [
+            format!("tapo://admin:{hash}@192.168.1.41/?deviceId=0A1B"),
+            format!("tapo://admin:{hash}@192.168.1.40?deviceId=0A1B"),
+            format!("tapo://admin:{hash}@192.168.1.40/?deviceId=0A1B&subtype=1"),
+            format!("tapo://admin:{hash}@192.168.1.40/?deviceId=0A1B&channel=0]"),
+            format!("tapo://admin:{hash}@192.168.1.40/x?deviceId=0A1B"),
+            format!("tapo://admin:{hash}@192.168.1.40/?deviceId=0A1B#media=video"),
+            format!("tapo://user:{hash}@192.168.1.40/?deviceId=0A1B"),
+            format!("tapo://admin:{}@192.168.1.40/", "a".repeat(64)),
+            "tapo://cloud-password@192.168.1.40/".into(),
+        ] {
+            assert!(!valid_stream(&bad, host), "{bad}");
+        }
+        for bad in [
             "http://192.168.1.40/stream1",
             "kasa://u:p@192.168.1.40:19443/https/stream/mixed",
-            "tapo://admin:ABC123@192.168.1.41/?deviceId=0A1B",
-            "tapo://admin:ABC123@192.168.1.40?deviceId=0A1B",
-            "tapo://admin:ABC123@192.168.1.40/?deviceId=0A1B#media=video",
             "rtsp://u:p@192.168.1.41:554/stream1",
             "rtsp://u:p@evil.example@192.168.1.41/x",
             "rtsp://192.168.1.40.evil.example/x",
@@ -594,19 +664,17 @@ mod tests {
         assert!(!always_on(&s, "d", "tapo"));
     }
 
-    #[test]
-    fn replace_tracks_changes_per_entry() {
-        let c = Cameras::new("http://go2rtc:1984".into(), "pw");
-        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into(), false)]);
+    #[tokio::test]
+    async fn replace_tracks_changes_per_entry() {
+        let c = Cameras::new("http://go2rtc:1984".into(), "pw", Hub::spawn(vec![]));
+        c.replace("e1", "tapo", vec![("d.camera".into(), "rtsp://a".into())]);
         assert!(c.has("d.camera"));
         assert_eq!(c.inner.streams.lock().unwrap().dirty.drain().count(), 1);
-        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into(), false)]);
+        c.replace("e1", "tapo", vec![("d.camera".into(), "rtsp://a".into())]);
         assert!(c.inner.streams.lock().unwrap().dirty.is_empty());
-        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into(), true)]);
+        c.touch();
         assert_eq!(c.inner.streams.lock().unwrap().dirty.drain().count(), 1);
-        assert!(c.inner.streams.lock().unwrap().always.contains("d.camera"));
-        c.replace("e1", Vec::new());
-        assert!(c.inner.streams.lock().unwrap().always.is_empty());
+        c.replace("e1", "tapo", Vec::new());
         assert!(!c.has("d.camera"));
         assert_eq!(c.inner.streams.lock().unwrap().dirty.len(), 1);
         assert_eq!(

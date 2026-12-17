@@ -326,7 +326,7 @@ async fn replace(
     }
     state.hub.sync().await;
     if let Some(cameras) = &state.cameras {
-        cameras.relabel(&state.hub);
+        cameras.touch();
     }
     state.automations.replace(opened.automations).await;
     if let Some(plugins) = plugins {

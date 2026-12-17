@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use utoipa::ToSchema;
 
-use crate::cameras::{Cameras, always_on, valid_stream};
+use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
     CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, MAX_TEXT, Manifest, Reason,
     Reply, SetupRequest, StartRequest, StateMessage, StopRequest, valid_modes, valid_sources, valid_state,
@@ -799,7 +799,7 @@ impl Actor {
         self.kinds.remove(&id);
         self.hub.metrics.inventory(&id, std::iter::empty());
         if let Some(cameras) = &self.cameras {
-            cameras.replace(&id, Vec::new());
+            cameras.replace(&id, "", Vec::new());
         }
         let _ = self
             .hub
@@ -1183,15 +1183,12 @@ impl Actor {
                 .collect();
             if let Some(url) = info.secrets.as_ref().and_then(|s| s.get("stream")) {
                 match (url.as_str(), host) {
-                    (Some(url), Some(host)) if valid_stream(url, host) => {
-                        let always = self.hub.read(|s| always_on(s, &id, plugin));
-                        streams.extend(
-                            entities
-                                .iter()
-                                .filter(|e| e.kind == Kind::Camera)
-                                .map(|e| (e.id.clone(), url.to_owned(), always)),
-                        );
-                    }
+                    (Some(url), Some(host)) if valid_stream(url, host) => streams.extend(
+                        entities
+                            .iter()
+                            .filter(|e| e.kind == Kind::Camera)
+                            .map(|e| (e.id.clone(), url.to_owned())),
+                    ),
                     _ => tracing::warn!(plugin, device = %id, "camera stream rejected"),
                 }
             }
@@ -1225,7 +1222,7 @@ impl Actor {
             .metrics
             .inventory(&entry, devices.iter().map(|(d, _)| d.id.as_str()));
         if let Some(cameras) = &self.cameras {
-            cameras.replace(&entry, streams);
+            cameras.replace(&entry, plugin, streams);
         }
         let _ = self.hub.send(Update::ReplaceEntry { entry, devices }).await;
     }
@@ -1669,7 +1666,7 @@ mod tests {
         let hub = Hub::spawn(vec![]);
         let (tx, out) = mpsc::channel(1024);
         let (itx, irx) = mpsc::channel(1024);
-        let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw");
+        let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw", hub.clone());
         let plugins = Plugins::spawn(
             hub.clone(),
             entries.clone(),

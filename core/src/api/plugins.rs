@@ -76,7 +76,7 @@ async fn patch_plugin(
     if changed {
         state.hub.sync().await;
         if let Some(cameras) = &state.cameras {
-            cameras.relabel(&state.hub);
+            cameras.touch();
         }
         if !patch.enabled {
             state
