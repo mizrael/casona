@@ -17,11 +17,17 @@ const options = computed<{ id: number | null; icon: IconName; name: string }[]>(
 
 async function pick(id: number | null) {
   busy.value = true
-  const { response, error: e } = await api.PUT('/home', { body: { dashboard: id } })
-  busy.value = false
-  if (!response.ok) {
-    error.value = errorText(e)
+  try {
+    const { response, error: e } = await api.PUT('/home', { body: { dashboard: id } })
+    if (!response.ok) {
+      error.value = errorText(e)
+      return
+    }
+  } catch {
+    error.value = t('common.offline')
     return
+  } finally {
+    busy.value = false
   }
   layout.dashboards = layout.dashboards.map((d) => ({ ...d, home: d.id === id }))
   void loadLayout()

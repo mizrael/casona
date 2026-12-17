@@ -32,6 +32,10 @@ const widgets = computed<Widget[]>(() => {
 
 const { snapshot, error: metricsError } = useMetrics(() => widgets.value.some((w) => w.metric))
 
+watch(id, (now, before) => {
+  if (editing.value && before != null && now !== before) setEditing(false)
+})
+
 watch(
   () => [layout.loaded, atHome.value, dashboard.value?.id, dashboard.value?.home],
   () => {

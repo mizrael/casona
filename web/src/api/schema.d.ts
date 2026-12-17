@@ -1195,7 +1195,7 @@ export interface components {
         };
         Home: {
             /** Format: int64 */
-            dashboard?: number | null;
+            dashboard: number | null;
         };
         If: {
             /** Format: double */

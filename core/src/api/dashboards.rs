@@ -89,6 +89,8 @@ pub struct Dashboard {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Home {
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true)]
     pub dashboard: Option<i64>,
 }
 

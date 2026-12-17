@@ -928,6 +928,12 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
             .0,
         StatusCode::BAD_REQUEST
     );
+    assert!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), Some(json!({})))
+            .await
+            .0
+            .is_client_error()
+    );
     let revision = t.state.layout.revision();
     let before = *revision.borrow();
     assert_eq!(

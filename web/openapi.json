@@ -3467,6 +3467,9 @@
       },
       "Home": {
         "type": "object",
+        "required": [
+          "dashboard"
+        ],
         "properties": {
           "dashboard": {
             "type": [

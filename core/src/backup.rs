@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 8;
+pub const FORMAT: u32 = 9;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -294,7 +294,7 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
     if header.format >= 7 && payload.disabled_plugins.is_none() {
         return Err(OpenError::Damaged);
     }
-    if header.format >= 8 {
+    if header.format >= 9 {
         if payload.home.is_none() {
             return Err(OpenError::Damaged);
         }
@@ -921,7 +921,11 @@ mod tests {
             raw.as_object_mut().unwrap().remove("home");
             raw["dashboards"][0]["id"] = json!(1);
             edit(&mut raw);
-            open(&seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 7).unwrap(), PASS).map(|o| o.payload)
+            open(
+                &seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT - 1).unwrap(),
+                PASS,
+            )
+            .map(|o| o.payload)
         };
         let filled = older(|_| {}).unwrap();
         assert_eq!(
