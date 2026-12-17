@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it } from 'vitest'
 import { setLang } from './i18n'
 import { emptyState, live } from './live'
+import CameraView from './components/CameraView.vue'
 import DeviceEdit from './views/DeviceEdit.vue'
 import Devices from './views/Devices.vue'
 
@@ -54,4 +55,10 @@ it('offers live view modes on cameras and warns only for battery cameras kept al
   expect(await edit('plug')).not.toContain('Always on')
   setLang('it')
   expect(await edit('bell')).toContain('Sempre attiva scarica la batteria')
+})
+
+it('waits for a tap before streaming a manual camera', async () => {
+  const manual = await renderToString(createSSRApp(CameraView, { entity: 'c.camera', manual: true }))
+  expect(manual).toContain('aria-label="Play"')
+  expect(await renderToString(createSSRApp(CameraView, { entity: 'c.camera' }))).not.toContain('aria-label="Play"')
 })

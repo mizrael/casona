@@ -1,4 +1,5 @@
 import type { Device, Entity, Room, Widget, WidgetType } from './api/client'
+import { onBattery } from './devices'
 import { WIDGET_KINDS, current, deviceEntities, formatState, isTemperature, number, setpoint } from './kinds'
 import { t, type Key } from './i18n'
 import type { IconName } from './icons'
@@ -95,10 +96,18 @@ export function deviceSummary(device: string, entities: Iterable<Entity>): Summa
   return { main: sensors[0] ? formatState(sensors[0]) : '', small: sensors[1] ? formatState(sensors[1]) : '' }
 }
 
-export function alwaysOnCamera(device: Device, entities: Iterable<Entity>): string | undefined {
-  if (!device.enabled || !device.always_on) return undefined
-  for (const e of entities) if (e.device === device.id && e.kind === 'camera') return e.id
-  return undefined
+export interface WidgetCamera {
+  entity: string
+  manual: boolean
+}
+
+export function widgetCamera(device: Device | undefined, entities: Iterable<Entity>): WidgetCamera | undefined {
+  if (!device?.enabled) return undefined
+  const list = [...entities].filter((e) => e.device === device.id)
+  const camera = list.find((e) => e.kind === 'camera')
+  if (!camera) return undefined
+  if (device.always_on) return { entity: camera.id, manual: false }
+  return onBattery(device, list) ? { entity: camera.id, manual: true } : undefined
 }
 
 export function defaultHome(rooms: Room[], devices: Iterable<Device>): Widget[] {

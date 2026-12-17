@@ -11,7 +11,7 @@ import { t } from '../i18n'
 import { current, deviceEntities, formatState, isOn, number, shortUnit, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
-import { alwaysOnCamera, deviceSummary, resolve, widgetIcon, widgetTitle } from '../widgets'
+import { deviceSummary, resolve, widgetCamera, widgetIcon, widgetTitle } from '../widgets'
 import CameraView from './CameraView.vue'
 import ChartBody from './ChartBody.vue'
 import Dimmer from './Dimmer.vue'
@@ -36,6 +36,10 @@ const off = computed(
     props.widget.type !== 'chart' &&
     (props.widget.type !== 'group' || !!r.value?.device),
 )
+const cameraManual = computed(() => {
+  const device = first.value && live.devices.get(first.value.device)
+  return !!widgetCamera(device, live.entities.values())?.manual
+})
 const busy = ref(false)
 const rows = computed(() => {
   const devices = r.value?.devices ?? []
@@ -52,7 +56,7 @@ const rows = computed(() => {
       const id = device.id
       const list = byDevice.get(id) ?? []
       const first = deviceEntities(id, list)[0]
-      return [id, { icon: deviceIcon(device, first), summary: deviceSummary(id, list), camera: alwaysOnCamera(device, list) }]
+      return [id, { icon: deviceIcon(device, first), summary: deviceSummary(id, list), camera: widgetCamera(device, list) }]
     }),
   )
 })
@@ -102,7 +106,7 @@ async function run(name: string) {
     </template>
     <template v-else-if="widget.type === 'camera' && first">
       <h2><RouterLink :to="link!"><Icon name="video" />{{ title }}</RouterLink></h2>
-      <CameraView :entity="first.id" />
+      <CameraView :entity="first.id" :manual="cameraManual" />
     </template>
     <template v-else-if="widget.type === 'group'">
       <h2><Icon :name="icon" />{{ title }}</h2>
@@ -129,7 +133,7 @@ async function run(name: string) {
               {{ rows.get(d.id)?.summary.main }} <small>{{ rows.get(d.id)?.summary.small }}</small>
             </span>
           </RouterLink>
-          <CameraView v-if="rows.get(d.id)?.camera && !preview" :entity="rows.get(d.id)!.camera!" />
+          <CameraView v-if="rows.get(d.id)?.camera && !preview" :entity="rows.get(d.id)!.camera!.entity" :manual="rows.get(d.id)!.camera!.manual" />
         </template>
       </template>
     </template>

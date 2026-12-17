@@ -4,7 +4,7 @@ import { deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from './
 import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
-import { LOOSE, alwaysOnCamera, candidates, defaultHome, deviceSummary, resolve } from './widgets'
+import { LOOSE, candidates, defaultHome, deviceSummary, resolve, widgetCamera } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
 const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true, always_on: false })
@@ -72,13 +72,17 @@ describe('camera live view', () => {
     expect(devicePatch(original, draft)).toEqual({ always_on: true })
   })
 
-  it('shows the stream in room groups only for enabled always-on cameras', () => {
+  it('plays always-on cameras in widgets and gives battery cameras a play button', () => {
     const cam = entity('c', 'cam', 'camera', null)
     const list = [entity('c', 'privacy', 'switch', false), cam]
-    expect(alwaysOnCamera(device('c', 1), list)).toBeUndefined()
-    expect(alwaysOnCamera({ ...device('c', 1), always_on: true }, list)).toBe(cam.id)
-    expect(alwaysOnCamera({ ...device('c', 1), always_on: true, enabled: false }, list)).toBeUndefined()
-    expect(alwaysOnCamera({ ...device('a', 1), always_on: true }, list)).toBeUndefined()
+    const wired = { ...device('c', 1), plugin: 'tapo', model: 'C100' }
+    expect(widgetCamera(wired, list)).toBeUndefined()
+    expect(widgetCamera({ ...wired, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
+    expect(widgetCamera({ ...wired, always_on: true, enabled: false }, list)).toBeUndefined()
+    const battery = { ...wired, model: 'C410' }
+    expect(widgetCamera(battery, list)).toEqual({ entity: cam.id, manual: true })
+    expect(widgetCamera({ ...battery, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
+    expect(widgetCamera(undefined, list)).toBeUndefined()
   })
 
   it('knows a camera runs on battery only from a battery reading or a Tapo battery model', () => {
