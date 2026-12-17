@@ -524,4 +524,4 @@ a.card.row + a.card.row { margin-top: 12px; }
 .actions.two .btn { flex: 1; }
 .top .upd { margin-left: auto; }
 .head-add { display: none; margin-left: auto; }
-@media (min-width: 900px) { .fab.mob { display: none; } .head-add { display: inline-flex; } }
+@media (min-width: 900px) { .fab.mob { display: none; } .head-add { display: grid; } }
