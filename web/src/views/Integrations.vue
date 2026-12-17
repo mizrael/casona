@@ -1,17 +1,23 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { t } from '../i18n'
 import { useInventory } from '../inventory'
 import { pluginTitle } from '../integrations'
+import { installed, loadInstaller } from '../installer'
 import { live } from '../live'
 
 const { plugins, loaded, pluginHealth } = useInventory()
+onMounted(loadInstaller)
 </script>
 
 <template>
   <main class="app">
-    <header class="top"><h1>{{ t('nav.integrations') }}</h1></header>
+    <header class="top">
+      <h1>{{ t('nav.integrations') }}</h1>
+      <RouterLink v-if="installed" class="icon-btn head-add" :to="{ name: 'integration-add' }" :aria-label="t('install.add')"><Icon name="plus" /></RouterLink>
+    </header>
     <RouterLink v-if="live.found" class="card row found-card" :to="{ name: 'found' }" :aria-label="t(live.found === 1 ? 'found.one' : 'found.other', { n: live.found })">
       <span class="ico"><Icon name="wifi" /></span>
       <span class="name"></span>
@@ -27,5 +33,6 @@ const { plugins, loaded, pluginHealth } = useInventory()
         <span class="chev"><Icon name="next" /></span>
       </RouterLink>
     </div>
+    <RouterLink v-if="installed" class="btn fab mob" :to="{ name: 'integration-add' }" :aria-label="t('install.add')"><Icon name="plus" /></RouterLink>
   </main>
 </template>

@@ -1,0 +1,107 @@
+#!/bin/sh
+set -eu
+db=/db
+work=/work
+max=2147483648
+day=86400
+
+now() { date -u +%s; }
+
+database() {
+  if [ -f "$db/current/status.json" ]; then
+    jq -c --argjson now "$(now)" --argjson day "$day" '
+      (.built | sub("\\.[0-9]+"; "") | fromdateiso8601) as $built
+      | ($now - $built) as $age
+      | {built, checked,
+         state: (if $age < 0 or $age > 5 * $day then "expired" elif $age > 2 * $day then "stale" else "fresh" end)}
+    ' "$db/current/status.json" 2>/dev/null || echo '{"state":"missing"}'
+  else
+    echo '{"state":"missing"}'
+  fi
+}
+
+public() { jq -c '.state |= (if . == "expired" then "stale" else . end)'; }
+
+not_scanned() {
+  jq -nc --arg reason "$1" --argjson db "$(database | public)" '{v: 1, result: "not_scanned", $reason, $db}'
+  exit 0
+}
+
+update() {
+  exec 9> "$db/.lock"
+  timeout 900 flock 9
+  for old in "$db"/.new-*; do [ ! -e "$old" ] || rm -rf "$old"; done
+  stamp=$(date -u +%Y%m%d%H%M%S)
+  new=$db/.new-$stamp
+  mkdir "$new"
+  if ! GRYPE_DB_CACHE_DIR=$new timeout 600 grype db update -q > /dev/null 2>&1; then
+    rm -rf "$new"
+    return 1
+  fi
+  built=$(GRYPE_DB_CACHE_DIR=$new grype db status -o json 2> /dev/null | jq -r '.built // empty') || built=''
+  if [ -z "$built" ]; then
+    rm -rf "$new"
+    return 1
+  fi
+  jq -n --arg built "$built" --arg checked "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{$built, $checked}' > "$new/status.json"
+  mv "$new" "$db/$stamp"
+  ln -sfn "$stamp" "$db/.current"
+  mv -T "$db/.current" "$db/current"
+  for old in "$db"/[0-9]*; do
+    [ "$old" = "$db/$stamp" ] || rm -rf "$old"
+  done
+}
+
+scan() {
+  state=$(database | jq -r .state)
+  case "$state" in
+    fresh|stale) ;;
+    expired) not_scanned db_stale ;;
+    *) not_scanned db_missing ;;
+  esac
+  exec 8> "$work/.lock"
+  timeout 900 flock 8 || not_scanned failed
+  trap 'rm -rf "$work/tmp" "$work/image.tar"' EXIT
+  rm -rf "$work/tmp" "$work/image.tar"
+  mkdir "$work/tmp"
+  head -c $((max + 1)) > "$work/image.tar"
+  [ "$(wc -c < "$work/image.tar")" -le "$max" ] || not_scanned too_big
+  TMPDIR=$work/tmp GRYPE_DB_CACHE_DIR=$db/current \
+    grype "docker-archive:$work/image.tar" -q -o json > "$work/tmp/report.json" 2> /dev/null || not_scanned failed
+  rm -f "$work/image.tar"
+  jq -c --argjson db "$(database | public)" '
+    def short: if type == "string" and length <= 64 then . else "?" end;
+    def level: ascii_downcase | if . == "critical" or . == "high" or . == "medium" then . else "low" end;
+    def rank: {critical: 0, high: 1, medium: 2, low: 3}[.];
+    [.matches[]? | {
+      id: (.vulnerability.id | short),
+      url: (.vulnerability.dataSource | if type == "string" and startswith("https://") and length <= 256 then . else null end),
+      severity: (.vulnerability.severity // "" | level),
+      package: (.artifact.name | short),
+      version: (.artifact.version | short),
+      fixed_in: (if .vulnerability.fix.state == "fixed" then (.vulnerability.fix.versions // [])[0] // null | if . == null then . else short end else null end)
+    }]
+    | unique_by([.id, .package])
+    | . as $all
+    | def count(level): [$all[] | select(.severity == level)] | length;
+    {
+      v: 1, result: "scanned", $db,
+      critical: count("critical"), high: count("high"), medium: count("medium"), low: count("low"),
+      fixable: [$all[] | select(.fixed_in != null)] | length,
+      top: ($all | sort_by([(.severity | rank), (if .fixed_in == null then 1 else 0 end), .id]) | .[:5])
+    }
+  ' "$work/tmp/report.json" 2> /dev/null || not_scanned failed
+}
+
+case "${1:-}:$#" in
+  image:1) scan ;;
+  status:1) jq -nc --argjson db "$(database | public)" '{v: 1, $db}' ;;
+  update:1) update ;;
+  refresh-loop:1)
+    while :; do
+      update || true
+      sleep $((day + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 3600))
+    done
+    ;;
+  *) echo "usage: casona-scan image|status|update|refresh-loop" >&2; exit 2 ;;
+esac

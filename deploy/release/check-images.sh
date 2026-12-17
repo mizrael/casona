@@ -3,7 +3,7 @@ set -euo pipefail
 compose() { docker compose -f deploy/docker-compose.yml "$@"; }
 compose build
 compose config --format json |
-  jq -er '.services | select(length == 9) | to_entries[] | [.key, .value.image] | @tsv' > "$RUNNER_TEMP/services"
+  jq -er '.services | select(length == 12) | to_entries[] | [.key, .value.image] | @tsv' > "$RUNNER_TEMP/services"
 while read -r service image; do
   id=$(docker image inspect --format '{{.Id}}' "$image")
   echo "::group::$service $id"

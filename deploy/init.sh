@@ -46,15 +46,35 @@ chmod 644 secrets/go2rtc_password
 for user in core discovery esphome mcp mysa resideo tapo; do
   ./mqtt-user.sh "$user"
 done
+mkdir -p integrations
+socket='' installer=''
+if [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = "Docker Desktop" ]; then
+  socket=/var/run/docker.sock installer=0:0
+elif [ "$(uname -s)" = Linux ]; then
+  if [ -n "${DOCKER_CONTEXT:-}" ] || [ -z "${DOCKER_HOST:-}" ]; then
+    endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
+  else
+    endpoint=$DOCKER_HOST
+  fi
+  case "$endpoint" in unix:///*) socket=${endpoint#unix://} ;; esac
+  if [ -n "$socket" ] && docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q rootless; then
+    installer=0:0
+  elif [ -S "$socket" ]; then
+    installer="$(id -u):$(stat -c %g "$socket")"
+  fi
+fi
 case "$(uname -s)" in
   Darwin) ip=$(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}')" 2>/dev/null || true) ;;
   *) ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}') ;;
 esac
 tmp=$(mktemp .env.XXXXXX)
 if [ -e .env ]; then
-  grep -Ev '^CASONA_(HOST_IP|WHISPER_REVISION)=' .env > "$tmp" || [ $? -eq 1 ] || { rm -f "$tmp"; exit 1; }
+  grep -Ev '^CASONA_(HOST_IP|WHISPER_REVISION|DIR|DOCKER_SOCK|INSTALLER_USER)=' .env > "$tmp" || [ $? -eq 1 ] || { rm -f "$tmp"; exit 1; }
 fi
 [ -z "$revision" ] || echo "CASONA_WHISPER_REVISION=$revision" >> "$tmp"
 [ -n "$ip" ] && echo "CASONA_HOST_IP=$ip" >> "$tmp"
+if [ -n "$installer" ]; then
+  printf 'CASONA_DIR=%s\nCASONA_DOCKER_SOCK=%s\nCASONA_INSTALLER_USER=%s\n' "$PWD" "$socket" "$installer" >> "$tmp"
+fi
 mv "$tmp" .env
 echo "Host LAN IP: ${ip:-not found}; apply with: docker compose up -d core"

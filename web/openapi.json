@@ -1434,7 +1434,210 @@
         }
       }
     },
+    "/plugins/install": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "start_install",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowView"
+                }
+              }
+            }
+          },
+          "409": {},
+          "422": {},
+          "503": {}
+        }
+      }
+    },
+    "/plugins/install/{flow}": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "get_flow",
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowView"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "confirm",
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowView"
+                }
+              }
+            }
+          },
+          "400": {},
+          "404": {},
+          "409": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/plugins/install/{flow}/accept": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "accept",
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowView"
+                }
+              }
+            }
+          },
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/plugins/installer": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "installer_state",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallerState"
+                }
+              }
+            }
+          },
+          "503": {}
+        }
+      }
+    },
     "/plugins/{id}": {
+      "delete": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "uninstall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowView"
+                }
+              }
+            }
+          },
+          "404": {},
+          "503": {}
+        }
+      },
       "patch": {
         "tags": [
           "plugins"
@@ -1522,6 +1725,73 @@
           "422": {},
           "503": {},
           "504": {}
+        }
+      }
+    },
+    "/plugins/{id}/update": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "check_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "null when there is no update",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FlowView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {}
+        }
+      }
+    },
+    "/plugins/{id}/usage": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "usage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -2320,6 +2590,15 @@
           }
         }
       },
+      "ConfirmRequest": {
+        "type": "object",
+        "properties": {
+          "trust": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "Counts": {
         "type": "object",
         "required": [
@@ -2397,6 +2676,31 @@
             }
           }
         }
+      },
+      "Database": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "built": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DatabaseState"
+          }
+        }
+      },
+      "DatabaseState": {
+        "type": "string",
+        "enum": [
+          "fresh",
+          "stale",
+          "missing"
+        ]
       },
       "Device": {
         "type": "object",
@@ -2799,6 +3103,41 @@
         },
         "additionalProperties": false
       },
+      "Finding": {
+        "type": "object",
+        "required": [
+          "id",
+          "severity",
+          "package",
+          "version"
+        ],
+        "properties": {
+          "fixed_in": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "package": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "Fire": {
         "type": "object",
         "required": [
@@ -2823,6 +3162,180 @@
             "type": "boolean"
           }
         }
+      },
+      "FlowKind": {
+        "type": "string",
+        "enum": [
+          "install",
+          "update",
+          "uninstall"
+        ]
+      },
+      "FlowStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "confirm"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "preparing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "scan",
+              "status"
+            ],
+            "properties": {
+              "scan": {
+                "$ref": "#/components/schemas/Scan"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "findings"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "installing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "removing"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "code",
+              "status"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "FlowView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FlowStatus"
+          },
+          {
+            "type": "object",
+            "required": [
+              "flow",
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "author": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "current_digest": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "digest": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "flow": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "$ref": "#/components/schemas/FlowKind"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
       },
       "FoundItem": {
         "type": "object",
@@ -2952,6 +3465,58 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "InstallRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Installed": {
+        "type": "object",
+        "required": [
+          "id",
+          "digest"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "InstallerState": {
+        "type": "object",
+        "required": [
+          "installed"
+        ],
+        "properties": {
+          "installed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Installed"
+            }
+          },
+          "scanner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Database"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -3403,6 +3968,21 @@
           }
         }
       },
+      "Named": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "NewAdmin": {
         "type": "object",
         "required": [
@@ -3825,6 +4405,99 @@
         },
         "additionalProperties": false
       },
+      "Scan": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "fixable",
+              "top",
+              "result"
+            ],
+            "properties": {
+              "critical": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "db": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Database"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fixable": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "high": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "low": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "medium": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "result": {
+                "type": "string",
+                "enum": [
+                  "scanned"
+                ]
+              },
+              "top": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Finding"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "reason",
+              "result"
+            ],
+            "properties": {
+              "db": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Database"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "result": {
+                "type": "string",
+                "enum": [
+                  "not_scanned"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "ServiceMetrics": {
         "type": "object",
         "required": [
@@ -3937,6 +4610,15 @@
               }
             }
           }
+        ]
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "critical",
+          "high",
+          "medium",
+          "low"
         ]
       },
       "Sources": {
@@ -4090,6 +4772,37 @@
           }
         },
         "additionalProperties": false
+      },
+      "Usage": {
+        "type": "object",
+        "required": [
+          "entries",
+          "devices",
+          "dashboards",
+          "automations"
+        ],
+        "properties": {
+          "automations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            }
+          },
+          "dashboards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            }
+          },
+          "devices": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       },
       "User": {
         "type": "object",

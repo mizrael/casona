@@ -196,7 +196,7 @@ jobs:
       - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6
         with:
           image: casona-core
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           severity-cutoff: high
           only-fixed: true
           output-format: table
@@ -214,7 +214,7 @@ jobs:
       - id: grype
         uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         with:
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           cache-db: true
       - name: Pull public Docker Hub images anonymously
         run: docker logout
@@ -240,7 +240,7 @@ jobs:
       - id: grype
         uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         with:
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           cache-db: true
       - env:
           GRYPE: ${{ steps.grype.outputs.cmd }}

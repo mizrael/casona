@@ -490,3 +490,38 @@ a.card.row + a.card.row { margin-top: 12px; }
 .device-switch { display: flex; align-items: center; gap: 12px; }
 .device-switch .mono { width: 36px; height: 36px; border-radius: 12px; font-size: 16px; }
 @media (max-width: 899px) { .device-header .device-switch { width: 100%; justify-content: flex-end; } }
+.install-hero { display: grid; place-items: center; gap: 10px; padding: 8px 0 18px; }
+.install-hero .name { font-size: 22px; font-weight: 800; flex: none; }
+.add-url .i.xl { color: var(--accent); }
+.src { font-family: ui-monospace, Menlo, monospace; font-size: 15px; word-break: break-all; }
+.facts { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 6px 2px 64px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stat { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 8px; border-radius: 18px; background: #f6d9d5; color: #a3251a; }
+.stat b { font-size: 36px; line-height: 1; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 14px; font-weight: 700; }
+.stats.four { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.stats.four .stat { padding: 14px 4px; }
+.stats.four .stat b { font-size: 30px; }
+.stats.four .stat span { font-size: 13px; }
+.stat.hi, .sev.h { background: #fbeccc; color: #7a4d00; }
+.stat.med, .sev.m { background: #f3ead2; color: #6b5a1e; }
+.stat.lo, .sev.l { background: var(--bg); color: var(--muted); }
+.sev.c { background: #f6d9d5; color: #a3251a; }
+.used { margin-top: 16px; }
+.fixrow { margin-top: 8px; border-bottom: 1px solid var(--line); border-radius: 0; }
+.ico.fixok { background: var(--ok-soft); color: var(--ok); }
+.vulns .row { min-height: 56px; }
+.vid { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-ink); font-family: ui-monospace, Menlo, monospace; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; word-break: break-all; }
+.vid .i { width: 16px; height: 16px; flex: none; }
+.vid.plain { color: var(--ink); text-decoration: none; }
+.ver { font-family: ui-monospace, Menlo, monospace; font-weight: 500; color: var(--muted); font-size: 15px; }
+.warnbig { color: #7a4d00; }
+.trust { margin-top: 16px; }
+.trust b { color: var(--accent-ink); }
+.btn.danger.fill { background: #a3251a; color: #fff; }
+.btn[disabled] { opacity: .4; cursor: default; }
+.app.narrow .actions { margin-top: 20px; }
+.actions.two .btn { flex: 1; }
+.top .upd { margin-left: auto; }
+.head-add { display: none; margin-left: auto; }
+@media (min-width: 900px) { .fab.mob { display: none; } .head-add { display: inline-flex; } }

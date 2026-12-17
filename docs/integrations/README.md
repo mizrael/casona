@@ -46,7 +46,7 @@ How to connect your devices to Casona. You need to be an admin.
 
 Open the integration, open the connection, tap **Remove** and confirm. Casona stops the connection and deletes it with all its devices. Dashboards and automations that used them aren't changed; update them yourself.
 
-To remove the integration itself, see [Install another integration](install.md#remove-it). To pause it instead, turn it off with the switch on its page.
+To remove the integration itself, open it and tap **Uninstall**, or see [Install another integration](install.md#remove-it). To pause it instead, turn it off with the switch on its page.
 
 ## Setting a connection up again
 

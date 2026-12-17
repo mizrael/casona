@@ -2999,3 +2999,125 @@ async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
     let (_, headers, _) = headers_for(&t.router, "hub.test", "/").await;
     assert!(headers.get(header::STRICT_TRANSPORT_SECURITY).is_none());
 }
+
+#[tokio::test]
+async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_plugin() {
+    use casona::entries::{Entries, MasterKey};
+    use casona::installer::Installer;
+    use casona::plugins::{Input, Plugins};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let installed = digest.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            log.lock().unwrap().push(line.trim().to_owned());
+            let reply = match line.split(' ').next().unwrap() {
+                "state" => json!({"ok": true, "installed": [{"id": "acme", "digest": installed}], "scanner": ""}),
+                "remove" => json!({"ok": true, "id": "acme"}),
+                _ => json!({"ok": false, "code": "internal"}),
+            };
+            stream
+                .get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let (out_tx, mut out) = mpsc::channel(1024);
+    let (tx, rx) = mpsc::channel(64);
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
+        .await
+        .unwrap();
+    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+        .await
+        .unwrap();
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    entries.create("acme", "Home", &json!({})).await.unwrap();
+    let router = api::router(
+        AppState::new(pool.clone(), hub.clone(), automations, logs)
+            .with_installer(Installer::new(socket))
+            .with_plugins(plugins, entries.clone()),
+        false,
+        None,
+    );
+    let admin = login(&router, "admin", "admin-password-1").await;
+    tx.send(Input::Connected).await.unwrap();
+    tx.send(Input::Message {
+        topic: "hub/plugins/acme/manifest".into(),
+        payload: json!({"version": "1", "setup": {"type": "object"}})
+            .to_string()
+            .into_bytes(),
+    })
+    .await
+    .unwrap();
+
+    let (status, body, _) = call(&router, "GET", "/api/v1/plugins/installer", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"installed": [{"id": "acme", "digest": digest}], "scanner": null})
+    );
+    let (_, body, _) = call(&router, "GET", "/api/v1/plugins/acme/usage", Some(&admin), None).await;
+    assert_eq!(body["entries"], 1);
+    let (status, _, _) = call(&router, "DELETE", "/api/v1/plugins/ghost", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        "/api/v1/plugins/install/unknown",
+        Some(&admin),
+        Some(json!({"trust": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body, _) = call(&router, "DELETE", "/api/v1/plugins/acme", Some(&admin), None).await;
+    assert_eq!(
+        (status, body["kind"].as_str()),
+        (StatusCode::ACCEPTED, Some("uninstall"))
+    );
+    let flow = format!("/api/v1/plugins/install/{}", body["flow"].as_str().unwrap());
+    let mut done = false;
+    for _ in 0..50 {
+        let (_, body, _) = call(&router, "GET", &flow, Some(&admin), None).await;
+        if body["status"] == "done" {
+            done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(done);
+    assert!(seen.lock().unwrap().contains(&"remove acme 0".to_owned()));
+    assert!(entries.list().await.unwrap().is_empty());
+    let mut cleared = Vec::new();
+    while let Ok(o) = out.try_recv() {
+        if o.retain && o.payload.is_empty() {
+            cleared.push(o.topic);
+        }
+    }
+    assert_eq!(cleared, ["hub/plugins/acme/manifest", "hub/plugins/acme/status"]);
+    tx.send(Input::Message {
+        topic: "hub/plugins/acme/status".into(),
+        payload: Vec::new(),
+    })
+    .await
+    .unwrap();
+    let (_, body, _) = call(&router, "GET", "/api/v1/plugins", Some(&admin), None).await;
+    assert_eq!(body, json!([]));
+}

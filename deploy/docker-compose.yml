@@ -19,6 +19,14 @@ x-plugin: &plugin
       max-size: "5m"
       max-file: "2"
 
+x-scanner: &scanner
+  <<: *hardened
+  image: ghcr.io/mizrael/casona-scanner
+  restart: unless-stopped
+  user: "1001:1001"
+  cgroup: private
+  pids_limit: 64
+
 services:
   core:
     <<: *hardened
@@ -36,6 +44,7 @@ services:
     volumes:
       - core-data:/data
       - ./secrets/voice:/run/casona:ro
+      - installer:/run/installer:ro
     labels:
       casona.whisper-revision: "${CASONA_WHISPER_REVISION:-}"
     environment:
@@ -184,6 +193,50 @@ services:
     networks: [bus]
     depends_on: [mosquitto]
 
+  installer:
+    <<: *hardened
+    image: ghcr.io/mizrael/casona-installer
+    pull_policy: build
+    build:
+      context: images/installer
+      labels: *image-source
+    restart: unless-stopped
+    network_mode: none
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+    user: "${CASONA_INSTALLER_USER:-65534:65534}"
+    environment:
+      CASONA_DIR: ${CASONA_DIR:-/casona}
+    volumes:
+      - ${CASONA_DOCKER_SOCK:-/dev/null}:/var/run/docker.sock
+      - ${CASONA_DIR:-.}:${CASONA_DIR:-/casona}:ro
+      - ${CASONA_DIR:-.}/secrets:${CASONA_DIR:-/casona}/secrets
+      - ${CASONA_DIR:-.}/integrations:${CASONA_DIR:-/casona}/integrations
+      - installer:/run/installer
+    working_dir: ${CASONA_DIR:-/casona}
+
+  scanner:
+    <<: *scanner
+    pull_policy: build
+    build:
+      context: images/scanner
+      labels: *image-source
+    command: [sleep, infinity]
+    network_mode: none
+    cpus: 1
+    mem_limit: 1g
+    volumes: [scanner-db:/db:ro, scanner-work:/work]
+
+  scanner-db:
+    <<: *scanner
+    pull_policy: never
+    command: [casona-scan, refresh-loop]
+    cpus: 0.5
+    mem_limit: 512m
+    volumes: [scanner-db:/db]
+    networks: [scan]
+
 secrets:
   master_key:
     file: ./secrets/master_key
@@ -207,7 +260,11 @@ secrets:
 volumes:
   core-data: {}
   mosquitto-data: {}
+  installer: {}
+  scanner-db: {}
+  scanner-work: {}
 
 networks:
   bus: {}
   video: {}
+  scan: {}

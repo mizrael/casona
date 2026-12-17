@@ -596,6 +596,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plugins/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/install/{flow}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_flow"];
+        put?: never;
+        post: operations["confirm"];
+        delete: operations["cancel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/install/{flow}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/installer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["installer_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins/{id}": {
         parameters: {
             query?: never;
@@ -606,7 +670,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["uninstall"];
         options?: never;
         head?: never;
         patch: operations["patch_plugin"];
@@ -622,6 +686,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["start_setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/{id}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["check_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plugins/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["usage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -893,6 +989,9 @@ export interface components {
             core_version: string;
             last_export?: components["schemas"]["LastExport"] | null;
         };
+        ConfirmRequest: {
+            trust?: boolean;
+        };
         Counts: {
             automations: number;
             connections: number;
@@ -910,6 +1009,12 @@ export interface components {
             name: string;
             widgets: components["schemas"]["Widget"][];
         };
+        Database: {
+            built?: string | null;
+            state: components["schemas"]["DatabaseState"];
+        };
+        /** @enum {string} */
+        DatabaseState: "fresh" | "stale" | "missing";
         Device: {
             always_on: boolean;
             available: boolean;
@@ -1000,12 +1105,56 @@ export interface components {
         ExportRequest: {
             passphrase: string;
         };
+        Finding: {
+            fixed_in?: string | null;
+            id: string;
+            package: string;
+            severity: components["schemas"]["Severity"];
+            url?: string | null;
+            version: string;
+        };
         Fire: {
             data?: Record<string, unknown>;
             type: string;
         };
         FirstRunStatus: {
             fresh: boolean;
+        };
+        /** @enum {string} */
+        FlowKind: "install" | "update" | "uninstall";
+        FlowStatus: {
+            /** @enum {string} */
+            status: "confirm";
+        } | {
+            /** @enum {string} */
+            status: "preparing";
+        } | {
+            scan: components["schemas"]["Scan"];
+            /** @enum {string} */
+            status: "findings";
+        } | {
+            /** @enum {string} */
+            status: "installing";
+        } | {
+            /** @enum {string} */
+            status: "removing";
+        } | {
+            /** @enum {string} */
+            status: "done";
+        } | {
+            code: string;
+            /** @enum {string} */
+            status: "failed";
+        };
+        FlowView: components["schemas"]["FlowStatus"] & {
+            author?: string | null;
+            current_digest?: string | null;
+            digest?: string | null;
+            flow: string;
+            id: string;
+            image?: string | null;
+            kind: components["schemas"]["FlowKind"];
+            source?: string | null;
         };
         FoundItem: {
             address: string;
@@ -1036,6 +1185,17 @@ export interface components {
             /** Format: int64 */
             created: number;
             version: string;
+        };
+        InstallRequest: {
+            url: string;
+        };
+        Installed: {
+            digest: string;
+            id: string;
+        };
+        InstallerState: {
+            installed: components["schemas"]["Installed"][];
+            scanner?: components["schemas"]["Database"] | null;
         };
         /** @enum {string} */
         Kind: "sensor" | "binary" | "switch" | "dimmer" | "thermostat" | "camera" | "button" | "media_player";
@@ -1151,6 +1311,10 @@ export interface components {
             /** Format: int64 */
             used_bytes?: number | null;
         };
+        Named: {
+            id: string;
+            name: string;
+        };
         NewAdmin: {
             name: string;
             password: string;
@@ -1245,6 +1409,27 @@ export interface components {
             icon?: components["schemas"]["RoomIcon"] | null;
             name?: string | null;
         };
+        Scan: {
+            /** Format: int32 */
+            critical: number;
+            db?: components["schemas"]["Database"] | null;
+            /** Format: int32 */
+            fixable: number;
+            /** Format: int32 */
+            high: number;
+            /** Format: int32 */
+            low: number;
+            /** Format: int32 */
+            medium: number;
+            /** @enum {string} */
+            result: "scanned";
+            top: components["schemas"]["Finding"][];
+        } | {
+            db?: components["schemas"]["Database"] | null;
+            reason: string;
+            /** @enum {string} */
+            result: "not_scanned";
+        };
         ServiceMetrics: {
             /** Format: int64 */
             age_ms?: number | null;
@@ -1271,6 +1456,8 @@ export interface components {
             /** @enum {string} */
             type: "done";
         };
+        /** @enum {string} */
+        Severity: "critical" | "high" | "medium" | "low";
         Sources: {
             device?: string | null;
             entities?: string[];
@@ -1306,6 +1493,12 @@ export interface components {
         };
         TypedCommand: {
             text: string;
+        };
+        Usage: {
+            automations: components["schemas"]["Named"][];
+            dashboards: components["schemas"]["Named"][];
+            devices: number;
+            entries: number;
         };
         User: {
             /** Format: int64 */
@@ -2893,6 +3086,239 @@ export interface operations {
             };
         };
     };
+    start_install: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    installer_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallerState"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    uninstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     patch_plugin: {
         parameters: {
             query?: never;
@@ -2997,6 +3423,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    check_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description null when there is no update */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"] | null;
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
             };
         };
     };

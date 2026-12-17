@@ -77,6 +77,8 @@ struct MqttArgs {
     mqtt_password_file: PathBuf,
     #[arg(long, env = "CASONA_MASTER_KEY_FILE", default_value = "/run/secrets/master_key")]
     master_key_file: PathBuf,
+    #[arg(long, env = "CASONA_INSTALLER_SOCKET", default_value = "/run/installer/sock")]
+    installer_socket: PathBuf,
     #[arg(long, env = "CASONA_GO2RTC")]
     go2rtc: Option<String>,
     #[arg(
@@ -233,6 +235,7 @@ async fn serve(
             .await?;
             let found = Found::spawn(pool.clone(), hub.clone(), plugins.clone(), found_rx);
             AppState::new(pool.clone(), hub, automations, logs)
+                .with_installer(casona::installer::Installer::new(mqtt.installer_socket.clone()))
                 .with_plugins(plugins, entries)
                 .with_found(found)
                 .with_cameras(cameras)
@@ -251,6 +254,9 @@ async fn serve(
         tracing::warn!("no users yet; run casona setup-code to finish setup");
     }
     api::devices::load_labels(&pool, &state.hub).await?;
+    if let Some(installer) = state.installer.clone() {
+        casona::installer::spawn_watch(installer, state.logs.clone());
+    }
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());
     engine::spawn(
         dispatcher_rx,

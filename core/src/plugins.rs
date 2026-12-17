@@ -58,6 +58,7 @@ pub struct Outgoing {
     pub correlation: Option<String>,
     pub response_topic: Option<String>,
     pub expiry: Option<u32>,
+    pub retain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +143,7 @@ pub enum Input {
     Online(oneshot::Sender<Vec<String>>),
     Expired(String),
     Retry(String),
+    Forget(String),
     Shutdown,
 }
 
@@ -273,6 +275,10 @@ impl Plugins {
 
     pub async fn entry_removed(&self, id: String) {
         let _ = self.tx.send(Input::EntryRemoved(id)).await;
+    }
+
+    pub async fn forget(&self, plugin: String) {
+        let _ = self.tx.send(Input::Forget(plugin)).await;
     }
 
     pub async fn stop_all(&self) -> bool {
@@ -523,6 +529,7 @@ impl Actor {
                 let _ = reply.send(online);
             }
             Input::Expired(id) => self.expired(id).await,
+            Input::Forget(plugin) => self.forget(&plugin).await,
             Input::Retry(entry) => {
                 let retry = self
                     .entries
@@ -576,6 +583,7 @@ impl Actor {
                     correlation,
                     response_topic: None,
                     expiry: None,
+                    retain: false,
                 })
                 .is_err()
         {
@@ -608,6 +616,7 @@ impl Actor {
                     correlation: Some(id.clone()),
                     response_topic: Some(format!("hub/plugins/{plugin}/reply/{id}")),
                     expiry: Some(timeout.as_secs() as u32),
+                    retain: false,
                 })
                 .is_err()
         {
@@ -899,6 +908,9 @@ impl Actor {
             return;
         }
         let plugin = plugin.to_owned();
+        if payload.is_empty() && matches!(suffix, "manifest" | "status") && !self.plugins.contains_key(&plugin) {
+            return;
+        }
         match suffix {
             "manifest" => self.manifest(&plugin, payload),
             "status" => self.status(&plugin, payload).await,
@@ -918,6 +930,29 @@ impl Actor {
                     self.reply(&plugin, id, payload).await;
                 }
             }
+        }
+    }
+
+    async fn forget(&mut self, plugin: &str) {
+        for topic in ["manifest", "status"] {
+            let cleared = Outgoing {
+                topic: format!("hub/plugins/{plugin}/{topic}"),
+                payload: Vec::new(),
+                correlation: None,
+                response_topic: None,
+                expiry: None,
+                retain: true,
+            };
+            if self.out.try_send(cleared).is_err() {
+                tracing::warn!(plugin, "clearing retained plugin topics failed");
+            }
+        }
+        self.plugins.remove(plugin);
+        self.statuses.remove(plugin);
+        self.hub.metrics.status(plugin, false);
+        self.logs.set_version(plugin, None);
+        if self.disabled.remove(plugin) {
+            let _ = self.hub.send(Update::DisabledPlugins(self.disabled.clone())).await;
         }
     }
 

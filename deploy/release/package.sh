@@ -27,7 +27,7 @@ terms still apply. The Casona archive is not a complete source for the images.
 EOF
 printf '%s\n' "$version" > "$out/VERSION"
 IMAGES="$images" yq '
-  explode(.) | del(.x-hardened, .x-plugin) |
+  explode(.) | del(.x-hardened, .x-plugin, .x-scanner) |
   .name = "casona" |
   .services |= with_entries(
     .value.image = load(strenv(IMAGES))[.key] |
@@ -35,6 +35,6 @@ IMAGES="$images" yq '
     del(.value.build, .value.pull_policy)
   )
 ' deploy/docker-compose.yml > "$out/docker-compose.yml"
-yq -e '(.services | length == 9) and
-  ([.services[].image | select(tag == "!!str" and test("^ghcr.io/mizrael/casona-[a-z0-9-]+@sha256:[a-f0-9]{64}$"))] | length == 9)
+yq -e '(.services | length == 12) and
+  ([.services[].image | select(tag == "!!str" and test("^ghcr.io/mizrael/casona-[a-z0-9-]+@sha256:[a-f0-9]{64}$"))] | length == 12)
 ' "$out/docker-compose.yml" >/dev/null

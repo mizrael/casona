@@ -4,6 +4,20 @@ The integrations in [the list](README.md) come with Casona. Any other integratio
 
 Only install integrations you trust. Each one runs with CPU and memory limits but can reach your network and the internet.
 
+## Add it in the app
+
+1. Open **Integrations** and tap **+**.
+2. Paste the link to the integration's Compose file and tap **Next**.
+3. Check the source and image, turn on **I trust** *author*, and tap **Install**.
+4. Casona downloads the image and scans it for known vulnerabilities. If it finds any, or can't scan, it shows the list or the database date: tap **Install anyway** or **Cancel**. Each vulnerability links to its advisory.
+5. The integration's page opens. Add connections from there.
+
+When the author publishes a new version at the same link, an **Update** button appears on the integration's page (checked at most once a day). Updates are scanned too.
+
+To remove it, open the integration and tap **Uninstall**. The confirmation shows how many connections and devices go with it, and the dashboards and automations that use them. Dashboards and automations stay; their widgets and steps for those devices stop working.
+
+The **+** button shows only when Casona can reach Docker (Docker Desktop, or Linux with Docker; see the [deploy notes](../notes/deploy.md)). The commands below always work.
+
 ## Add it from a link
 
 The author gives you a link to a Compose file. In the install folder (`~/.local/share/casona` for a release install, `deploy/` for a source checkout):

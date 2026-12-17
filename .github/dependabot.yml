@@ -72,6 +72,8 @@ updates:
       - /plugins/examples/hello
       - /deploy/images/mosquitto
       - /deploy/images/go2rtc
+      - /deploy/images/installer
+      - /deploy/images/scanner
     schedule:
       interval: weekly
     ignore:

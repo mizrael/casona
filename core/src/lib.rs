@@ -14,6 +14,7 @@ pub mod entries;
 pub mod error;
 pub mod found;
 pub mod history;
+pub mod installer;
 pub mod logs;
 pub mod metric_history;
 pub mod metrics;
