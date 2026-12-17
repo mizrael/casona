@@ -26,7 +26,7 @@ secrets:
 ${C_TOP-}
 YAML
 }
-C_SERVICE='    cpus: 4' compose > "$tmp/ok.yml"
+C_SERVICE='    cpus: 0.5' compose > "$tmp/ok.yml"
 ./integration-check.sh "$tmp/ok.yml" > "$tmp/ok.json"
 docker compose -f docker-compose.yml -f "$tmp/ok.json" --profile demo config --format json |
   jq -e --arg image "$image" '.services.demo |
@@ -53,25 +53,31 @@ check "device" "key:devices" C_SERVICE='    devices: [/dev/mem]'
 check "host network" "key:network_mode" C_SERVICE='    network_mode: host'
 check "ports" "key:ports" C_SERVICE='    ports: ["80:80"]'
 check "build" "key:build" C_SERVICE='    build: .'
-check "env file" "key:env_file" C_SERVICE='    env_file: /etc/environment'
 check "container name" "key:container_name" C_SERVICE='    container_name: mosquitto'
 check "hostname" "key:hostname" C_SERVICE='    hostname: mosquitto'
 check "extra hosts" "key:extra_hosts" C_SERVICE='    extra_hosts: ["mosquitto:10.0.0.1"]'
 check "labels" "key:labels" C_SERVICE='    labels: [a=b]'
 check "extra service" "services" C_SERVICE=$'  mosquitto:\n    image: busybox'
-check "alias" "networks" C_NETWORKS='{bus: {aliases: [mosquitto]}}'
-check "second network" "networks" C_NETWORKS='[bus, video]'
-check "other dependency" "depends-on" C_DEPENDS='[core]'
-check "other secret" "secrets" C_SECRETS='[master_key]'
+check "alias" "value:networks" C_NETWORKS='{bus: {aliases: [mosquitto]}}'
+check "second network" "value:networks" C_NETWORKS='[bus, video]'
+check "other dependency" "value:depends_on" C_DEPENDS='[core]'
+check "other secret" "value:secrets" C_SECRETS='[master_key]'
 check "host variable" "variable" C_ENVIRONMENT="{HOME: \"\${HOME}\"}"
 check "passthrough env" "environment" C_ENVIRONMENT='[HOME]'
 check "escaped key" "escape" C_SERVICE='    "exte\x6eds": {file: other.yml, service: other}'
 check "tag" "tag" C_SERVICE='    !!binary ZXh0ZW5kcw==: {file: other.yml, service: other}'
 check "non-ascii" "not-ascii" C_ENVIRONMENT=$'{A: "\xe2\x80\x8b"}'
 check "unpinned image" "image" C_IMAGE=ghcr.io/example/demo:latest
-check "root user" "user" C_USER='    user: "0:0"'
-check "no user" "user" C_USER=''
-check "profile mismatch" "profiles" C_PROFILES='[other]'
+check "root user" "value:user" C_USER='    user: "0:0"'
+check "weaker limit" "value:cpus" C_SERVICE='    cpus: 4'
+check "command" "key:command" C_SERVICE='    command: [sh]'
+check "anchor" "alias" C_TOP=$'x-a: &a\n  read_only: true'
+check "duplicate key" "invalid" C_SERVICE='    image: busybox'
+check "project name" "top-level:name" C_TOP='name: casona'
+check "extension" "top-level:x-meta" C_TOP='x-meta: {}'
+check "env file" "include" C_SERVICE='    env_file: other.env'
+check "large environment" "environment" C_ENVIRONMENT="{A: $(printf 'a%.0s' {1..4100})}"
+check "profile mismatch" "value:profiles" C_PROFILES='[other]'
 check "secret path" "secret-file" C_SECRET_FILE=./secrets/master_key
 check "extra secret" "secrets" C_TOP=$'  master_key:\n    file: ./secrets/master_key'
 check "network redefined" "top-level:networks" C_TOP=$'networks:\n  bus:\n    external: true'
@@ -87,6 +93,9 @@ if ./integration.sh check "$tmp/case.yml" 2>"$tmp/err"; then
 fi
 grep -Fxq error=built-in "$tmp/err"
 ./integration.sh check "$tmp/ok.yml" | grep -Fxq "id=demo image=$image"
+./integration.sh render "$tmp/ok.yml" | cmp -s - "$tmp/ok.json"
+sed '/user:/d; /read_only:/d; /cap_drop:/d' "$tmp/ok.yml" > "$tmp/case.yml"
+./integration-check.sh "$tmp/case.yml" | cmp -s - "$tmp/ok.json"
 if ./integration.sh add http://example.invalid/compose.yml 2>"$tmp/err"; then
   echo "Accepted an http URL" >&2
   exit 1

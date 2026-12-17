@@ -123,14 +123,14 @@ secrets:
     file: ./secrets/mqtt_hello_password
 ```
 
-`./integration.sh check <file>` runs the same check and prints `id=… image=…` or `error=<code>`. The file must be plain ASCII and have:
+`./integration.sh check <file>` runs the same check and prints `id=… image=…` or `error=<code>`. Casona never runs your file: it generates its own from your service id, image and environment.
 
-- exactly one service, named after its profile, with the plugin id (not a built-in or reserved one such as `core` or `assistant`);
-- the image pinned by digest;
-- a numeric, non-root `user`;
-- only the `bus` network, the `mqtt_<id>_password` secret and `depends_on: [mosquitto]`.
+- One service, named after its profile and the plugin id (not built in or reserved, such as `core` or `assistant`).
+- The image pinned by digest; `environment` as a map of up to 32 plain values.
+- Other keys only with the values above, or the `x-plugin` limits in `deploy/docker-compose.yml`. Anything else is refused, for example `command`, volumes, ports, `privileged`, `network_mode`, `container_name`, `hostname`, aliases, `include` and `extends`.
+- Plain ASCII, without `$`, `\`, `!`, `&` or `*`: no variables, escapes, tags, anchors or aliases.
 
-Only `environment` (a map) and `command` are yours to set, with plain values: `$`, `\` and `!` are refused. Casona applies its own read-only, no-capabilities, CPU, memory and log limits, ignoring yours. Anything else is refused, for example volumes, ports, devices, `privileged`, `cap_add`, `network_mode`, `container_name`, `hostname`, network aliases, `include` and `extends`. For each new version, update the digest; users upgrade by running `add` with the link again.
+For each new version, update the digest; users upgrade by running `add` with the link again.
 
 ## Test it
 
