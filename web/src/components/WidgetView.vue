@@ -11,7 +11,7 @@ import { t } from '../i18n'
 import { current, deviceEntities, formatState, isOn, number, shortUnit, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
-import { deviceSummary, resolve, widgetIcon, widgetTitle } from '../widgets'
+import { alwaysOnCamera, deviceSummary, resolve, widgetIcon, widgetTitle } from '../widgets'
 import CameraView from './CameraView.vue'
 import ChartBody from './ChartBody.vue'
 import Dimmer from './Dimmer.vue'
@@ -52,7 +52,7 @@ const rows = computed(() => {
       const id = device.id
       const list = byDevice.get(id) ?? []
       const first = deviceEntities(id, list)[0]
-      return [id, { icon: deviceIcon(device, first), summary: deviceSummary(id, list) }]
+      return [id, { icon: deviceIcon(device, first), summary: deviceSummary(id, list), camera: alwaysOnCamera(device, list) }]
     }),
   )
 })
@@ -119,15 +119,18 @@ async function run(name: string) {
         </RouterLink>
       </template>
       <template v-else>
-        <RouterLink v-for="d in r.devices" :key="d.id" :class="['row', { 'off-line': d.enabled && !d.available, off: !d.enabled }]" :to="{ name: 'device', params: { id: d.id } }">
-          <span :class="['ico', { heat: rows.get(d.id)?.icon === 'flame' }]"><Icon :name="rows.get(d.id)?.icon ?? 'cpu'" /></span>
-          <span class="name">{{ d.name }}</span>
-          <StatusDot v-if="!d.enabled" health="off" />
-          <span v-else class="val">
-            <span v-if="rows.get(d.id)?.summary.pill" :class="['pill', rows.get(d.id)?.summary.pill?.on ? 'hot' : 'ok']">{{ rows.get(d.id)?.summary.pill?.text }}</span>
-            {{ rows.get(d.id)?.summary.main }} <small>{{ rows.get(d.id)?.summary.small }}</small>
-          </span>
-        </RouterLink>
+        <template v-for="d in r.devices" :key="d.id">
+          <RouterLink :class="['row', { 'off-line': d.enabled && !d.available, off: !d.enabled }]" :to="{ name: 'device', params: { id: d.id } }">
+            <span :class="['ico', { heat: rows.get(d.id)?.icon === 'flame' }]"><Icon :name="rows.get(d.id)?.icon ?? 'cpu'" /></span>
+            <span class="name">{{ d.name }}</span>
+            <StatusDot v-if="!d.enabled" health="off" />
+            <span v-else class="val">
+              <span v-if="rows.get(d.id)?.summary.pill" :class="['pill', rows.get(d.id)?.summary.pill?.on ? 'hot' : 'ok']">{{ rows.get(d.id)?.summary.pill?.text }}</span>
+              {{ rows.get(d.id)?.summary.main }} <small>{{ rows.get(d.id)?.summary.small }}</small>
+            </span>
+          </RouterLink>
+          <CameraView v-if="rows.get(d.id)?.camera && !preview" :entity="rows.get(d.id)!.camera!" />
+        </template>
       </template>
     </template>
   </section>

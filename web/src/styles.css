@@ -351,6 +351,7 @@ nav.tabs .sub { display: none; }
 .w .stepper button { width: 56px; height: 56px; }
 .w .stepper output { font-size: 34px; min-width: 96px; }
 .w .live { border-radius: 16px; }
+.w .row + .live { margin: 4px 6px 8px; }
 .chart .l2 { stroke: var(--cool); }
 .legend { display: flex; gap: 8px; margin-bottom: 8px; }
 .legend .pill:first-child { color: var(--accent-ink); background: var(--accent-soft); }

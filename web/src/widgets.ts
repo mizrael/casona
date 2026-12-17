@@ -95,6 +95,12 @@ export function deviceSummary(device: string, entities: Iterable<Entity>): Summa
   return { main: sensors[0] ? formatState(sensors[0]) : '', small: sensors[1] ? formatState(sensors[1]) : '' }
 }
 
+export function alwaysOnCamera(device: Device, entities: Iterable<Entity>): string | undefined {
+  if (!device.enabled || !device.always_on) return undefined
+  for (const e of entities) if (e.device === device.id && e.kind === 'camera') return e.id
+  return undefined
+}
+
 export function defaultHome(rooms: Room[], devices: Iterable<Device>): Widget[] {
   const used = new Set<number>()
   let loose = false

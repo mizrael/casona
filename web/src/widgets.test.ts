@@ -4,7 +4,7 @@ import { deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from './
 import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
-import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
+import { LOOSE, alwaysOnCamera, candidates, defaultHome, deviceSummary, resolve } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
 const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true, always_on: false })
@@ -70,6 +70,15 @@ describe('camera live view', () => {
     expect(devicePatch(original, draft)).toEqual({})
     draft.always_on = true
     expect(devicePatch(original, draft)).toEqual({ always_on: true })
+  })
+
+  it('shows the stream in room groups only for enabled always-on cameras', () => {
+    const cam = entity('c', 'cam', 'camera', null)
+    const list = [entity('c', 'privacy', 'switch', false), cam]
+    expect(alwaysOnCamera(device('c', 1), list)).toBeUndefined()
+    expect(alwaysOnCamera({ ...device('c', 1), always_on: true }, list)).toBe(cam.id)
+    expect(alwaysOnCamera({ ...device('c', 1), always_on: true, enabled: false }, list)).toBeUndefined()
+    expect(alwaysOnCamera({ ...device('a', 1), always_on: true }, list)).toBeUndefined()
   })
 
   it('knows a camera runs on battery only from a battery reading or a Tapo battery model', () => {
