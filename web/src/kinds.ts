@@ -113,7 +113,7 @@ export function formatState(e: Entity): string {
   }
 }
 
-export const PRIMARY: Kind[] = ['thermostat', 'dimmer', 'switch', 'camera', 'button', 'media_player']
+export const PRIMARY: Kind[] = ['camera', 'thermostat', 'dimmer', 'switch', 'button', 'media_player']
 
 function rank(e: Entity): number {
   const i = PRIMARY.indexOf(e.kind)
