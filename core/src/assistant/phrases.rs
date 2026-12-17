@@ -193,7 +193,7 @@ fn targets<'a>(
             Intent::Setpoint(_) => e.kind == Kind::Thermostat,
             Intent::Press => e.kind == Kind::Button,
         };
-        if !supported {
+        if !supported || snapshot.devices.get(&e.device).is_some_and(|d| !d.enabled) {
             continue;
         }
         if player {
@@ -317,6 +317,7 @@ mod tests {
                     manufacturer: None,
                     parent: None,
                     available: true,
+                    enabled: true,
                 },
             );
             snapshot.entities.insert(

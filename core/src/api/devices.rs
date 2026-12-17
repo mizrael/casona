@@ -8,8 +8,9 @@ use utoipa_axum::routes;
 
 use crate::app::AppState;
 use crate::auth::{Admin, AuthUser};
-use crate::contract::Reply;
+use crate::contract::{LogLevel, Reply};
 use crate::error::{ApiError, ApiResult};
+use crate::logs::Log;
 use crate::model::{Device, DeviceIcon, DisplayType, Entity, Label};
 use crate::state::{Hub, Update};
 
@@ -51,6 +52,7 @@ pub struct DevicePatch {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<DeviceIcon>)]
     pub icon: Option<Option<DeviceIcon>>,
+    pub enabled: Option<bool>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
@@ -72,9 +74,9 @@ pub(crate) fn required(value: &str, what: &str, max: usize) -> ApiResult<String>
 }
 
 #[utoipa::path(patch, path = "/devices/{id}", tag = "devices", request_body = DevicePatch,
-    responses((status = 200, body = Device, description = "Null clears room, display_type or icon"), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 200, body = Device, description = "Null clears room, display_type or icon; `enabled` turns the device off or on"), (status = 400), (status = 403), (status = 404)))]
 async fn patch_device(
-    _: Admin,
+    admin: Admin,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(patch): Json<DevicePatch>,
@@ -84,14 +86,15 @@ async fn patch_device(
         .hub
         .read(|s| s.devices.get(&id).cloned())
         .ok_or(ApiError::NotFound)?;
-    let mut label = sqlx::query_as::<_, Label>("SELECT name, room, display_type, icon FROM device_labels WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.pool)
-        .await?
-        .unwrap_or(Label {
-            room: device.room,
-            ..Label::default()
-        });
+    let mut label =
+        sqlx::query_as::<_, Label>("SELECT name, room, display_type, icon, enabled FROM device_labels WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?
+            .unwrap_or(Label {
+                room: device.room,
+                ..Label::default()
+            });
     if let Some(name) = &patch.name {
         label.name = Some(required(name, "name", MAX_LABEL)?);
     }
@@ -113,25 +116,60 @@ async fn patch_device(
     if let Some(icon) = patch.icon {
         label.icon = icon;
     }
+    let toggled = patch.enabled.filter(|e| *e != label.enabled);
+    if let Some(enabled) = toggled {
+        label.enabled = enabled;
+    }
     label.apply(&mut device);
     sqlx::query(
-        "INSERT INTO device_labels (id, name, room, display_type, icon) VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO device_labels (id, name, room, display_type, icon, enabled) VALUES (?, ?, ?, ?, ?, ?) \
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room, \
-         display_type = excluded.display_type, icon = excluded.icon",
+         display_type = excluded.display_type, icon = excluded.icon, enabled = excluded.enabled",
     )
     .bind(&id)
     .bind(&label.name)
     .bind(label.room)
     .bind(label.display_type)
     .bind(label.icon)
+    .bind(label.enabled)
     .execute(&state.pool)
     .await?;
-    state.hub.send(Update::Label { device: id, label }).await?;
-    Ok(Json(device))
+    state
+        .hub
+        .send(Update::Label {
+            device: id.clone(),
+            label,
+        })
+        .await?;
+    state.hub.sync().await;
+    if let Some(enabled) = toggled {
+        let action = if enabled { "Turned on" } else { "Turned off" };
+        state.logs.write(
+            Log::new(
+                &device.plugin,
+                LogLevel::Info,
+                format!("{action} · {}", admin.0.user.name),
+            )
+            .entry(Some(&device.entry))
+            .device(&device.id, &device.name),
+        );
+        if enabled {
+            if let Some((plugins, _)) = &state.plugins {
+                plugins.refresh(device.entry.clone()).await;
+            }
+        } else if let Some(cameras) = &state.cameras {
+            cameras.kick();
+        }
+    }
+    state
+        .hub
+        .read(|s| s.devices.get(&id).cloned())
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
-    let rows = sqlx::query("SELECT id, name, room, display_type, icon FROM device_labels")
+    let rows = sqlx::query("SELECT id, name, room, display_type, icon, enabled FROM device_labels")
         .fetch_all(pool)
         .await?;
     let labels = rows
@@ -158,6 +196,7 @@ async fn get_entity(_: AuthUser, State(state): State<AppState>, Path(id): Path<S
 #[utoipa::path(post, path = "/entities/{id}/commands/{name}", tag = "entities",
     request_body(content = Object, description = "Command data"),
     responses((status = 200, description = "The plugin ran the command"), (status = 400), (status = 404),
+        (status = 409, description = "The device or its integration is turned off"),
         (status = 422, description = "The plugin rejected the command"),
         (status = 503, description = "The plugin is not ready"),
         (status = 504, description = "No reply in time; outcome unknown")))]

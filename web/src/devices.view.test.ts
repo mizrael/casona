@@ -25,7 +25,7 @@ it('shows connecting, then not connected once the live socket drops', async () =
   expect(html).not.toContain('Connecting…')
   setLang('it')
   expect(await screen()).toContain('Non connesso')
-  live.devices.set('d', { id: 'd', plugin: 'p', entry: 'e', key: 'k', name: 'Node', room: null, available: true })
+  live.devices.set('d', { id: 'd', plugin: 'p', entry: 'e', key: 'k', name: 'Node', room: null, available: true, enabled: true })
   setLang('en')
   expect(await screen()).toMatch(/Not connected[\s\S]*Node/)
 })

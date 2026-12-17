@@ -752,6 +752,7 @@ mod tests {
             manufacturer: None,
             parent: None,
             available: true,
+            enabled: true,
         };
         let down = Device {
             available: false,

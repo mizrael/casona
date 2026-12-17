@@ -8,7 +8,7 @@ use tokio::task::AbortHandle;
 use super::model::{Automation, Step, Trigger, data_matches};
 use crate::contract::Reply;
 use crate::model::{MAX_DEPTH, STATE_CHANGED, new_event, now_ms};
-use crate::plugins::Plugins;
+use crate::plugins::{Plugins, RequestError};
 use crate::state::{Envelope, Hub, Subscriber, Update};
 
 const RUN_BURST: f64 = 256.0;
@@ -262,6 +262,9 @@ impl Run {
                             return;
                         }
                         Ok(_) => return,
+                        Err(RequestError::Disabled) => {
+                            tracing::debug!(automation = %a.id, entity, name, "device turned off, step skipped");
+                        }
                         Err(e) => {
                             tracing::warn!(automation = %a.id, entity, name, error = ?e, "command failed, run stopped");
                             return;
@@ -446,6 +449,7 @@ mod tests {
             manufacturer: None,
             parent: None,
             available: true,
+            enabled: true,
         };
         let entity = Entity {
             id: "d.t".into(),

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use aes_gcm::Aes256Gcm;
@@ -148,6 +149,23 @@ impl Entries {
                 created_at,
             })
             .collect())
+    }
+
+    pub async fn disabled_plugins(&self) -> anyhow::Result<HashSet<String>> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT plugin FROM disabled_plugins")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    pub async fn set_plugin_enabled(&self, plugin: &str, enabled: bool) -> anyhow::Result<()> {
+        let sql = if enabled {
+            "DELETE FROM disabled_plugins WHERE plugin = ?"
+        } else {
+            "INSERT OR IGNORE INTO disabled_plugins (plugin) VALUES (?)"
+        };
+        sqlx::query(sql).bind(plugin).execute(&self.pool).await?;
+        Ok(())
     }
 
     pub async fn data(&self, id: &str) -> anyhow::Result<Value> {

@@ -64,6 +64,8 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - Plugin ids `core`, `state`, `device`, `command`, `plugin`, `user`, `discovery`, `assistant` are reserved so plugins can't impersonate core events or logs.
 - Set `risky: true` on an entity to require confirmation of spoken or typed assistant actions (e.g. the Tapo hub siren). No plugin-specific phrases.
 - Mosquitto `use_username_as_clientid` stops one account evicting another's session.
+- Turning an integration off (`disabled_plugins` table, loaded at startup) sends `stop` to each entry and never starts them; messages for its entries are dropped and re-`stop`ped like unknown ones, setup is refused and its flows dropped, `online()` hides it from Found. The container keeps running: core has no Docker access (the socket is root on the host).
+- Device off is core-only (no contract change): the hub drops its state, `event` checks the snapshot, commands get `RequestError::Disabled` (API 409, automation step skipped, assistant skips it as a target). Turning it on restarts its entry once (skipped while a start is pending) because SDKs suppress repeated equal states.
 - Every retained `online` restarts the plugin's entries; `offline`, an empty status or losing the broker marks them down.
 - A command's request id is its `command.sent` event id; `state` carrying it gets that id as `cause` for 60 s.
 - Core replies to `entry/update` on `hub/plugins/<topic plugin>/reply/<id>`, never on the request's response topic.

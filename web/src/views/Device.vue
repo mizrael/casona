@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { Entity } from '../api/client'
+import { api, type Entity, type PluginInfo } from '../api/client'
 import EntityMain from '../components/EntityMain.vue'
 import Icon from '../components/Icon.vue'
+import Toggle from '../components/Toggle.vue'
 import { commandError } from '../commands'
 import { deviceIcon, displayType } from '../devices'
 import { clock, useHistory } from '../history'
@@ -12,6 +13,7 @@ import { PRIMARY, deviceEntities, formatState, tileIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { roomIcon, roomOf } from '../rooms'
+import { pluginTitle } from '../integrations'
 import { isAdmin } from '../session'
 import { usePageTitle } from '../title'
 
@@ -49,6 +51,22 @@ function pick(e: Entity) {
   router.replace({ query: { ...route.query, tile: e.key } })
 }
 
+const plugins = ref<PluginInfo[]>([])
+const plugin = computed(() => plugins.value.find((p) => p.id === device.value?.plugin))
+const pluginOff = computed(() => plugin.value?.enabled === false)
+const switching = ref(false)
+
+onMounted(async () => {
+  if (isAdmin()) plugins.value = (await api.GET('/plugins')).data ?? []
+})
+
+async function toggle() {
+  if (!device.value) return
+  switching.value = true
+  await api.PATCH('/devices/{id}', { params: { path: { id: id.value } }, body: { enabled: !device.value.enabled } })
+  switching.value = false
+}
+
 function back() {
   if (window.history.state?.back) router.back()
   else router.push('/')
@@ -63,12 +81,19 @@ function back() {
         <h1><Icon :name="deviceIcon(device, entities[0])" />{{ device.name }}</h1>
         <small class="where"><Icon v-if="room" :name="roomIcon(room)" />{{ room?.name ?? t('rooms.none') }}<template v-if="type"> · {{ type }}</template></small>
       </div>
+      <div v-if="device && isAdmin()" class="device-switch">
+        <RouterLink v-if="pluginOff" :class="['mono', device.plugin]" :to="{ name: 'integration', params: { id: device.plugin } }" :aria-label="pluginTitle(device.plugin)">
+          {{ pluginTitle(device.plugin).charAt(0) }}
+        </RouterLink>
+        <Toggle :on="device.enabled" :label="device.name" :disabled="pluginOff || switching" @toggle="toggle" />
+      </div>
       <RouterLink v-if="device && isAdmin()" class="edit-device" :to="{ name: 'device-edit', params: { id }, state: { fromDevice: true } }">
         <Icon name="edit" />{{ t('title.editDevice') }}
       </RouterLink>
     </header>
     <p class="error" role="alert">{{ commandError }}</p>
-    <template v-if="device && selected">
+    <section v-if="device && !device.enabled" class="card off-blank" role="img" :aria-label="t('common.off')"><Icon name="power" size="xl" /></section>
+    <template v-else-if="device && selected">
       <div v-if="entities.length > 1" class="reads" role="group" :aria-label="t('device.show')">
         <button
           v-for="e in entities"

@@ -1,5 +1,7 @@
 # State
 
+- `Device.enabled` is effective: its label's `enabled` and its plugin not in `disabled_plugins` (both held in the snapshot). An off device has unavailable entities with `null` state, and `set_state` for it is dropped in the owner task, so start buffers and late messages can't leak through. Toggles emit `device.changed`/`state.changed`; no new event type.
+- `Hub::sync` waits until earlier updates are applied; toggles use it so their `PATCH` answers after the hub changed.
 - Device id is the first 16 hex chars of SHA-256(`entry` \0 `key`): stable, no separator ambiguity, no `.` so entity ids stay `<device>.<key>`.
 - Revision bumps once per applied update that changed something; all events from one update share it. Discrete events (`user.*`) carry the current revision without bumping.
 - `device.changed` is emitted alongside `state.changed` so WS clients learn about added/removed devices without refetching.
