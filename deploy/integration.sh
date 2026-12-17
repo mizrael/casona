@@ -72,9 +72,10 @@ case "$action" in
     ./mqtt-user.sh "$id"
     if [ -n "$checked" ]; then
       mkdir -p integrations
-      cp "$file" "$copy.new"
+      staged=$(mktemp "integrations/.$id.XXXXXX")
+      cp "$file" "$staged"
       printf '%s\n' "$url" > "integrations/$id.url"
-      mv "$copy.new" "$copy"
+      mv "$staged" "$copy"
     fi
     docker compose -f docker-compose.yml kill -s HUP mosquitto
     compose up -d --no-deps "$id"
@@ -86,10 +87,9 @@ case "$action" in
     docker run --rm --pull never --network none -v "$PWD/mosquitto:/m" "$image" sh -ec '
       [ -e /m/passwd ] || exit 0
       grep -q "^$1:" /m/passwd || exit 0
+      trap "chown 1883:1883 /m/passwd; chmod 600 /m/passwd" EXIT
       chown root:root /m/passwd
-      mosquitto_passwd -D /m/passwd "$1"
-      chown 1883:1883 /m/passwd
-      chmod 600 /m/passwd' _ "$id"
+      mosquitto_passwd -D /m/passwd "$1"' _ "$id"
     docker compose -f docker-compose.yml kill -s HUP mosquitto
     rm -f "secrets/mqtt_${id}_password" "$copy" "integrations/$id.url"
     echo "$id removed"

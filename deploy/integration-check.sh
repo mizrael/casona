@@ -63,7 +63,7 @@ printf '%s\n' "$config" | jq '
         ($s.image | test("^[a-z0-9][A-Za-z0-9._/:-]*@sha256:[a-f0-9]{64}$")); "image")
     | ($s.environment // {}) as $environment
     | need($environment | type == "object" and length <= 32 and all(.[]; type == "string") and
-        all(keys[]; test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and
+        all(keys[]; test("^[A-Za-z_][A-Za-z0-9_]{0,127}$") and . != "PATH" and . != "DOCKER_CONFIG") and
         (to_entries | map(.key + .value) | add // "" | length) <= 4096; "environment")
     | need((.secrets // {}) | keys - [$secret] == []; "secrets")
     | need((.secrets[$secret] // {file: "./secrets/\($secret)"}) | .file == "./secrets/\($secret)" and

@@ -64,6 +64,7 @@ check "other dependency" "value:depends_on" C_DEPENDS='[core]'
 check "other secret" "value:secrets" C_SECRETS='[master_key]'
 check "host variable" "variable" C_ENVIRONMENT="{HOME: \"\${HOME}\"}"
 check "passthrough env" "environment" C_ENVIRONMENT='[HOME]'
+check "inherited env" "environment" C_ENVIRONMENT='{PATH: x}'
 check "escaped key" "escape" C_SERVICE='    "exte\x6eds": {file: other.yml, service: other}'
 check "tag" "tag" C_SERVICE='    !!binary ZXh0ZW5kcw==: {file: other.yml, service: other}'
 check "non-ascii" "not-ascii" C_ENVIRONMENT=$'{A: "\xe2\x80\x8b"}'
