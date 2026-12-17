@@ -4,8 +4,7 @@ Casona is free and open source. It runs on your own hardware, without mandatory 
 
 Casona is a self-hosted home automation hub. Once installed, dashboards, automations and [ESPHome](docs/integrations/esphome.md) device control work on your home network without internet access. Optional integrations such as [Mysa](docs/integrations/mysa.md) and [Resideo](docs/integrations/resideo.md) use vendor accounts and cloud services.
 
-<img src="docs/images/home.webp" alt="Casona home dashboard with rooms and devices" width="300">
-
+![Casona home dashboard with rooms and devices](docs/images/home.webp)
 ## Install
 
 On a **fresh host**, copy the single command from the latest [published release](https://github.com/mizrael/casona/releases) and run it. It checks the archive's SHA-256, pulls digest-pinned images from GHCR and prints the address, certificate fingerprint and setup code.

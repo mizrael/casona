@@ -1,7 +1,6 @@
 # Automations
 
-<img src="../images/automations.webp" alt="Automations list with two enabled automations" width="280">
-
+![Automations list with two enabled automations](../images/automations.webp)
 The **Automations** tab lists automations with a switch to turn each on or off. Tap **+** to add one in three steps:
 
 1. **When**: a reading goes above or below a value, something turns on or off, an event fires (for example a button press), or a time of day.

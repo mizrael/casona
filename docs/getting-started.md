@@ -24,8 +24,11 @@ Casona starts with its own certificate, so the browser warns you. Open the certi
 
 ## 3. Create admin or restore
 
-<img src="images/first-run.webp" alt="Welcome screen with Create admin and Restore from backup" width="260"> <img src="images/create-admin.webp" alt="Create admin form with setup code, name and password" width="260"> <img src="images/restore.webp" alt="Restore step 1: backup file, setup code and passphrase" width="260">
+![Welcome screen with Create admin and Restore from backup](images/first-run.webp)
 
+![Create admin form with setup code, name and password](images/create-admin.webp)
+
+![Restore step 1: backup file, setup code and passphrase](images/restore.webp)
 - **Create admin**: enter the setup code, a name and a password of at least 12 characters. Then sign in.
 - **Restore from backup**: pick a `.casona` [backup](settings/backup.md), enter the setup code and its passphrase, review what it contains and restore. Sign in with a restored account; no new admin needed.
 
@@ -33,14 +36,14 @@ The setup code works once. A restart makes a new one; rerun the install command 
 
 ## 4. Secure address (optional)
 
-<img src="images/secure-address.webp" alt="Secure address step 1: DuckDNS name and token" width="260">
-
+![Secure address step 1: DuckDNS name and token](images/secure-address.webp)
 Gives Casona a trusted `https://<name>.duckdns.org:8443` address, so phones and laptops open it without a warning. See [Secure address](settings/secure-address.md). **Skip for now** keeps the IP address; you can run it later from **Settings > System**.
 
 ## 5. First device
 
-<img src="images/first-device.webp" alt="Integrations with 2 found and Add manually" width="260"> <img src="images/found.webp" alt="Found devices with add and ignore buttons" width="260">
+![Integrations with 2 found and Add manually](images/first-device.webp)
 
+![Found devices with add and ignore buttons](images/found.webp)
 Casona lists devices it found on your network. Tap one and follow the wizard, or choose **Add manually** and pick an integration. Each [integration guide](integrations/README.md) says what to prepare.
 
 Docker Desktop on a Mac can't see LAN multicast, so nothing shows as found there. Add devices manually.

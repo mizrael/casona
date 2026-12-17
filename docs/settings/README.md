@@ -1,6 +1,6 @@
 # Settings
 
-<img src="../images/settings.webp" alt="Settings > System with Performance, Recognition, Secure address and Backup" width="280">
+![Settings, System tab with Performance, Recognition, Secure address and Backup](../images/settings.webp)
 
 **Settings** has **Users**, **API tokens**, **Rooms**, **Logs** and **System**. **System** holds:
 
