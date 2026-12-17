@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -239,8 +240,8 @@ async def test_battery_camera_streams_directly_with_the_cloud_password_hash(plug
 async def test_battery_camera_reports_its_battery_level(monkeypatch):
     levels = [57, RuntimeError("asleep")]
 
-    async def reader(data):
-        assert data["cloud_password"] == "right"
+    async def reader(host, password):
+        assert (host, password) == (DATA["host"], "right")
         level = levels.pop(0)
         if isinstance(level, Exception):
             raise level
@@ -253,7 +254,7 @@ async def test_battery_camera_reports_its_battery_level(monkeypatch):
     instance = TapoPlugin()
     instance.recorder = Recorder()
     Hub("tapo", instance, instance.recorder)
-    camera = plugin_module.BatteryCamera(instance.hub, "e1", data, reader)
+    camera = plugin_module.BatteryCamera(instance.hub, "e1", data, reader=reader)
     await camera.snapshot("s1")
     devices = instance.recorder.messages[0][1]
     assert [(e["key"], e.get("unit")) for e in devices["devices"][0]["entities"]] == [
@@ -270,6 +271,39 @@ async def test_battery_camera_reports_its_battery_level(monkeypatch):
     assert battery[:3] == [(None, False), (57, True), (None, False)]
     assert plugin_module.battery_percent({"device_info": {"basic_info": {"battery_percent": 101}}}) is None
     assert plugin_module.battery_percent({"device_info": {"basic_info": {"battery_percent": 80}}}) == 80
+
+
+async def test_battery_camera_borrows_the_matching_password_from_the_hub(plugin, monkeypatch):
+    reads = []
+
+    async def reader(host, password):
+        reads.append(password)
+        return 70
+
+    monkeypatch.setattr(plugin_module, "read_battery", reader)
+    monkeypatch.setattr(plugin_module, "PASSWORD_WAIT", 0)
+    monkeypatch.setattr(plugin_module, "BATTERY_POLL", 3600)
+    hub_config = {"credentials_hash": base64.b64encode(json.dumps({"un": "me", "pwd": "right"}).encode()).decode()}
+    hub = SimpleNamespace(data={"kind": "hub", "host": "10.0.0.9", "config": hub_config})
+    other = {"kind": "battery", "host": "10.0.0.7", "model": "C410", "hash": direct.password_hash("other")}
+    data = {"kind": "battery", "host": DATA["host"], "model": "C410", "hash": direct.password_hash("right")}
+    await plugin.start("cam", data, "s1")
+    await plugin.start("cam2", other, "s2")
+    assert [e["key"] for e in sent_devices(plugin, "cam")["entities"]] == ["camera"]
+    monkeypatch.setattr(plugin_module.tplink, "Link", SimpleNamespace)
+    plugin.cameras["hub"] = hub
+    for _ in range(50):
+        await asyncio.sleep(0)
+    assert reads == ["right"]
+    assert [e["key"] for e in sent_devices(plugin, "cam")["entities"]] == ["camera", "battery"]
+    assert "right" not in json.dumps(plugin.recorder.messages)
+    plugin.cameras.pop("hub")
+    await plugin.stop("cam")
+    await plugin.stop("cam2")
+
+
+def sent_devices(plugin, entry):
+    return [m for t, m in plugin.recorder.messages if t == "devices" and m["entry"] == entry][-1]["devices"][0]
 
 
 async def test_onvif_model_rejects_battery_camera_before_stream_check(plugin, monkeypatch):
