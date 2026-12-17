@@ -16,16 +16,17 @@ case "$action:$op" in prepare:add|prepare:upgrade|commit:|discard:) ;; *) usage 
 if [ -n "$receipt" ]; then
   printf '%s\n' "$receipt" | grep -Eqx '[a-f0-9]{32}' || fail not_prepared
 fi
-if [ -n "$file" ]; then
-  [ -f "$file" ] || fail invalid_file
-  file=$(cd "$(dirname "$file")" && pwd)/$(basename "$file")
-fi
-cd "$(dirname "$0")"
 umask 077
-receipts=integrations/.receipts
-mkdir -p "$receipts"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+if [ -n "$file" ]; then
+  [ -f "$file" ] || fail invalid_file
+  head -c 65537 "$file" > "$tmp/input.yml"
+  file=$tmp/input.yml
+fi
+cd "$(dirname "$0")"
+receipts=integrations/.receipts
+mkdir -p "$receipts"
 now=$(date +%s)
 built_ins=$(docker compose -f docker-compose.yml config --services)
 hash_of() { openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1; }
@@ -65,22 +66,26 @@ check() {
 case "$action" in
   prepare)
     check
-    pulled=true
-    if docker image inspect "$image" >/dev/null 2>&1; then pulled=false; fi
-    docker pull -q "$image" >/dev/null 2>&1 || fail pull_failed
+    hash=$(hash_of "$file")
+    pulled=false
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+      docker pull -q "$image" >/dev/null 2>&1 || fail pull_failed
+      pulled=true
+    fi
     image_id=$(docker image inspect --format '{{.Id}}' "$image")
     scan=$(./integration-scan.sh "$image_id")
     receipt=$(openssl rand -hex 16)
-    jq -n --arg op "$op" --arg id "$id" --arg hash "$(hash_of "$file")" --arg image "$image" \
-      --arg image_id "$image_id" --arg scan "$scan" --argjson created "$now" --argjson pulled "$pulled" \
+    jq -n --arg op "$op" --arg id "$id" --arg hash "$hash" --arg image "$image" \
+      --arg image_id "$image_id" --arg scan "$scan" --argjson created "$(date +%s)" --argjson pulled "$pulled" \
       '{$op, $id, $hash, $image, $image_id, $scan, $created, $pulled}' > "$receipts/$receipt.json"
     jq -nc --arg receipt "$receipt" --arg id "$id" --arg digest "${image#*@}" --arg scan "$scan" \
       '{$receipt, $id, $digest, $scan}'
     ;;
   commit)
-    [ -f "$receipts/$receipt.json" ] || fail not_prepared
-    cp "$receipts/$receipt.json" "$tmp/receipt.json"
-    rm -f "$receipts/$receipt.json"
+    claimed=$receipts/$receipt.claimed.$$
+    mv "$receipts/$receipt.json" "$claimed" 2>/dev/null || fail not_prepared
+    cp "$claimed" "$tmp/receipt.json"
+    rm -f "$claimed"
     r() { jq -r ".$1" "$tmp/receipt.json"; }
     op=$(r op)
     [ "$(r hash)" = "$(hash_of "$file")" ] && [ $((now - $(r created))) -le 600 ] || fail not_prepared

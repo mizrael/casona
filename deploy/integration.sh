@@ -100,7 +100,7 @@ if [ -n "$url" ]; then
     if .result == "scanned" then
       ([.critical, .high, .medium, .low, .fixable] | map(count)) as $n
       | if any($n[]; . == null) then "Not scanned: failed"
-        elif $n[0:4] | add == 0 then empty
+        elif $n | add == 0 then empty
         else "Critical \($n[0]), high \($n[1]), medium \($n[2]), low \($n[3]), fixable \($n[4])" +
           ([.top // [] | .[:5][] | objects | "\(.package | safe("^[A-Za-z0-9._+:~@/-]{1,64}$")) \(.version | safe("^[A-Za-z0-9._+:~@/-]{1,64}$"))"]
            | if length > 0 then ": " + join(", ") else "" end) +
@@ -113,7 +113,7 @@ if [ -n "$url" ]; then
       ((.db | objects | .built) // null | if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}") then ", database \(.[0:10])" else "" end)
     end) catch "Not scanned: failed"' "$tmp/prepared.json")
   if [ -n "$findings" ]; then
-    echo "$findings"
+    printf '%s\n' "$findings"
     if [ -t 0 ]; then
       ask "Install anyway?" || { ./installer-ops.sh discard "$receipt" >/dev/null; fail "Cancelled"; }
     elif [ -z "$accept" ]; then

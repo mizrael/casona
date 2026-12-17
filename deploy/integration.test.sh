@@ -132,4 +132,5 @@ scan "$(not_scanned failed)" STUB_EXIT=1
 scan "$(not_scanned failed)" STUB_OUT=garbage
 scan "$(not_scanned failed)" STUB_OUT='{"v":2,"result":"scanned"}'
 scan "$(not_scanned failed)" STUB_OUT="$(printf 'a%.0s' {1..5000})"
+scan "$(not_scanned failed)" STUB_OUT="$scanned"$'\n{"v":1,"result":"scanned"}'
 [ "$(PATH="$tmp/bin:$PATH" ./integration-scan.sh latest)" = "$(not_scanned failed)" ]
