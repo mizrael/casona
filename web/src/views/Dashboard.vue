@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type Widget } from '../api/client'
 import ConfirmButton from '../components/ConfirmButton.vue'
@@ -13,7 +13,7 @@ import { HOME, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { useMetrics } from '../metrics'
 import { isAdmin, logout } from '../session'
-import { MAX_WIDGETS, defaultHome } from '../widgets'
+import { MAX_WIDGETS, defaultHome, moved } from '../widgets'
 import { usePageTitle } from '../title'
 
 const route = useRoute()
@@ -41,23 +41,76 @@ function setEditing(on: boolean) {
   router.replace({ query: on ? { edit: '1' } : {} })
 }
 
-async function move(index: number, by: number) {
+async function save(before: Widget[]) {
   const d = dashboard.value
-  if (!d) return
-  const to = index + by
-  if (to < 0 || to >= d.widgets.length) return
-  const list = d.widgets.slice()
-  ;[list[index], list[to]] = [list[to], list[index]]
-  const before = d.widgets
-  d.widgets = list
+  if (!d || d.widgets.every((w, i) => w.id === before[i]?.id)) return
   const { response, error: e } = await api.PUT('/dashboards/{id}/order', {
     params: { path: { id: d.id } },
-    body: { ids: list.map((w) => w.id) },
+    body: { ids: d.widgets.map((w) => w.id) },
   })
   error.value = response.ok ? '' : errorText(e)
   if (!response.ok) d.widgets = before
   void loadLayout()
 }
+
+async function move(index: number, by: number) {
+  const d = dashboard.value
+  const to = index + by
+  if (!d || to < 0 || to >= d.widgets.length) return
+  const before = d.widgets
+  d.widgets = moved(before, index, to)
+  await save(before)
+}
+
+const DRAG_DISTANCE = 8
+const HOLD_MS = 300
+const dragging = ref<number | null>(null)
+let grabbed: { index: number; x: number; y: number; before: Widget[]; touch: boolean } | null = null
+let hold: ReturnType<typeof setTimeout> | undefined
+
+function block(e: TouchEvent) {
+  if (dragging.value !== null) e.preventDefault()
+}
+
+function release() {
+  clearTimeout(hold)
+  window.removeEventListener('touchmove', block)
+  grabbed = null
+  dragging.value = null
+}
+
+function grab(e: PointerEvent, index: number) {
+  const d = dashboard.value
+  if (!editing.value || !d || e.button !== 0 || (e.target as HTMLElement).closest('button, a')) return
+  const touch = e.pointerType !== 'mouse'
+  grabbed = { index, x: e.clientX, y: e.clientY, before: d.widgets, touch }
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  window.addEventListener('touchmove', block, { passive: false })
+  if (touch) hold = setTimeout(() => grabbed && (dragging.value = grabbed.index), HOLD_MS)
+}
+
+function drag(e: PointerEvent) {
+  const d = dashboard.value
+  if (!grabbed || !d) return
+  if (dragging.value === null) {
+    if (Math.hypot(e.clientX - grabbed.x, e.clientY - grabbed.y) < DRAG_DISTANCE) return
+    if (grabbed.touch) return release()
+    dragging.value = grabbed.index
+  }
+  const over = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-index]')
+  const to = over ? Number(over.dataset.index) : -1
+  if (to < 0 || to === dragging.value) return
+  d.widgets = moved(d.widgets, dragging.value, to)
+  dragging.value = to
+}
+
+async function drop() {
+  const before = dragging.value === null ? null : grabbed?.before
+  release()
+  if (before) await save(before)
+}
+
+onBeforeUnmount(release)
 
 async function remove(widget: Widget) {
   const d = dashboard.value
@@ -103,7 +156,18 @@ async function signOut() {
     <div v-if="!live.ready || !layout.loaded" class="empty" role="status" :aria-label="t('common.loading')"><Icon name="wifi" /></div>
     <div v-else-if="!dashboard" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
     <div v-else class="widgets">
-      <WidgetView v-for="(w, i) in widgets" :key="w.id" :widget="w" :metrics="w.metric ? snapshot : undefined">
+      <WidgetView
+        v-for="(w, i) in widgets"
+        :key="w.id"
+        :class="{ dragging: dragging === i }"
+        :widget="w"
+        :metrics="w.metric ? snapshot : undefined"
+        :data-index="editing ? i : undefined"
+        @pointerdown="grab($event, i)"
+        @pointermove="drag"
+        @pointerup="drop"
+        @pointercancel="release"
+      >
         <div v-if="editing" class="tools">
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveUp')" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveDown')" :disabled="i === widgets.length - 1" @click="move(i, 1)"><Icon name="down" /></button>

@@ -110,6 +110,13 @@ export function widgetCamera(device: Device | undefined, entities: Iterable<Enti
   return onBattery(device, list) ? { entity: camera.id, manual: true } : undefined
 }
 
+export function moved<T>(list: T[], from: number, to: number): T[] {
+  const out = list.slice()
+  const [item] = out.splice(from, 1)
+  out.splice(to, 0, item)
+  return out
+}
+
 export function defaultHome(rooms: Room[], devices: Iterable<Device>): Widget[] {
   const used = new Set<number>()
   let loose = false

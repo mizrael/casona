@@ -255,6 +255,7 @@ export const en = {
   'camera.liveTag': 'LIVE',
   'camera.fullScreen': 'Full screen',
   'camera.play': 'Play',
+  'camera.stop': 'Stop',
   'camera.onDemand': 'On demand',
   'camera.alwaysOn': 'Always on',
   'camera.drains': 'Always on drains the battery',

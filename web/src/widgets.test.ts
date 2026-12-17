@@ -4,7 +4,7 @@ import { deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from './
 import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
-import { LOOSE, candidates, defaultHome, deviceSummary, resolve, widgetCamera } from './widgets'
+import { LOOSE, candidates, defaultHome, deviceSummary, moved, resolve, widgetCamera } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
 const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true, always_on: false })
@@ -163,5 +163,13 @@ describe('widgets', () => {
     const s = emptyState()
     applyMessage(s, { type: 'layout', revision: 3 })
     expect(s.layoutRevision).toBe(3)
+  })
+})
+
+describe('reordering', () => {
+  it('moves one tile to the drop position and keeps the rest in order', () => {
+    expect(moved(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd'])
+    expect(moved(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c'])
+    expect(moved(['a', 'b'], 1, 0)).toEqual(['b', 'a'])
   })
 })
