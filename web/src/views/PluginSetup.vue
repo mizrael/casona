@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type Entry, type FoundItem, type Room } from '../api/client'
+import Choice from '../components/Choice.vue'
 import Icon from '../components/Icon.vue'
 import RoomChips from '../components/RoomChips.vue'
 import RoomForm from '../components/RoomForm.vue'
@@ -13,6 +14,7 @@ import { deviceEntities, entityIcon } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { byName } from '../rooms'
+import { resideoBlocked, resideoLabels, resideoMethods, resideoSignIn, type ResideoMethod } from '../resideoSetup'
 import { tapoGuide } from '../tapoSetup'
 import type { IconName } from '../icons'
 
@@ -44,6 +46,10 @@ const deviceTitle = computed(() => {
   if (guide.value?.blocked) return 'Tapo C410'
   return guide.value && typeof schema.value?.title === 'string' ? schema.value.title : title.value
 })
+const resideo = computed(() => plugin.value === 'resideo')
+const methods = computed(() => (resideo.value && !flow.value && !done.value ? resideoMethods(error.value) : null))
+const resideoLink = computed(() => (resideo.value && flow.value && schema.value ? resideoSignIn(schema.value) : null))
+const shownError = computed(() => (resideo.value ? (resideoBlocked(error.value) ?? error.value) : error.value))
 const token = ref('')
 const fingerprint = ref('')
 const different = ref(false)
@@ -109,6 +115,15 @@ function restart() {
   tokenStep.value = false
 }
 
+function resideoBack() {
+  restart()
+  schema.value = initialSchema
+}
+
+function choose(method: ResideoMethod) {
+  submit({ method })
+}
+
 function clockBack() {
   const compare = tokenStep.value
   restart()
@@ -143,6 +158,10 @@ async function submit(data: Record<string, unknown>) {
       token.value = ''
       tokenStep.value = false
       different.value = true
+    }
+    if (resideo.value && (resideoBlocked(error.value) || result.response.status === 404)) {
+      flow.value = null
+      schema.value = initialSchema
     }
     if (result.response.status === 404) {
       if (guide.value && flow.value) {
@@ -201,6 +220,7 @@ async function finish() {
     <header class="top">
       <button v-if="clock && fingerprint && !done" class="icon-btn" type="button" :disabled="busy" :aria-label="t('common.back')" @click="clockBack"><Icon name="back" /></button>
       <button v-else-if="signIn" class="icon-btn" type="button" :aria-label="t('common.back')" @click="restart"><Icon name="back" /></button>
+      <button v-else-if="resideo && flow && !done" class="icon-btn" type="button" :aria-label="t('common.back')" @click="resideoBack"><Icon name="back" /></button>
       <RouterLink v-else-if="!done" class="icon-btn" :to="found ? { name: 'found' } : { name: 'integration', params: { id: plugin } }" :aria-label="t('common.back')">
         <Icon name="back" />
       </RouterLink>
@@ -270,14 +290,18 @@ async function finish() {
         <p v-if="guide.hint">{{ guide.hint }}</p>
         <a v-if="guide.link" :href="guide.link.href" target="_blank" rel="noopener noreferrer">{{ guide.link.label }}<Icon name="ext" /></a>
       </section>
+      <a v-if="resideoLink" class="btn secondary block" :href="resideoLink" target="_blank" rel="noopener noreferrer"><Icon name="ext" />{{ t('resideo.open') }}</a>
       <div v-if="(error && !guide?.retry && !guide?.blocked) || different" class="errbox" role="alert">
-        <Icon name="err" />{{ different ? t('clock.mismatch') : error }}
+        <Icon name="err" />{{ different ? t('clock.mismatch') : shownError }}
         <RouterLink class="icon-btn" :to="{ name: 'logs', query: { plugin } }" :aria-label="t('common.openLog')"><Icon name="log" /></RouterLink>
       </div>
       <div v-if="guide?.blocked" class="actions">
         <RouterLink class="btn block" :to="{ name: 'integrations' }">{{ t('tapo.back') }}</RouterLink>
       </div>
-      <SchemaForm v-else-if="!clock" :key="flow ?? 'first'" :schema="schema" :busy="busy" :labels="guide?.labels" :retry="guide?.retry" @submit="submit" />
+      <div v-else-if="methods">
+        <Choice v-for="m in methods" :key="m.method" :icon="m.icon" :label="m.label" :pressed="m.first" :disabled="busy" @pick="choose(m.method)" />
+      </div>
+      <SchemaForm v-else-if="!clock" :key="flow ?? 'first'" :schema="schema" :busy="busy" :labels="resideo ? resideoLabels() : guide?.labels" :retry="guide?.retry" @submit="submit" />
       <form v-else-if="!fingerprint" @submit.prevent="submit({ host })">
         <div class="field">
           <label for="ip"><Icon name="wifi" />{{ t('clock.ip') }}</label>

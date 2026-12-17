@@ -38,6 +38,7 @@ services:
 
   resideo:
     environment:
+      RESIDEO_LOGIN: https://fake-resideo
       RESIDEO_API: https://fake-resideo
       SSL_CERT_FILE: /certs/fake.pem
     volumes: [fake-resideo-certs:/certs:ro]
