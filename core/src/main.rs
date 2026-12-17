@@ -217,7 +217,7 @@ async fn serve(
                 Some(base) => {
                     let password = std::fs::read_to_string(&mqtt.go2rtc_password_file)
                         .map_err(|e| anyhow::anyhow!("reading {}: {e}", mqtt.go2rtc_password_file.display()))?;
-                    Some(Cameras::spawn(base, password.trim()))
+                    Some(Cameras::spawn(base, password.trim(), hub.clone()))
                 }
                 None => None,
             };

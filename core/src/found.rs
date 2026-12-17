@@ -508,6 +508,8 @@ mod tests {
             parent: None,
             available: true,
             enabled: true,
+            always_on: false,
+            snapshot_minutes: None,
         };
         let rows = vec![
             item(1, "esphome", "aa"),

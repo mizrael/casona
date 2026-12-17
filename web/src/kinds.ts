@@ -53,12 +53,13 @@ export function isTemperature(e: Entity): boolean {
 export function entityIcon(e: Entity): IconName {
   switch (e.kind) {
     case 'sensor':
+      if (e.key === 'battery') return 'battery'
       if (/floor/.test(e.key)) return 'floor'
       if (isTemperature(e)) return 'thermo'
       if (e.unit === '%') return 'drop'
       return 'chart'
     case 'binary':
-      return 'circle'
+      return e.key === 'battery_low' ? 'battery' : 'circle'
     case 'switch':
     case 'dimmer':
       return 'bulb'
@@ -113,7 +114,7 @@ export function formatState(e: Entity): string {
   }
 }
 
-export const PRIMARY: Kind[] = ['thermostat', 'dimmer', 'switch', 'camera', 'button', 'media_player']
+export const PRIMARY: Kind[] = ['camera', 'thermostat', 'dimmer', 'switch', 'button', 'media_player']
 
 function rank(e: Entity): number {
   const i = PRIMARY.indexOf(e.kind)

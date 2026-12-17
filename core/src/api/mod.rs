@@ -94,6 +94,7 @@ pub fn router(state: AppState, hsts: bool, web: Option<&Path>) -> Router {
     let api = api
         .route("/ws", get(crate::ws::upgrade))
         .route("/cameras/{entity}/stream", get(crate::cameras::upgrade))
+        .route("/cameras/{entity}/snapshot", get(crate::cameras::snapshot))
         .route("/openapi.json", get(move || async move { Json(doc) }))
         .fallback(|| async { ApiError::NotFound })
         .layer(middleware::from_fn_with_state(state.clone(), settings_gate))

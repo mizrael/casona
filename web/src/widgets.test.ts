@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Device, Entity, Room } from './api/client'
-import { deviceDraft, deviceIcon, devicePatch, displayType } from './devices'
+import { deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from './devices'
 import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
-import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
+import { LOOSE, candidates, defaultHome, deviceSummary, moved, resolve, widgetCamera } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
-const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true })
+const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true, always_on: false })
 const entity = (device: string, key: string, kind: Entity['kind'], state: unknown, unit: string | null = null): Entity => ({
   id: `${device}.${key}`,
   device,
@@ -60,6 +60,39 @@ describe('device labels', () => {
     expect(deviceIcon(draft, dimmer)).toBe('bulb')
     expect(displayType(draft, dimmer)).toBe('Dimmer')
     expect(deviceIcon(draft)).toBe('cpu')
+  })
+})
+
+describe('camera live view', () => {
+  it('sends always_on only when it changes', () => {
+    const original = device('c', 1)
+    const draft = deviceDraft(original)
+    expect(devicePatch(original, draft)).toEqual({})
+    draft.always_on = true
+    expect(devicePatch(original, draft)).toEqual({ always_on: true })
+    draft.snapshot_minutes = 60
+    expect(devicePatch(original, draft)).toEqual({ always_on: true, snapshot_minutes: 60 })
+    expect(devicePatch({ ...original, snapshot_minutes: 60 }, { ...draft, snapshot_minutes: null })).toEqual({ always_on: true, snapshot_minutes: null })
+  })
+
+  it('plays always-on cameras by themselves and on-demand ones on tap', () => {
+    const cam = entity('c', 'cam', 'camera', null)
+    const list = [entity('c', 'privacy', 'switch', false), cam]
+    const c = device('c', 1)
+    expect(widgetCamera(c, list)).toEqual({ entity: cam.id, manual: true })
+    expect(widgetCamera({ ...c, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
+    expect(widgetCamera({ ...c, always_on: true, enabled: false }, list)).toBeUndefined()
+    expect(widgetCamera(device('a', 1), list)).toBeUndefined()
+    expect(widgetCamera(undefined, list)).toBeUndefined()
+  })
+
+  it('knows a camera runs on battery only from a battery reading or a Tapo battery model', () => {
+    const cam = entity('c', 'cam', 'camera', null)
+    expect(onBattery({ plugin: 'tapo', model: 'C100' }, [cam])).toBe(false)
+    expect(onBattery({ plugin: 'onvif', model: 'C410' }, [cam])).toBe(false)
+    expect(onBattery({ plugin: 'tapo', model: 'Tapo C410(EU)' }, [cam])).toBe(true)
+    expect(onBattery({ plugin: 'tapo', model: 'D230S1' }, [cam])).toBe(true)
+    expect(onBattery({ plugin: 'other' }, [cam, entity('c', 'battery', 'sensor', 80, '%')])).toBe(true)
   })
 })
 
@@ -131,5 +164,13 @@ describe('widgets', () => {
     const s = emptyState()
     applyMessage(s, { type: 'layout', revision: 3 })
     expect(s.layoutRevision).toBe(3)
+  })
+})
+
+describe('reordering', () => {
+  it('moves one tile to the drop position and keeps the rest in order', () => {
+    expect(moved(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd'])
+    expect(moved(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c'])
+    expect(moved(['a', 'b'], 1, 0)).toEqual(['b', 'a'])
   })
 })

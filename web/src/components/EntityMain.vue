@@ -5,6 +5,7 @@ import { command } from '../commands'
 import { clock, numericPoints, segments, type Change } from '../history'
 import { t } from '../i18n'
 import { current, entityIcon, formatState, number, shortUnit } from '../kinds'
+import { live } from '../live'
 import type { IconName } from '../icons'
 import CameraView from './CameraView.vue'
 import Chart from './Chart.vue'
@@ -71,7 +72,7 @@ async function run(name: string) {
       </button>
     </section>
     <section v-else-if="entity.kind === 'camera'" class="card" :aria-label="entity.name">
-      <CameraView :entity="entity.id" />
+      <CameraView :entity="entity.id" :manual="!live.devices.get(entity.device)?.always_on" />
       <ul class="events">
         <li v-for="e in motions" :key="e.id">
           <span class="ico on"><Icon :name="e.type.endsWith('.person_detected') ? 'user' : 'motion'" /></span>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Event } from './api/client'
-import { DAY, changes, segments } from './history'
+import { DAY, changes, segments, stamp } from './history'
 import { setpointsFor } from './kinds'
 
 const ev = (time: number, state: unknown, available = true): Event => ({
@@ -33,5 +33,13 @@ describe('segments before the first change', () => {
     const now = DAY * 10
     const bars = segments(changes([ev(now - DAY / 4, false)]), false, now)
     expect(bars.every((b) => !b.on)).toBe(true)
+  })
+})
+
+describe('stamp', () => {
+  it('shows the time for today and adds the day otherwise', () => {
+    const now = new Date(2026, 11, 17, 15, 30)
+    expect(stamp(new Date(2026, 11, 17, 15, 9).getTime(), now)).toBe('03:09 PM')
+    expect(stamp(new Date(2026, 11, 16, 15, 9).getTime(), now)).toBe('Dec 16 03:09 PM')
   })
 })

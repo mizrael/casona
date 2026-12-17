@@ -123,6 +123,8 @@ async fn add_device(hub: &Hub) -> Entity {
         parent: None,
         available: true,
         enabled: true,
+        always_on: false,
+        snapshot_minutes: None,
     };
     let entity = Entity {
         id: entity_id(&id, "temperature"),
@@ -1672,6 +1674,40 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let (status, _, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"enabled": true}))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(next(&mut out).await["entry"], json!(entry));
+    let always = Some(json!({"always_on": true}));
+    let (status, _, _) = call(&router, "PATCH", &device, Some(&bob), always.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body, _) = call(&router, "PATCH", &device, Some(&admin), always).await;
+    assert_eq!((status, &body["always_on"]), (StatusCode::OK, &json!(true)));
+    let (_, body, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"name": "Node"}))).await;
+    assert_eq!(body["always_on"], json!(true));
+    let (status, _, _) = call(
+        &router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({"snapshot_minutes": 5})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body, _) = call(
+        &router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({"snapshot_minutes": 60})),
+    )
+    .await;
+    assert_eq!(body["snapshot_minutes"], json!(60));
+    let (_, body, _) = call(
+        &router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({"snapshot_minutes": null})),
+    )
+    .await;
+    assert_eq!(body["snapshot_minutes"], Value::Null);
 
     let (status, _, _) = call(&router, "PATCH", "/api/v1/plugins/nope", Some(&admin), off.clone()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2032,6 +2068,8 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
 struct FakeGo2rtc {
     calls: std::sync::Mutex<Vec<(String, String)>>,
     streams: std::sync::Mutex<std::collections::HashSet<String>>,
+    preload_calls: std::sync::Mutex<Vec<(String, String)>>,
+    preloads: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
@@ -2078,6 +2116,35 @@ async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
         }
     }
 
+    async fn preload(
+        State(fake): State<Arc<FakeGo2rtc>>,
+        method: Method,
+        headers: axum::http::HeaderMap,
+        RawQuery(query): RawQuery,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        if !authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let query = query.unwrap_or_default();
+        fake.preload_calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), query.clone()));
+        let src = param(&query, "src");
+        match method {
+            Method::GET => axum::Json(json!({"old": {"query": "video&audio"}})).into_response(),
+            Method::PUT if fake.streams.lock().unwrap().contains(&src) => {
+                fake.preloads.lock().unwrap().insert(src);
+                StatusCode::OK.into_response()
+            }
+            Method::DELETE if fake.preloads.lock().unwrap().remove(&src) || src == "old" => {
+                StatusCode::OK.into_response()
+            }
+            _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    }
+
     async fn ws(
         State(fake): State<Arc<FakeGo2rtc>>,
         headers: axum::http::HeaderMap,
@@ -2115,6 +2182,18 @@ async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
     let fake = Arc::new(FakeGo2rtc::default());
     let router = Router::new()
         .route("/api/streams", any(streams))
+        .route("/api/preload", any(preload))
+        .route(
+            "/api/frame.jpeg",
+            get(|headers: axum::http::HeaderMap, RawQuery(query): RawQuery| async move {
+                use axum::response::IntoResponse;
+                let query = query.unwrap_or_default();
+                if !authorized(&headers) || !query.contains("timeout=35s") {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                vec![0xFFu8, 0xD8, 0xFF, 0xE0, 1, 2].into_response()
+            }),
+        )
         .route("/api/ws", get(ws))
         .with_state(fake.clone());
     (serve(router).await, fake)
@@ -2126,7 +2205,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
 
     let (g2r, fake) = fake_go2rtc().await;
     let mut t = setup().await;
-    let cameras = Cameras::spawn(format!("http://{g2r}"), "g2r-pass");
+    let cameras = Cameras::spawn(format!("http://{g2r}"), "g2r-pass", t.state.hub.clone());
     t.state = t.state.clone().with_cameras(Some(cameras.clone()));
     t.router = api::router(t.state.clone(), false, None);
     let sensor = add_device(&t.state.hub).await;
@@ -2149,6 +2228,8 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 parent: None,
                 available: true,
                 enabled: true,
+                always_on: false,
+                snapshot_minutes: None,
             },
             entities: vec![Entity {
                 id: camera.clone(),
@@ -2171,6 +2252,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     }
     cameras.replace(
         "entry1",
+        "tapo",
         vec![(camera.clone(), "rtsp://u:p@192.168.1.40/stream1".into())],
     );
     let name = stream_name(&camera);
@@ -2195,6 +2277,38 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     fake.streams.lock().unwrap().clear();
 
     let cookie = login(&t.router, "bob", "bob-password-12").await;
+    let shot = format!("/api/v1/cameras/{camera}/snapshot");
+    let (status, _, _) = call(&t.router, "GET", &shot, Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(cameras.capture("nope.camera").await.is_err());
+    let label = |enabled| Update::Label {
+        device: device_id("entry1", "cam1"),
+        label: casona::model::Label {
+            enabled,
+            ..Default::default()
+        },
+    };
+    t.state.hub.send(label(false)).await.unwrap();
+    t.state.hub.sync().await;
+    assert!(cameras.capture(&camera).await.is_err());
+    t.state.hub.send(label(true)).await.unwrap();
+    t.state.hub.sync().await;
+    cameras.capture(&camera).await.unwrap();
+    let (status, _, _) = call(&t.router, "GET", &shot, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let req = axum::http::Request::builder()
+        .uri(&shot)
+        .header(header::HOST, HOST)
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let res = t.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(res.headers()[header::LAST_MODIFIED].to_str().unwrap().ends_with(" GMT"));
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
     let addr = serve(t.router.clone()).await;
     let url = |entity: &str| format!("ws://{addr}/api/v1/cameras/{entity}/stream");
     let request = |entity: &str, origin: Option<&str>| {
@@ -2248,6 +2362,81 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     };
     assert_eq!(&media[..], &[1, 2, 3]);
     assert!(fake.streams.lock().unwrap().contains(&name));
+    assert_eq!(
+        fake.preload_calls.lock().unwrap()[..2],
+        [("GET".into(), String::new()), ("DELETE".into(), "src=old".into())]
+    );
+
+    t.state
+        .hub
+        .send(Update::Label {
+            device: device_id("entry1", "cam1"),
+            label: casona::model::Label {
+                always_on: true,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    t.state.hub.sync().await;
+    cameras.touch();
+    for _ in 0..200 {
+        if fake.preloads.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(fake.preloads.lock().unwrap().contains(&name));
+    t.state
+        .hub
+        .send(Update::Label {
+            device: device_id("entry1", "cam1"),
+            label: casona::model::Label {
+                always_on: true,
+                enabled: false,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    t.state.hub.sync().await;
+    cameras.touch();
+    for _ in 0..200 {
+        if fake.preloads.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(fake.preloads.lock().unwrap().is_empty());
+    assert!(fake.streams.lock().unwrap().contains(&name));
+    t.state
+        .hub
+        .send(Update::Label {
+            device: device_id("entry1", "cam1"),
+            label: casona::model::Label {
+                always_on: true,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    t.state.hub.sync().await;
+    cameras.touch();
+    for _ in 0..200 {
+        if fake.preloads.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    cameras.replace("entry1", "tapo", Vec::new());
+    for _ in 0..200 {
+        if !fake.streams.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!fake.streams.lock().unwrap().contains(&name));
+    assert!(fake.preloads.lock().unwrap().is_empty());
 }
 
 struct BackupHub {

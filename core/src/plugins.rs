@@ -799,7 +799,7 @@ impl Actor {
         self.kinds.remove(&id);
         self.hub.metrics.inventory(&id, std::iter::empty());
         if let Some(cameras) = &self.cameras {
-            cameras.replace(&id, Vec::new());
+            cameras.replace(&id, "", Vec::new());
         }
         let _ = self
             .hub
@@ -1207,6 +1207,8 @@ impl Actor {
                     parent: info.parent.map(|key| device_id(&msg.entry, &key)),
                     available: true,
                     enabled: true,
+                    always_on: false,
+                    snapshot_minutes: None,
                 },
                 entities,
             ));
@@ -1221,7 +1223,7 @@ impl Actor {
             .metrics
             .inventory(&entry, devices.iter().map(|(d, _)| d.id.as_str()));
         if let Some(cameras) = &self.cameras {
-            cameras.replace(&entry, streams);
+            cameras.replace(&entry, plugin, streams);
         }
         let _ = self.hub.send(Update::ReplaceEntry { entry, devices }).await;
     }
@@ -1665,7 +1667,7 @@ mod tests {
         let hub = Hub::spawn(vec![]);
         let (tx, out) = mpsc::channel(1024);
         let (itx, irx) = mpsc::channel(1024);
-        let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw");
+        let cameras = Cameras::spawn("http://127.0.0.1:9".into(), "pw", hub.clone());
         let plugins = Plugins::spawn(
             hub.clone(),
             entries.clone(),

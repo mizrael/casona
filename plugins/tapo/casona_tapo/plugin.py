@@ -17,7 +17,7 @@ from onvif.util import is_auth_error
 from pytapo import Tapo
 from zeep.exceptions import Error as ZeepError
 
-from casona_tapo import rtsp, tplink
+from casona_tapo import direct, rtsp, tplink
 from casona_tapo.events import MOTION_TOPIC, PEOPLE_TOPIC, Detector, parse
 
 log = logging.getLogger("casona_tapo")
@@ -29,6 +29,8 @@ PULL_LIMIT = 32
 ONVIF_TIMEOUT = 20.0
 TAPO_TIMEOUT = 20.0
 PRIVACY_POLL = 60.0
+BATTERY_POLL = 1800.0
+PASSWORD_WAIT = 60.0
 RETRY_MIN = 5.0
 RETRY_MAX = 60.0
 CLOUD_USER = "admin"
@@ -97,6 +99,9 @@ CLOUD_FORM = {
 }
 
 
+BATTERY_FORM = {**CLOUD_FORM, "x-tapo": "battery"}
+
+
 class AuthError(Exception):
     pass
 
@@ -154,8 +159,8 @@ async def probe(data: dict[str, Any], subscribe: bool) -> Info:
             await camera.update_xaddrs()
             device = await camera.create_devicemgmt_service()
             info = await device.GetDeviceInformation()
-            if subscribe:
-                tplink.direct_model(getattr(info, "Model", None))
+            if subscribe and tplink.direct_model(getattr(info, "Model", None)) in tplink.BATTERY:
+                raise PluginError(tplink.UNSUPPORTED, reason="unsupported", code="battery")
             interfaces = await device.GetNetworkInterfaces()
             events = await camera.create_events_service()
             topics = _topics(await events.GetEventProperties())
@@ -230,6 +235,30 @@ def clean_link(data: Any) -> dict[str, Any]:
     ):
         raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
     return {"kind": data["kind"], "host": clean_host(data), "config": data["config"]}
+
+
+def clean_battery(data: Any) -> dict[str, str]:
+    try:
+        result = {"kind": "battery", "host": clean_host(data), "model": str(data["model"]), "hash": str(data["hash"])}
+    except KeyError, TypeError:
+        result = {}
+    if not result or result["model"] not in tplink.BATTERY or not direct.HASH.fullmatch(result["hash"]):
+        raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
+    password = data.get("cloud_password")
+    if isinstance(password, str) and password and direct.password_hash(password) == result["hash"]:
+        result["cloud_password"] = password
+    return result
+
+
+def battery_percent(info: Any) -> int | None:
+    basic = ((info or {}).get("device_info") or {}).get("basic_info") or {}
+    level = basic.get("battery_percent")
+    return level if type(level) is int and 0 <= level <= 100 else None
+
+
+async def read_battery(host: str, password: str) -> int | None:
+    tapo = await login({"host": host, "cloud_password": password})
+    return battery_percent(tapo.basicInfo)
 
 
 def clean(data: Any) -> dict[str, str]:
@@ -399,13 +428,91 @@ Factory = Callable[[Hub, str, dict[str, Any]], Camera]
 LinkFactory = Callable[[Hub, str, dict[str, Any]], tplink.Link]
 
 
+class BatteryCamera:
+    def __init__(self, hub: Hub, entry: str, data: dict[str, str], reader=None, lookup=None):
+        self.hub = hub
+        self.entry = entry
+        self.data = data
+        self.reader = reader
+        self.lookup = lookup
+        self.level: int | None = None
+        self.battery = False
+        self.announced = False
+        self.task: asyncio.Task[None] | None = None
+        self.publish_lock = asyncio.Lock()
+
+    def password(self) -> str | None:
+        if password := self.data.get("cloud_password"):
+            return password
+        return self.lookup(self.data["hash"]) if self.lookup else None
+
+    async def start(self) -> None:
+        self.task = asyncio.create_task(self._poll())
+
+    async def stop(self) -> None:
+        self.announced = False
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await self.task
+
+    async def snapshot(self, request: str | None) -> None:
+        self.battery = self.password() is not None
+        entities = [Entity("camera", "camera", "Camera")]
+        if self.battery:
+            entities.append(Entity("battery", "sensor", "Battery", "%"))
+        device = Device(
+            key="camera",
+            name=f"Tapo {self.data['model']}",
+            model=self.data["model"],
+            manufacturer="TP-Link",
+            secrets={"stream": direct.stream_url(self.data["host"], self.data["hash"])},
+            entities=entities,
+        )
+        async with self.publish_lock:
+            await self.hub.publish_devices(self.entry, [device], request)
+            await self.hub.publish_state(self.entry, device.key, "camera", None, True, request)
+            if self.battery:
+                await self.hub.publish_state(
+                    self.entry, device.key, "battery", self.level, self.level is not None, request
+                )
+            self.announced = True
+
+    async def _poll(self) -> None:
+        read_at = await self._read(None)
+        async for _ in polls(PASSWORD_WAIT, retry_max=PASSWORD_WAIT):
+            read_at = await self._read(read_at)
+
+    async def _read(self, read_at: float | None) -> float | None:
+        now = asyncio.get_running_loop().time()
+        password = self.password()
+        if password is None or (read_at is not None and now - read_at < BATTERY_POLL):
+            return read_at
+        try:
+            level = await (self.reader or read_battery)(self.data["host"], password)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            log.info("entry %s: battery unavailable (%s)", self.entry, type(error).__name__)
+            level = None
+        self.level = level
+        if self.announced:
+            with suppress(PublishError):
+                if not self.battery:
+                    await self.snapshot(None)
+                else:
+                    async with self.publish_lock:
+                        await self.hub.publish_state(self.entry, "camera", "battery", level, level is not None)
+        return now
+
+
 class TapoPlugin(Plugin):
     manifest = MANIFEST
 
     def __init__(self, factory: Factory = Camera, link_factory: LinkFactory = tplink.Link) -> None:
         self.factory = factory
         self.link_factory = link_factory
-        self.cameras: dict[str, Camera | tplink.Link] = {}
+        self.cameras: dict[str, Camera | tplink.Link | BatteryCamera] = {}
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Done:
@@ -419,6 +526,11 @@ class TapoPlugin(Plugin):
                 kind = "camera"
             if kind == "legacy":
                 return await self._sign_in(host, None)
+            if kind == "battery":
+                return Form(
+                    schema={**BATTERY_FORM, "title": f"Tapo {model}"},
+                    context={"step": "battery", "host": host, "model": model},
+                )
             schema = CAMERA_FORM if kind == "camera" else TPLINK_FORM
             title = "Kasa" if kind == "dimmer" else "Tapo"
             return Form(
@@ -427,6 +539,8 @@ class TapoPlugin(Plugin):
             )
         if step == "tplink":
             return await self._sign_in(context["host"], data)
+        if step == "battery":
+            return await self._battery(context, data)
         if step == "cloud":
             model = str(context.get("model", "Camera"))
             data = clean({**context, "cloud_password": data.get("cloud_password")})
@@ -465,6 +579,25 @@ class TapoPlugin(Plugin):
             raise PluginError("Cannot reach the device", **failure) from None
         return Done(title=title, data={"kind": kind, "host": host, "config": config})
 
+    async def _battery(self, context: dict[str, Any], data: dict[str, Any]) -> Done:
+        password = str((data or {}).get("cloud_password") or "")
+        if not password:
+            raise PluginError("Cloud password is required", reason="wrong_credentials", code="cloud_password")
+        entry = clean_battery({**context, "hash": direct.password_hash(password), "cloud_password": password})
+        try:
+            ok = await direct.check(entry["host"], entry["hash"])
+        except Exception as error:  # noqa: BLE001
+            log.info("setup: direct stream check failed (%s)", type(error).__name__)
+            raise PluginError("Cannot reach the camera stream", **_failure(error, entry)) from None
+        if not ok:
+            raise PluginError(
+                "Tapo cloud sign-in refused",
+                reason="wrong_credentials",
+                code="stream_refused",
+                details={"host": entry["host"]},
+            )
+        return Done(title=f"Tapo {entry['model']}", data=entry)
+
     async def _check(self, data: dict[str, str]) -> Info:
         try:
             info = await probe(data, subscribe=True)
@@ -490,15 +623,19 @@ class TapoPlugin(Plugin):
         return info
 
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
-        link = isinstance(data, dict) and "kind" in data
-        data = clean_link(data) if link else clean(data)
+        battery = isinstance(data, dict) and data.get("kind") == "battery"
+        link = not battery and isinstance(data, dict) and "kind" in data
+        data = clean_battery(data) if battery else clean_link(data) if link else clean(data)
         async with self.locks[entry]:
             camera = self.cameras.get(entry)
             if camera is not None and camera.data != data:
                 await self._stop(entry)
                 camera = None
             if camera is None:
-                camera = (self.link_factory if link else self.factory)(self.hub, entry, data)
+                if battery:
+                    camera = BatteryCamera(self.hub, entry, data, lookup=self._password)
+                else:
+                    camera = (self.link_factory if link else self.factory)(self.hub, entry, data)
                 try:
                     await camera.start()
                 except PluginError:
@@ -517,6 +654,16 @@ class TapoPlugin(Plugin):
                 self.cameras[entry] = camera
             await camera.snapshot(request)
 
+    def _password(self, digest: str) -> str | None:
+        for camera in self.cameras.values():
+            if isinstance(camera, tplink.Link):
+                password = tplink.hub_password(camera.data["config"])
+            else:
+                password = camera.data.get("cloud_password")
+            if password and direct.password_hash(password) == digest:
+                return password
+        return None
+
     async def stop(self, entry: str) -> None:
         async with self.locks[entry]:
             await self._stop(entry)
@@ -528,7 +675,7 @@ class TapoPlugin(Plugin):
         if isinstance(camera, tplink.Link):
             await camera.command(device, entity, name, data, request)
             return
-        if camera is None or camera.info is None or camera.info.mac != device:
+        if camera is None or isinstance(camera, BatteryCamera) or camera.info is None or camera.info.mac != device:
             raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
         await camera.command(entity, name, request)
 

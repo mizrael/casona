@@ -95,6 +95,25 @@ export function deviceSummary(device: string, entities: Iterable<Entity>): Summa
   return { main: sensors[0] ? formatState(sensors[0]) : '', small: sensors[1] ? formatState(sensors[1]) : '' }
 }
 
+export interface WidgetCamera {
+  entity: string
+  manual: boolean
+}
+
+export function widgetCamera(device: Device | undefined, entities: Iterable<Entity>): WidgetCamera | undefined {
+  if (!device?.enabled) return undefined
+  const list = [...entities].filter((e) => e.device === device.id)
+  const camera = list.find((e) => e.kind === 'camera')
+  return camera && { entity: camera.id, manual: !device.always_on }
+}
+
+export function moved<T>(list: T[], from: number, to: number): T[] {
+  const out = list.slice()
+  const [item] = out.splice(from, 1)
+  out.splice(to, 0, item)
+  return out
+}
+
 export function defaultHome(rooms: Room[], devices: Iterable<Device>): Widget[] {
   const used = new Set<number>()
   let loose = false

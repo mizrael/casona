@@ -10,17 +10,10 @@ interface Guide {
   link?: { href: string; label: string }
   labels?: Record<string, string>
   retry?: boolean
-  blocked?: boolean
 }
 
 export function tapoGuide(schema: Record<string, unknown>, error: string): Guide | null {
   const kind = schema['x-tapo']
-  if ((kind === 'host' || kind === 'camera') && error === 'Direct setup is unavailable for Tapo C410') {
-    return {
-      icon: 'video', heading: t('tapo.unavailable'), body: t('tapo.c410'), blocked: true,
-      link: { href: 'https://www.tp-link.com/us/support/faq/4465/', label: t('tapo.streamGuide') },
-    }
-  }
   if (kind === 'host') {
     const retry = error === 'Device not identified'
     return {
@@ -35,6 +28,13 @@ export function tapoGuide(schema: Record<string, unknown>, error: string): Guide
       path: t('tapo.cameraPath'), hint: t(retry ? 'tapo.checkCamera' : 'tapo.createCamera'),
       link: { href: 'https://www.tp-link.com/us/support/faq/2790/', label: t('tapo.cameraGuide') },
       labels: { account: t('tapo.username'), password: t('tapo.cameraPassword') }, retry,
+    }
+  }
+  if (kind === 'battery') {
+    const retry = error === 'Tapo cloud sign-in refused'
+    return {
+      icon: 'video', heading: t(retry ? 'tapo.cloudRefused' : 'tapo.cloudPassword'), body: t('tapo.battery'),
+      labels: { cloud_password: t('tapo.cloudPassword') }, retry,
     }
   }
   if (kind === 'cloud') {

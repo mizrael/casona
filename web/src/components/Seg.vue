@@ -1,4 +1,4 @@
-<script setup lang="ts" generic="T extends string | boolean">
+<script setup lang="ts" generic="T extends string | boolean | number | null">
 import type { IconName } from '../icons'
 import Icon from './Icon.vue'
 

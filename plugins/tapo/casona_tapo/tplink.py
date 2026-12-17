@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import logging
 import re
 from contextlib import suppress
@@ -9,6 +11,8 @@ from casona_plugin import Device as HubDevice
 from casona_plugin import Entity, Hub, PluginError, Problem, PublishError, polls
 from kasa import Credentials, Device, DeviceConfig, DeviceType, Discover, Module
 from kasa.exceptions import AuthenticationError, KasaException, UnsupportedDeviceError
+
+from casona_tapo import direct
 
 log = logging.getLogger("casona_tapo")
 
@@ -21,6 +25,7 @@ RETRY_MIN = 5.0
 RETRY_MAX = 60.0
 KINDS = {"SMART.TAPOPLUG": "plug", "SMART.TAPOHUB": "hub"}
 LEGACY_MODELS = {"HS103": "plug", "HS220": "dimmer"}
+BATTERY = {"C410"}
 DEVICE_TYPES = {DeviceType.Plug: "plug", DeviceType.Strip: "plug", DeviceType.Hub: "hub"}
 SIGN_IN_REFUSED = "Sign-in refused: set the device up again"
 CANNOT_REACH = "Cannot reach the device"
@@ -59,6 +64,8 @@ SPECS = (
 )
 UNITS = {"celsius": "°C", "fahrenheit": "°F"}
 DIMMER = Spec("state", "light", "dimmer", "Light")
+CAMERA = Entity("camera", "camera", "Camera")
+CHILD_ID = re.compile(r"[0-9A-Fa-f]{1,64}")
 
 
 def key(value: str) -> str:
@@ -67,6 +74,22 @@ def key(value: str) -> str:
 
 def camera_child(device: Device) -> bool:
     return device.device_type in (DeviceType.Camera, DeviceType.Doorbell) or device.sys_info.get("category") == "camera"
+
+
+def hub_password(config: dict[str, Any]) -> str | None:
+    try:
+        decoded = json.loads(base64.b64decode(str(config.get("credentials_hash") or ""), validate=True))
+    except ValueError:
+        return None
+    password = decoded.get("pwd") if isinstance(decoded, dict) else None
+    return password if isinstance(password, str) and password else None
+
+
+def child_stream(host: str, config: dict[str, Any], device_id: str) -> str | None:
+    password = hub_password(config)
+    if password is None or not CHILD_ID.fullmatch(device_id):
+        return None
+    return direct.stream_url(host, direct.password_hash(password), device_id)
 
 
 def specs(device: Device) -> list[Spec]:
@@ -141,8 +164,6 @@ def direct_model(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     model = value.partition("(")[0].strip().upper().removeprefix("TAPO ")
-    if model == "C410":
-        raise PluginError("Direct setup is unavailable for Tapo C410", reason="unsupported", code=model)
     if model in ("D230", "D230S1"):
         raise PluginError(UNSUPPORTED, reason="unsupported", code=model)
     return model if re.fullmatch(r"[A-Z0-9-]{1,24}", model) else ""
@@ -178,7 +199,7 @@ async def detect(host: str) -> tuple[str | None, str]:
     if family == "SMART.KASASWITCH" and model == "HS220":
         return "dimmer", model
     if family in ("SMART.IPCAMERA", "IOT.IPCAMERA"):
-        return "camera", model
+        return ("battery" if model in BATTERY else "camera"), model
     if not isinstance(family, str) or not family:
         return None, ""
     if family not in KINDS:
@@ -308,6 +329,10 @@ class Link:
             entities = []
             camera = camera_child(device)
             supported = specs(device)
+            stream = child_stream(self.host, self.data["config"], device.device_id) if camera else None
+            if stream is not None:
+                entities.append(CAMERA)
+                readings[k, CAMERA.key] = (None, up)
             for spec in supported:
                 state = value(device, spec) if up or camera else None
                 if camera and state is None and (k, spec.key) not in self.states:
@@ -323,11 +348,12 @@ class Link:
                         manufacturer="TP-Link",
                         entities=entities,
                         parent=parent,
+                        secrets={"stream": stream} if stream is not None else None,
                     )
                 )
                 if device is self.device and self.data["kind"] == "hub":
                     parent = k
-            elif not supported and device is not self.device:
+            elif not supported and stream is None and device is not self.device:
                 skipped.append(model(device))
         return devices, readings, skipped
 

@@ -911,6 +911,7 @@ export interface components {
             widgets: components["schemas"]["Widget"][];
         };
         Device: {
+            always_on: boolean;
             available: boolean;
             display_type?: components["schemas"]["DisplayType"] | null;
             enabled: boolean;
@@ -925,6 +926,8 @@ export interface components {
             plugin: string;
             /** Format: int64 */
             room?: number | null;
+            /** Format: int32 */
+            snapshot_minutes?: number | null;
         };
         DeviceActivity: {
             counts?: components["schemas"]["Activity"] | null;
@@ -933,12 +936,15 @@ export interface components {
         /** @enum {string} */
         DeviceIcon: "bulb" | "plug" | "moon" | "sun" | "desk" | "star" | "leaf";
         DevicePatch: {
+            always_on?: boolean | null;
             display_type?: components["schemas"]["DisplayType"] | null;
             enabled?: boolean | null;
             icon?: components["schemas"]["DeviceIcon"] | null;
             name?: string | null;
             /** Format: int64 */
             room?: number | null;
+            /** Format: int32 */
+            snapshot_minutes?: number | null;
         };
         /** @enum {string} */
         DisplayType: "lamp" | "plug";
@@ -2456,7 +2462,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on */
+            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running; `snapshot_minutes` (15, 60 or 180, null for none) refreshes its camera preview */
             200: {
                 headers: {
                     [name: string]: unknown;

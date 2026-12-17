@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 7;
+pub const FORMAT: u32 = 8;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -134,6 +134,10 @@ pub struct DeviceLabel {
     pub icon: Option<DeviceIcon>,
     #[serde(default = "on")]
     pub enabled: bool,
+    #[serde(default)]
+    pub always_on: bool,
+    #[serde(default)]
+    pub snapshot_minutes: Option<u32>,
 }
 
 fn on() -> bool {
@@ -349,6 +353,8 @@ impl Payload {
             lower_hex(&d.id, 16)
                 && d.name.as_deref().is_none_or(|n| name(n, MAX_NAME))
                 && d.room.is_none_or(|r| rooms.contains(&r))
+                && d.snapshot_minutes
+                    .is_none_or(|m| crate::model::SNAPSHOT_MINUTES.contains(&m))
         }) && unique(self.devices.iter().map(|d| &d.id));
         let dashboards_ok = self.dashboards.len() <= MAX_DASHBOARDS as usize
             && self.dashboards.iter().any(|d| d.id == HOME)
@@ -436,10 +442,11 @@ impl Payload {
             position,
         })
         .collect();
-        let devices =
-            sqlx::query_as("SELECT id, name, room, display_type, icon, enabled FROM device_labels ORDER BY id")
-                .fetch_all(&mut *conn)
-                .await?;
+        let devices = sqlx::query_as(
+            "SELECT id, name, room, display_type, icon, enabled, always_on, snapshot_minutes FROM device_labels ORDER BY id",
+        )
+        .fetch_all(&mut *conn)
+        .await?;
         let disabled_plugins = sqlx::query_scalar("SELECT plugin FROM disabled_plugins ORDER BY plugin")
             .fetch_all(&mut *conn)
             .await?;
@@ -577,7 +584,7 @@ impl Payload {
             .await?;
         for label in &self.devices {
             sqlx::query(
-                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on, snapshot_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&label.id)
             .bind(&label.name)
@@ -585,6 +592,8 @@ impl Payload {
             .bind(label.display_type)
             .bind(label.icon)
             .bind(label.enabled)
+            .bind(label.always_on)
+            .bind(label.snapshot_minutes)
             .execute(&mut *conn)
             .await?;
         }
@@ -646,6 +655,8 @@ impl Payload {
                         display_type: d.display_type,
                         icon: d.icon,
                         enabled: d.enabled,
+                        always_on: d.always_on,
+                        snapshot_minutes: d.snapshot_minutes,
                     },
                 )
             })
@@ -722,6 +733,8 @@ mod tests {
                 display_type: Some(DisplayType::Lamp),
                 icon: Some(DeviceIcon::Moon),
                 enabled: false,
+                always_on: true,
+                snapshot_minutes: Some(60),
             }],
             dashboards: vec![Dashboard {
                 id: HOME,
@@ -835,12 +848,14 @@ mod tests {
         raw["devices"][0].as_object_mut().unwrap().remove("display_type");
         raw["devices"][0].as_object_mut().unwrap().remove("icon");
         raw["devices"][0].as_object_mut().unwrap().remove("enabled");
+        raw["devices"][0].as_object_mut().unwrap().remove("always_on");
+        raw["devices"][0].as_object_mut().unwrap().remove("snapshot_minutes");
         raw.as_object_mut().unwrap().remove("disabled_plugins");
         let current = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
         assert_eq!(open(&current, PASS).err(), Some(OpenError::Damaged));
         let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
         let opened = open(&old, PASS).unwrap().payload;
-        assert!(opened.devices[0].enabled && opened.disabled().is_empty());
+        assert!(opened.devices[0].enabled && !opened.devices[0].always_on && opened.disabled().is_empty());
         assert_eq!((opened.address, opened.users[0].lang), (None, None));
         assert_eq!(opened.assistant, crate::assistant::Recognition::default());
         assert_eq!((opened.devices[0].display_type, opened.devices[0].icon), (None, None));
@@ -875,6 +890,7 @@ mod tests {
             },
             |p| p.dashboards[0].id = 2,
             |p| p.devices[0].room = Some(99),
+            |p| p.devices[0].snapshot_minutes = Some(5),
             |p| p.entries[0].plugin = "core".into(),
             |p| p.disabled_plugins = Some(vec!["core".into()]),
             |p| p.disabled_plugins = Some(vec!["tapo".into(), "tapo".into()]),

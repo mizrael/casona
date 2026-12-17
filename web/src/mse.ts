@@ -44,6 +44,8 @@ export function play(video: HTMLVideoElement, entity: string, onLive: (live: boo
     const socket = new WebSocket(`${scheme}://${location.host}/api/v1/cameras/${encodeURIComponent(entity)}/stream`)
     socket.binaryType = 'arraybuffer'
     ws = socket
+    const shown = new AbortController()
+    video.addEventListener('playing', () => onLive(true), { once: true, signal: shown.signal })
     const queue: ArrayBuffer[] = []
     let buffer: SourceBuffer | null = null
 
@@ -70,7 +72,6 @@ export function play(video: HTMLVideoElement, entity: string, onLive: (live: boo
         buffer.mode = 'segments'
         buffer.addEventListener('updateend', pump)
         delay = 1000
-        onLive(true)
         pump()
         void video.play().catch(() => {})
         return
@@ -83,6 +84,7 @@ export function play(video: HTMLVideoElement, entity: string, onLive: (live: boo
       pump()
     }
     socket.onclose = () => {
+      shown.abort()
       if (stopped) return
       onLive(false)
       cleanup()

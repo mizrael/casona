@@ -93,6 +93,12 @@ export function clock(t: number): string {
   return new Date(t).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
 }
 
+export function stamp(t: number, now = new Date()): string {
+  const at = new Date(t)
+  if (at.toDateString() === now.toDateString()) return clock(t)
+  return `${at.toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })} ${clock(t)}`
+}
+
 const MAX_LIVE = 500
 
 function entityOf(e: Event): string | undefined {

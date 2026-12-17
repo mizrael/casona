@@ -3,15 +3,12 @@ import { setLang } from './i18n'
 import { tapoGuide } from './tapoSetup'
 
 describe('Tapo setup', () => {
-  it('keeps unidentified addresses on the IP step and stops direct C410 setup', () => {
+  it('keeps unidentified addresses on the IP step and asks battery cameras for the cloud password', () => {
     const host = { 'x-tapo': 'host' }
     expect(tapoGuide(host, '')?.labels).toEqual({ host: 'IP address' })
     expect(tapoGuide(host, 'Device not identified')).toMatchObject({ retry: true, labels: { host: 'IP address' } })
-    const blocked = tapoGuide(host, 'Direct setup is unavailable for Tapo C410')
-    expect(blocked?.blocked).toBe(true)
-    expect(blocked?.labels).toBeUndefined()
-    expect(blocked?.link?.href).toBe('https://www.tp-link.com/us/support/faq/4465/')
-    expect(tapoGuide({ 'x-tapo': 'camera' }, 'Direct setup is unavailable for Tapo C410')).toEqual(blocked)
+    expect(tapoGuide({ 'x-tapo': 'battery' }, '')).toMatchObject({ icon: 'video', retry: false, labels: { cloud_password: 'Tapo cloud password' } })
+    expect(tapoGuide({ 'x-tapo': 'battery' }, 'Tapo cloud sign-in refused')).toMatchObject({ heading: 'Tapo cloud sign-in refused', retry: true })
   })
 
   it('distinguishes local camera, privacy and owner sign-in without masking transport failures', () => {
