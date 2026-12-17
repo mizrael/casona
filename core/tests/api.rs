@@ -2281,6 +2281,18 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     let (status, _, _) = call(&t.router, "GET", &shot, Some(&cookie), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(cameras.capture("nope.camera").await.is_err());
+    let label = |enabled| Update::Label {
+        device: device_id("entry1", "cam1"),
+        label: casona::model::Label {
+            enabled,
+            ..Default::default()
+        },
+    };
+    t.state.hub.send(label(false)).await.unwrap();
+    t.state.hub.sync().await;
+    assert!(cameras.capture(&camera).await.is_err());
+    t.state.hub.send(label(true)).await.unwrap();
+    t.state.hub.sync().await;
     cameras.capture(&camera).await.unwrap();
     let (status, _, _) = call(&t.router, "GET", &shot, None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

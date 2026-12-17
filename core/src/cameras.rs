@@ -44,6 +44,7 @@ const MAX_JPEG: usize = 2 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(40);
 const SCHEDULE: Duration = Duration::from_secs(60);
 const VIEWER_SNAPSHOT_AGE: Duration = Duration::from_secs(60);
+const MAX_CAPTURES: usize = 4;
 
 fn hex(value: &str, lengths: &[usize], upper_only: bool) -> bool {
     lengths.contains(&value.len())
@@ -159,6 +160,8 @@ struct Inner {
     hub: Hub,
     shots: Mutex<HashMap<String, Shot>>,
     tried: Mutex<HashMap<String, Instant>>,
+    capturing: Mutex<HashSet<String>>,
+    captures: Arc<Semaphore>,
     put_lock: tokio::sync::Mutex<()>,
     auth: String,
     http: Client<HttpConnector, Empty<Bytes>>,
@@ -190,6 +193,8 @@ impl Cameras {
                 hub,
                 shots: Mutex::default(),
                 tried: Mutex::default(),
+                capturing: Mutex::default(),
+                captures: Arc::new(Semaphore::new(MAX_CAPTURES)),
                 put_lock: tokio::sync::Mutex::new(()),
                 auth: format!("Basic {credentials}"),
                 http: Client::builder(TokioExecutor::new()).build_http(),
@@ -215,6 +220,7 @@ impl Cameras {
         for (entity, url) in streams {
             let source = (url, plugin.to_owned());
             if s.urls.get(&entity) != Some(&source) {
+                self.inner.shots.lock().unwrap().remove(&entity);
                 s.dirty.insert(entity.clone());
                 s.urls.insert(entity.clone(), source);
             }
@@ -295,9 +301,22 @@ impl Cameras {
     }
 
     pub async fn capture(&self, entity: &str) -> anyhow::Result<()> {
-        if !self.has(entity) {
-            anyhow::bail!("no stream");
+        let source = self.source(entity).ok_or_else(|| anyhow::anyhow!("no stream"))?;
+        if !enabled(&self.inner.hub, entity) {
+            anyhow::bail!("turned off");
         }
+        if !self.inner.capturing.lock().unwrap().insert(entity.to_owned()) {
+            return Ok(());
+        }
+        let result = match self.inner.captures.clone().try_acquire_owned() {
+            Ok(_permit) => self.grab(entity, source).await,
+            Err(_) => Err(anyhow::anyhow!("too many captures")),
+        };
+        self.inner.capturing.lock().unwrap().remove(entity);
+        result
+    }
+
+    async fn grab(&self, entity: &str, source: (String, String)) -> anyhow::Result<()> {
         let uri = format!(
             "{}/api/frame.jpeg?src={}&timeout={}s",
             self.inner.base,
@@ -323,7 +342,8 @@ impl Cameras {
         if !jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) {
             anyhow::bail!("not a JPEG");
         }
-        if self.has(entity) {
+        let streams = self.inner.streams.lock().unwrap();
+        if streams.urls.get(entity) == Some(&source) && enabled(&self.inner.hub, entity) {
             let shot = Shot {
                 jpeg,
                 at: SystemTime::now(),
@@ -336,6 +356,7 @@ impl Cameras {
                 .unwrap()
                 .insert(entity.to_owned(), Instant::now());
         }
+        drop(streams);
         Ok(())
     }
 
