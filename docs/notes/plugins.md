@@ -84,6 +84,8 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 
 ## Approval and deploy
 
+- `plugins/examples/hello` is the documented Hello World: Apache-2.0 so it can be copied, tested in the `plugins` CI job, outside the bundled-plugin glob and the default stack (own `compose.yml` profile).
+
 - `deploy/init.sh` creates the master key and the MQTT users of core, discovery and the built-in plugins, which run in the default stack. For any other plugin, `deploy/mqtt-user.sh <plugin>` creates its user and password secret. That is the approval. Then `docker compose kill -s HUP mosquitto` to reload, and enable the plugin's compose profile.
 - Secrets are 0644 inside a 0700 `deploy/secrets/`: compose bind-mounts them unchanged and containers run as other uids.
 - Third-party plugins run under compose profiles, so an unapproved plugin (no secret file) is never started.

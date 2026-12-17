@@ -19,6 +19,7 @@ updates:
       - /plugins/resideo
       - /plugins/tapo
       - /plugins/discovery
+      - /plugins/examples/hello
     schedule:
       interval: weekly
     versioning-strategy: increase-if-necessary
@@ -68,6 +69,7 @@ updates:
       - /plugins/tapo
       - /plugins/discovery
       - /plugins/mysa
+      - /plugins/examples/hello
       - /deploy/images/mosquitto
       - /deploy/images/go2rtc
     schedule:

@@ -1,0 +1,25 @@
+services:
+  hello:
+    profiles: [hello]
+    image: casona-plugin-hello
+    build:
+      context: ../plugins
+      dockerfile: examples/hello/Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    cpus: 0.5
+    mem_limit: 384m
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: hello
+    secrets:
+      - source: mqtt_hello_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
+secrets:
+  mqtt_hello_password:
+    file: ./secrets/mqtt_hello_password

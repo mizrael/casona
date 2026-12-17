@@ -1,0 +1,11 @@
+# Backup and restore
+
+**Settings > System > Backup > Export** saves an encrypted `.casona` file. Choose a passphrase of at least 16 characters and keep it: without it the file can't be restored.
+
+The file holds users and API tokens, rooms, device names and rooms, dashboards, automations, integration accounts, the Secure address and recognition settings. It doesn't hold the install's secrets, broker files, TLS certificate or voice pairing; keep `~/.local/share/casona` and the Docker volumes for those.
+
+**Restore** is on the same page, or on the welcome screen of a fresh install. Pick the file, enter the passphrase, review what it contains and confirm. It replaces everything. Casona keeps a snapshot of the old data; see the [deploy notes](../notes/deploy.md) to roll back.
+
+Some accounts may need [setting up again](../integrations/README.md#setting-an-account-up-again) if their provider rotated a token since the export.
+
+Format and checks: [backup notes](../notes/backup.md).

@@ -1,4 +1,4 @@
-# Setup guides
+# Integrations
 
 How to connect your devices to Casona. You need an admin account.
 
@@ -7,9 +7,11 @@ How to connect your devices to Casona. You need an admin account.
 - [Mysa](mysa.md): Mysa baseboard and in-floor thermostats
 - [Resideo](resideo.md): thermostats in the Resideo Connect app
 - [Neon Clock](neon-clock.md): DIY ESP32-S3 alarm clock and internet radio
-- [Secure address](secure-address.md): a trusted `https://<name>.duckdns.org` address for Casona, with no certificate to install
+- [Write your own](../developers/integrations.md): build an integration with the Python SDK
 
 ## Where things are
+
+<img src="../images/integrations.webp" alt="Integrations tab with the found card and five integrations" width="280"> <img src="../images/found.webp" alt="Found devices with add and ignore buttons" width="280">
 
 - **Integrations** (tab bar) lists every integration. Open one to see its accounts, its latest log lines and the **Add** button. **Add** shows only while the integration is online.
 - When Casona finds a device on your network, a card with a count appears at the top of **Integrations** and a badge on the tab. Open it and tap a device to add it: its address is already known, so the wizard skips that field. Tap the crossed-out eye, then **Ignore**, to hide one. Only three show at a time; add any others by hand.
