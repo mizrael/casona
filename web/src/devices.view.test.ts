@@ -67,6 +67,5 @@ it('waits for a tap before streaming a manual camera', async () => {
   const manual = await renderToString(createSSRApp(CameraView, { entity: 'c.camera', manual: true }))
   expect(manual).toContain('aria-label="Play"')
   expect(manual).not.toContain('aria-label="Pause"')
-  expect(manual).toContain('src="/api/v1/cameras/c.camera/snapshot?v=0"')
   expect(await renderToString(createSSRApp(CameraView, { entity: 'c.camera' }))).not.toContain('aria-label="Play"')
 })

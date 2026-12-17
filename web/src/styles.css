@@ -143,8 +143,8 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 10px; }
 .live .full { right: 10px; bottom: 10px; }
 .live .stop { right: 10px; top: 10px; }
 .live .full .i, .live .stop .i { width: 18px; height: 18px; }
-.live .play { position: relative; width: 88px; height: 88px; border-radius: 50%; border: 0; background: #000b; color: #fff; display: grid; place-items: center; cursor: pointer; }
-.live .play .i { margin-left: 6px; }
+.live .play { position: relative; width: 60px; height: 60px; border-radius: 50%; border: 0; background: #000b; color: #fff; display: grid; place-items: center; cursor: pointer; }
+.live .play .i { margin-left: 4px; }
 
 .mono { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; font-weight: 800; color: #fff; flex: none; font-size: 18px; }
 .mono.lg { width: 72px; height: 72px; border-radius: 22px; font-size: 30px; margin: 0 auto; }

@@ -1,5 +1,4 @@
 import type { Device, Entity, Room, Widget, WidgetType } from './api/client'
-import { onBattery } from './devices'
 import { WIDGET_KINDS, current, deviceEntities, formatState, isTemperature, number, setpoint } from './kinds'
 import { t, type Key } from './i18n'
 import type { IconName } from './icons'
@@ -105,9 +104,7 @@ export function widgetCamera(device: Device | undefined, entities: Iterable<Enti
   if (!device?.enabled) return undefined
   const list = [...entities].filter((e) => e.device === device.id)
   const camera = list.find((e) => e.kind === 'camera')
-  if (!camera) return undefined
-  if (device.always_on) return { entity: camera.id, manual: false }
-  return onBattery(device, list) ? { entity: camera.id, manual: true } : undefined
+  return camera && { entity: camera.id, manual: !device.always_on }
 }
 
 export function moved<T>(list: T[], from: number, to: number): T[] {

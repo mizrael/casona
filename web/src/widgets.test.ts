@@ -75,16 +75,14 @@ describe('camera live view', () => {
     expect(devicePatch({ ...original, snapshot_minutes: 60 }, { ...draft, snapshot_minutes: null })).toEqual({ always_on: true, snapshot_minutes: null })
   })
 
-  it('plays always-on cameras in widgets and gives battery cameras a play button', () => {
+  it('plays always-on cameras by themselves and on-demand ones on tap', () => {
     const cam = entity('c', 'cam', 'camera', null)
     const list = [entity('c', 'privacy', 'switch', false), cam]
-    const wired = { ...device('c', 1), plugin: 'tapo', model: 'C100' }
-    expect(widgetCamera(wired, list)).toBeUndefined()
-    expect(widgetCamera({ ...wired, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
-    expect(widgetCamera({ ...wired, always_on: true, enabled: false }, list)).toBeUndefined()
-    const battery = { ...wired, model: 'C410' }
-    expect(widgetCamera(battery, list)).toEqual({ entity: cam.id, manual: true })
-    expect(widgetCamera({ ...battery, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
+    const c = device('c', 1)
+    expect(widgetCamera(c, list)).toEqual({ entity: cam.id, manual: true })
+    expect(widgetCamera({ ...c, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
+    expect(widgetCamera({ ...c, always_on: true, enabled: false }, list)).toBeUndefined()
+    expect(widgetCamera(device('a', 1), list)).toBeUndefined()
     expect(widgetCamera(undefined, list)).toBeUndefined()
   })
 
