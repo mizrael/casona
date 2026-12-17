@@ -21,6 +21,7 @@ Approve and start any other plugin (see [Install another integration](../integra
 
 ```sh
 ./integration.sh add <plugin> <compose file>
+./integration.sh add https://example.com/compose.yml
 ```
 
 Core serves the web UI and API on https://localhost:8443 (self-signed until you put `cert.pem` and `key.pem` in `/data/tls`). For a certificate the browser trusts, run `deploy/local-cert.sh` (needs `brew install mkcert`; add names or IPs used by other devices, and install `$(mkcert -CAROOT)/rootCA.pem` on phones; see [deploy notes](../notes/deploy.md)). API: `/api/v1`, spec at `/api/v1/openapi.json`.

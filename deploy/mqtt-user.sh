@@ -2,7 +2,7 @@
 set -eu
 name="${1:?usage: mqtt-user.sh <name>}"
 echo "$name" | grep -Eq '^[a-z0-9_]{1,64}$' || { echo "name must match [a-z0-9_]{1,64}" >&2; exit 1; }
-case "$name" in state|device|command|plugin|user) echo "$name is reserved" >&2; exit 1 ;; esac
+case "$name" in state|device|command|plugin|user|assistant|installer) echo "$name is reserved" >&2; exit 1 ;; esac
 passwd=passwd
 [ "$name" = discovery ] && passwd='passwd-discovery'
 cd "$(dirname "$0")"

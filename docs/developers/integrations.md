@@ -100,6 +100,38 @@ In Casona:
 3. **Devices** shows **Hello Desk** with a **Power** switch. Toggle it.
 4. Each toggle fires `hello.toggled`; pick it as an **Event** trigger in a new automation.
 
+## Share it
+
+Publish the image to a registry, then share a link to a Compose file like this one. Users install it with `./integration.sh add <link>`.
+
+```yaml
+services:
+  hello:
+    profiles: [hello]
+    image: ghcr.io/example/hello@sha256:<digest>
+    user: "1001:1001"
+    environment:
+      CASONA_PLUGIN_ID: hello
+    secrets:
+      - source: mqtt_hello_password
+        target: mqtt_password
+    networks: [bus]
+    depends_on: [mosquitto]
+
+secrets:
+  mqtt_hello_password:
+    file: ./secrets/mqtt_hello_password
+```
+
+`./integration.sh check <file>` runs the install check and prints `id=… image=…` or `error=<code>`. Casona never runs your file: it generates its own from your service id, image and environment.
+
+- One service, named after its profile and the plugin id (not built in or reserved, such as `core` or `assistant`).
+- The image pinned by digest; `environment` as a map of up to 32 plain values.
+- Other keys only with the values above, or the `x-plugin` limits in `deploy/docker-compose.yml`. Anything else is refused, such as `command`, volumes, ports, `privileged`, `network_mode`, `container_name`, `hostname`, aliases, `include` and `extends`.
+- Plain ASCII, without `$`, `\`, `!`, `&` or `*`: no variables, escapes, tags, anchors or aliases.
+
+Keep one stable link and image repository: users upgrade by running `add` with the same link, and Casona refuses an update whose link or repository changed. For each version, update the digest in the file behind that link. Users trust you by your GitHub, GitLab or Codeberg account, or your website; every install and update is scanned for known vulnerabilities.
+
 ## Test it
 
 ```sh
