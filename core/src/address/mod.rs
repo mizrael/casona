@@ -403,8 +403,12 @@ impl Address {
                     Err(failure) => setup.error = Some(failure),
                 }
             }
+            let failed = result == Err(AddressFailure::CertificateFailed);
+            if failed {
+                address.state().failed = true;
+            }
             drop(work);
-            if result == Err(AddressFailure::CertificateFailed) {
+            if failed {
                 address.0.wake.notify_one();
             }
         });
@@ -435,6 +439,8 @@ impl Address {
                 tracing::warn!(error = %e, "secure address certificate failed");
                 AddressFailure::CertificateFailed
             })?;
+        } else {
+            self.state().failed = false;
         }
         self.0.parts.logs.write(Log::new(
             CORE,
@@ -511,15 +517,19 @@ impl Address {
 
     async fn renewals(self) {
         let mut failures = 0;
+        let mut wait = Duration::ZERO;
         loop {
-            let wait = {
-                let _work = self.0.work.lock().await;
-                self.tick(&mut failures).await
-            };
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                _ = self.0.wake.notified() => tokio::time::sleep(HOUR).await,
+                _ = self.0.wake.notified() => {
+                    if self.state().failed {
+                        wait = HOUR;
+                        continue;
+                    }
+                }
             }
+            let _work = self.0.work.lock().await;
+            wait = self.tick(&mut failures).await;
         }
     }
 
