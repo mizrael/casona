@@ -99,8 +99,12 @@ case "${1:-}:$#" in
   update:1) update ;;
   refresh-loop:1)
     while :; do
-      update || true
-      sleep $((day + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 3600))
+      wait=$day
+      if ! update; then
+        echo "Vulnerability database refresh failed; retrying in an hour" >&2
+        wait=0
+      fi
+      sleep $((wait + 3600 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 3600))
     done
     ;;
   *) echo "usage: casona-scan image|status|update|refresh-loop" >&2; exit 2 ;;
