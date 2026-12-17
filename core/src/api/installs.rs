@@ -169,6 +169,36 @@ fn with_flow<T>(
     }
 }
 
+fn busy_with(installer: &Installer, id: &str) -> bool {
+    let flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    flows.values().any(|f| {
+        f.expires > now
+            && f.view.id == id
+            && matches!(
+                f.view.status,
+                FlowStatus::Preparing | FlowStatus::Installing | FlowStatus::Removing | FlowStatus::Findings { .. }
+            )
+    })
+}
+
+fn reuse(installer: &Installer, admin: &Admin, id: &str, digest: &str) -> Option<FlowView> {
+    let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let credential = admin.0.credential_digest();
+    let flow = flows.values_mut().find(|f| {
+        f.expires > now
+            && f.user == admin.0.user.id
+            && f.credential == credential
+            && f.view.kind == FlowKind::Update
+            && f.view.id == id
+            && f.view.digest.as_deref() == Some(digest)
+            && f.view.status == FlowStatus::Confirm
+    })?;
+    flow.expires = now + FLOW_TTL;
+    Some(flow.view.clone())
+}
+
 fn set_status(installer: &Installer, flow: &str, status: FlowStatus, receipt: Option<String>) {
     let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(f) = flows.get_mut(flow) {
@@ -271,6 +301,10 @@ async fn confirm(
     Json(input): Json<ConfirmRequest>,
 ) -> ApiResult<(StatusCode, Json<FlowView>)> {
     let installer = enabled(&state)?;
+    let id = with_flow(installer, &admin, &flow, |f| Ok(f.view.id.clone()))?;
+    if busy_with(installer, &id) {
+        return Err(ApiError::Conflict("busy".into()));
+    }
     let (view, file) = with_flow(installer, &admin, &flow, |f| {
         if f.view.status != FlowStatus::Confirm {
             return Err(ApiError::Conflict("flow already started".into()));
@@ -504,6 +538,9 @@ async fn check_update(
     {
         return Ok(Json(None));
     }
+    if let Some(existing) = reuse(installer, &admin, &id, &checked.digest) {
+        return Ok(Json(Some(existing)));
+    }
     Ok(Json(Some(store(
         installer,
         &admin,
@@ -609,9 +646,14 @@ async fn uninstall(
 ) -> ApiResult<(StatusCode, Json<FlowView>)> {
     let installer = enabled(&state)?;
     let current = installer.state().await.map_err(refused)?;
-    let Some(installed) = current.installed.iter().find(|i| i.id == id) else {
-        return Err(ApiError::NotFound);
+    let digest = match current.installed.iter().find(|i| i.id == id) {
+        Some(installed) => Some(installed.digest.clone()),
+        None if record(&state, &id).await?.is_some() => None,
+        None => return Err(ApiError::NotFound),
     };
+    if busy_with(installer, &id) {
+        return Err(ApiError::Conflict("busy".into()));
+    }
     let view = FlowView {
         flow: random_secret(),
         id: id.clone(),
@@ -619,7 +661,7 @@ async fn uninstall(
         source: None,
         author: None,
         image: None,
-        digest: Some(installed.digest.clone()),
+        digest,
         current_digest: None,
         status: FlowStatus::Removing,
     };

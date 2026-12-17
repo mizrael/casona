@@ -67,7 +67,7 @@ scan() {
   head -c $((max + 1)) > "$work/image.tar"
   [ "$(wc -c < "$work/image.tar")" -le "$max" ] || not_scanned too_big
   TMPDIR=$work/tmp GRYPE_DB_CACHE_DIR=$db/current \
-    grype "docker-archive:$work/image.tar" -q -o json > "$work/tmp/report.json" 2> /dev/null || not_scanned failed
+    timeout 540 grype "docker-archive:$work/image.tar" -q -o json > "$work/tmp/report.json" 2> /dev/null || not_scanned failed
   rm -f "$work/image.tar"
   jq -c --argjson db "$(database | public)" '
     def short: if type == "string" and length <= 64 then . else "?" end;
