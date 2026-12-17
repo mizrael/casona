@@ -54,7 +54,7 @@ fn parse(address: &Address, name: &str, token: Option<&str>) -> ApiResult<(Strin
     let name = address::parse_name(name).ok_or_else(|| ApiError::BadRequest("invalid name".into()))?;
     let token = match token {
         Some(token) => Token::parse(token),
-        None => address.saved_token(),
+        None => address.saved_token(&name),
     }
     .ok_or_else(|| ApiError::BadRequest("invalid token".into()))?;
     Ok((name, token))

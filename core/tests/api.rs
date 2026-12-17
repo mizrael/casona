@@ -2731,6 +2731,15 @@ async fn secure_address_is_admin_only_hides_the_token_and_pins_only_its_name() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = call(
+        &t.router,
+        "POST",
+        "/api/v1/address/check",
+        Some(&admin),
+        Some(json!({"name": "other"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let (status, headers, ping) = headers_for(&t.router, "demo.duckdns.org:8443", "/api/v1/address/ping").await;
     assert_eq!(status, StatusCode::OK);

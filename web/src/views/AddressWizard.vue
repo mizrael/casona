@@ -29,7 +29,7 @@ const leave = computed(() => {
 const step = ref(1)
 const name = ref('')
 const token = ref('')
-const saved = ref(false)
+const saved = ref('')
 const pending = ref(false)
 const ip = ref('')
 const invalid = ref<'' | Field>('')
@@ -42,9 +42,11 @@ const copied = ref(false)
 const lost = ref(false)
 let misses = 0
 let timer: ReturnType<typeof setInterval> | undefined
+let gone = false
 
 const host = computed(() => `${name.value}${SUFFIX}`)
 const url = computed(() => addressUrl(name.value, location.port))
+const keep = computed(() => !!saved.value && cleanName(name.value) === saved.value)
 const failed = computed(() => !!job.value?.error || reach.value === 'bad' || lost.value)
 
 function mark(i: number): Mark {
@@ -63,6 +65,7 @@ const checks = computed(() => [
 
 onMounted(async () => {
   const { data } = await api.GET('/address')
+  if (gone) return
   if (!data) {
     ip.value ||= lanIp(location.hostname)
     return
@@ -72,7 +75,7 @@ onMounted(async () => {
     return
   }
   name.value ||= data.name ?? ''
-  saved.value = !!data.name
+  saved.value = data.name ?? ''
   ip.value ||= data.ip || lanIp(data.lan_ip, location.hostname)
   if (route.query.verify !== '1' && data.name && !data.expires && !data.setup) {
     pending.value = true
@@ -85,7 +88,10 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(stop)
+onBeforeUnmount(() => {
+  gone = true
+  stop()
+})
 
 function stop() {
   clearInterval(timer)
@@ -112,11 +118,11 @@ async function send<T>(request: () => Promise<T>): Promise<T | null> {
 }
 
 function body() {
-  return { name: name.value, token: saved.value ? undefined : token.value.trim() }
+  return { name: name.value, token: keep.value ? undefined : token.value.trim() }
 }
 
 async function refused() {
-  saved.value = false
+  saved.value = ''
   await fail({ field: 'token', message: t(FAILURE.token_refused) })
 }
 
@@ -126,7 +132,7 @@ function edit() {
 }
 
 async function change() {
-  saved.value = false
+  saved.value = ''
   token.value = ''
   await nextTick()
   document.getElementById('token')?.focus()
@@ -142,7 +148,7 @@ async function issued() {
 async function check() {
   error.value = ''
   invalid.value = ''
-  const bad = inputError(name.value, saved.value ? null : token.value)
+  const bad = inputError(name.value, keep.value ? null : token.value)
   if (bad) return fail(bad)
   name.value = cleanName(name.value)
   const result = await send(() => api.POST('/address/check', { body: body() }))
@@ -201,7 +207,7 @@ async function poll() {
     stop()
     if (data.setup.error === 'token_refused') {
       step.value = 1
-      saved.value = false
+      saved.value = ''
       invalid.value = 'token'
     }
     error.value = t(FAILURE[data.setup.error])
@@ -284,7 +290,7 @@ function open() {
       </div>
       <div class="field">
         <label for="token"><Icon name="key" />{{ t('address.token') }}</label>
-        <div v-if="saved" class="saved-token">
+        <div v-if="keep" class="saved-token">
           <span class="dots" aria-hidden="true">••••••••</span>
           <span class="pill ok"><Icon name="check" />{{ t('address.saved') }}</span>
           <button id="token" type="button" @click="change"><Icon name="edit" />{{ t('address.change') }}</button>

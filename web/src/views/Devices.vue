@@ -63,13 +63,13 @@ function change(key: string, event: Event) {
         </select>
       </label>
     </div>
-    <section v-if="tree.count" class="card device-list"><DeviceTree :branches="tree.branches" details /></section>
-    <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="search" /></div>
-    <div v-else-if="live.lost" class="empty state" role="alert">
+    <div v-if="live.lost" :class="['empty', 'state', { small: tree.count }]" role="alert">
       <Icon name="wifioff" />
       <strong>{{ t('devices.offline') }}</strong>
       <a v-if="secure" class="btn" :href="secure.url"><Icon name="ext" />{{ t('common.open') }} {{ secure.host }}</a>
     </div>
-    <div v-else class="empty state" role="status"><Icon name="auto" class="spin" /><strong>{{ t('devices.connecting') }}</strong></div>
+    <section v-if="tree.count" class="card device-list"><DeviceTree :branches="tree.branches" details /></section>
+    <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="search" /></div>
+    <div v-else-if="!live.lost" class="empty state" role="status"><Icon name="auto" class="spin" /><strong>{{ t('devices.connecting') }}</strong></div>
   </main>
 </template>
