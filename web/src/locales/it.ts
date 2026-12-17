@@ -257,7 +257,7 @@ export const it: Record<keyof typeof en, string> = {
   'camera.liveTag': 'LIVE',
   'camera.fullScreen': 'Schermo intero',
   'camera.play': 'Riproduci',
-  'camera.stop': 'Interrompi',
+  'camera.pause': 'Pausa',
   'camera.onDemand': 'Su richiesta',
   'camera.alwaysOn': 'Sempre attiva',
   'camera.drains': 'Sempre attiva scarica la batteria',

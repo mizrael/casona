@@ -43,7 +43,6 @@ const RECONCILE: Duration = Duration::from_secs(60);
 const MAX_JPEG: usize = 2 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(40);
 const SCHEDULE: Duration = Duration::from_secs(60);
-const VIEWER_SNAPSHOT_DELAY: Duration = Duration::from_secs(5);
 const VIEWER_SNAPSHOT_AGE: Duration = Duration::from_secs(60);
 
 fn hex(value: &str, lengths: &[usize], upper_only: bool) -> bool {
@@ -666,15 +665,14 @@ async fn relay(
     if socket.send(Message::Text(Utf8Bytes::from(reply))).await.is_err() {
         return;
     }
-    let grab = (!cameras.fresh(&entity)).then(|| {
+    if !cameras.fresh(&entity) {
         let (cameras, entity) = (cameras.clone(), entity.clone());
         tokio::spawn(async move {
-            tokio::time::sleep(VIEWER_SNAPSHOT_DELAY).await;
             if let Err(e) = cameras.capture(&entity).await {
-                tracing::debug!(entity, error = %e, "camera snapshot failed");
+                tracing::info!(entity, error = %e, "camera snapshot failed");
             }
-        })
-    });
+        });
+    }
     let mut revalidate = tokio::time::interval(REVALIDATE);
     revalidate.tick().await;
     loop {
@@ -704,9 +702,6 @@ async fn relay(
                 }
             }
         }
-    }
-    if let Some(grab) = grab {
-        grab.abort();
     }
     let _ = tokio::time::timeout(SEND_TIMEOUT, upstream.close(None)).await;
     let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(None))).await;

@@ -59,6 +59,7 @@ export const ICONS = {
   music: [["path", {"d": "M9 18V5l12-3v13"}], ["circle", {"cx":"6","cy":"18","r":"3"}], ["circle", {"cx":"18","cy":"15","r":"3"}]],
   next: [["path", {"d": "m9 18 6-6-6-6"}]],
   picnic: [["path", {"d": "M3 12h18M5 12l2-8h10l2 8M4 17h16M8 12l-3 9M16 12l3 9"}]],
+  pause: [["rect", {"x": "6", "y": "5", "width": "4", "height": "14", "rx": "1"}], ["rect", {"x": "14", "y": "5", "width": "4", "height": "14", "rx": "1"}]],
   play: [["path", {"d": "M7 4v16l13-8z"}]],
   plug: [["path", {"d": "M9 2v6M15 2v6"}], ["path", {"d": "M6 8h12v3a6 6 0 0 1-12 0z"}], ["path", {"d": "M12 17v5"}]],
   plus: [["path", {"d": "M12 5v14M5 12h14"}]],

@@ -64,7 +64,7 @@ onBeforeUnmount(() => {
     <span v-if="playing" class="tag"><span class="dot"></span>{{ t('camera.liveTag') }}</span>
     <button v-else-if="!started" class="play" type="button" :aria-label="t('camera.play')" @click="connect"><Icon name="play" size="xl" /></button>
     <Icon v-else name="auto" size="xl" class="spin" />
-    <button v-if="manual && started" class="icon-btn stop" type="button" :aria-label="t('camera.stop')" @click="halt"><Icon name="stop" /></button>
+    <button v-if="manual && started" class="icon-btn stop" type="button" :aria-label="t('camera.pause')" @click="halt"><Icon name="pause" /></button>
     <button class="icon-btn full" type="button" :aria-label="t('camera.fullScreen')" @click="full"><Icon name="expand" /></button>
   </div>
 </template>
