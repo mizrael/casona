@@ -149,7 +149,8 @@ class Account:
         self.shadows: dict[str, dict[str, Any]] = {}
         self.announced: list[Device] | None = None
         self.task: asyncio.Task[None] | None = None
-        self.readbacks: dict[str, asyncio.Task[None]] = {}
+        self.readbacks: dict[str, asyncio.TimerHandle] = {}
+        self.reading: set[asyncio.Task[None]] = set()
         self.stopped = False
         self.problem = Problem(hub, entry)
 
@@ -264,10 +265,17 @@ class Account:
             return
         if mac in self.readbacks:
             self.readbacks[mac].cancel()
-        self.readbacks[mac] = asyncio.create_task(self._read_back(mac))
+        self.readbacks[mac] = asyncio.get_running_loop().call_later(READBACK, self._spawn, mac)
+
+    def _spawn(self, mac: str) -> None:
+        self.readbacks.pop(mac, None)
+        if self.stopped:
+            return
+        task = asyncio.create_task(self._read_back(mac))
+        self.reading.add(task)
+        task.add_done_callback(self.reading.discard)
 
     async def _read_back(self, mac: str) -> None:
-        await asyncio.sleep(READBACK)
         try:
             async with self.writing:
                 if mac in self.shadows:
@@ -275,13 +283,13 @@ class Account:
                     await self.publish(mac)
         except ResideoError as error:
             log.info("entry %s: read-back failed (%s)", self.entry, error)
-        finally:
-            if self.readbacks.get(mac) is asyncio.current_task():
-                del self.readbacks[mac]
 
     def cancel(self) -> list[asyncio.Task[None]]:
         self.stopped = True
-        tasks = [t for t in (self.task, *self.readbacks.values()) if t is not None]
+        for handle in self.readbacks.values():
+            handle.cancel()
+        self.readbacks.clear()
+        tasks = [t for t in (self.task, *self.reading) if t is not None]
         for task in tasks:
             task.cancel()
         return tasks
