@@ -7,6 +7,7 @@ How to connect your devices to Casona. You need to be an admin.
 - [Mysa](mysa.md): Mysa baseboard and in-floor thermostats
 - [Resideo](resideo.md): thermostats in the Resideo Connect app
 - [Neon Clock](neon-clock.md): DIY ESP32-S3 alarm clock and internet radio
+- [Speech recognition](speech.md): a Whisper server on your LAN for voice commands
 - [Install another integration](install.md): add one without stopping Casona
 - [Write your own](../developers/integrations.md): build an integration with the Python SDK
 
