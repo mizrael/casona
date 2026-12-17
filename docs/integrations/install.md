@@ -29,4 +29,6 @@ Remove its accounts in **Integrations** first, then:
 ./integration.sh remove hello /path/to/hello/compose.yml
 ```
 
-It stops the container and deletes the integration's broker account, so it can't connect again.
+It stops the container and deletes the integration's broker account, so it can't connect again. Accounts you didn't remove stay in Casona and show as down.
+
+Built-in integrations can't be removed. Removing an account works for every integration; see [Removing an account](README.md#removing-an-account).

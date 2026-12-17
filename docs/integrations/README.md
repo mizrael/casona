@@ -37,6 +37,12 @@ How to connect your devices to Casona. You need an admin account.
 | `<device> unavailable` / `<device> available again` | A device went offline or came back. | Check the device has power and network. |
 | `Message withheld` | The integration's message failed Casona's log checks, for example because it looked like it held a secret. | Open the log line for any remaining details; the original text isn't kept. |
 
+## Removing an account
+
+Open the integration, open the account, tap **Remove** and confirm. Casona stops the account and deletes it with all its devices. Dashboards and automations that used them aren't changed; update them yourself.
+
+To remove the integration itself, see [Install another integration](install.md#remove-it). Integrations and devices can't be turned off temporarily yet ([#17](https://github.com/mizrael/casona/issues/17)).
+
 ## Setting an account up again
 
 Some errors say "set ... up again". Go to **Integrations**, open the integration, open the account, tap **Remove** and confirm, then **Add** it again. Casona treats the new account's devices as new: pick their rooms again and update any dashboards and automations that used the old ones.
