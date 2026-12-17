@@ -55,7 +55,10 @@ pub struct Device {
     pub available: bool,
     pub enabled: bool,
     pub always_on: bool,
+    pub snapshot_minutes: Option<u32>,
 }
+
+pub const SNAPSHOT_MINUTES: [u32; 3] = [15, 60, 180];
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Label {
@@ -65,6 +68,7 @@ pub struct Label {
     pub icon: Option<DeviceIcon>,
     pub enabled: bool,
     pub always_on: bool,
+    pub snapshot_minutes: Option<u32>,
 }
 
 impl Default for Label {
@@ -76,6 +80,7 @@ impl Default for Label {
             icon: None,
             enabled: true,
             always_on: false,
+            snapshot_minutes: None,
         }
     }
 }
@@ -90,6 +95,7 @@ impl Label {
         device.icon = self.icon;
         device.enabled = self.enabled;
         device.always_on = self.always_on;
+        device.snapshot_minutes = self.snapshot_minutes;
     }
 }
 

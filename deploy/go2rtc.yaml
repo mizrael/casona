@@ -3,7 +3,7 @@ api:
   username: core
   password: ${go2rtc_password}
   local_auth: true
-  allow_paths: [/api/streams, /api/preload, /api/ws]
+  allow_paths: [/api/streams, /api/preload, /api/frame.jpeg, /api/ws]
 rtsp:
   listen: ""
 webrtc:

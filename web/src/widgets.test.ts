@@ -70,6 +70,9 @@ describe('camera live view', () => {
     expect(devicePatch(original, draft)).toEqual({})
     draft.always_on = true
     expect(devicePatch(original, draft)).toEqual({ always_on: true })
+    draft.snapshot_minutes = 60
+    expect(devicePatch(original, draft)).toEqual({ always_on: true, snapshot_minutes: 60 })
+    expect(devicePatch({ ...original, snapshot_minutes: 60 }, { ...draft, snapshot_minutes: null })).toEqual({ always_on: true, snapshot_minutes: null })
   })
 
   it('plays always-on cameras in widgets and gives battery cameras a play button', () => {

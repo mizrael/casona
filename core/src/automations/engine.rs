@@ -451,6 +451,7 @@ mod tests {
             available: true,
             enabled: true,
             always_on: false,
+            snapshot_minutes: None,
         };
         let entity = Entity {
             id: "d.t".into(),

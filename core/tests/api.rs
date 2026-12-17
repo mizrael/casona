@@ -124,6 +124,7 @@ async fn add_device(hub: &Hub) -> Entity {
         available: true,
         enabled: true,
         always_on: false,
+        snapshot_minutes: None,
     };
     let entity = Entity {
         id: entity_id(&id, "temperature"),
@@ -1680,6 +1681,33 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     assert_eq!((status, &body["always_on"]), (StatusCode::OK, &json!(true)));
     let (_, body, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"name": "Node"}))).await;
     assert_eq!(body["always_on"], json!(true));
+    let (status, _, _) = call(
+        &router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({"snapshot_minutes": 5})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body, _) = call(
+        &router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({"snapshot_minutes": 60})),
+    )
+    .await;
+    assert_eq!(body["snapshot_minutes"], json!(60));
+    let (_, body, _) = call(
+        &router,
+        "PATCH",
+        &device,
+        Some(&admin),
+        Some(json!({"snapshot_minutes": null})),
+    )
+    .await;
+    assert_eq!(body["snapshot_minutes"], Value::Null);
 
     let (status, _, _) = call(&router, "PATCH", "/api/v1/plugins/nope", Some(&admin), off.clone()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2155,6 +2183,17 @@ async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
     let router = Router::new()
         .route("/api/streams", any(streams))
         .route("/api/preload", any(preload))
+        .route(
+            "/api/frame.jpeg",
+            get(|headers: axum::http::HeaderMap, RawQuery(query): RawQuery| async move {
+                use axum::response::IntoResponse;
+                let query = query.unwrap_or_default();
+                if !authorized(&headers) || !query.contains("timeout=35s") {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                vec![0xFFu8, 0xD8, 0xFF, 0xE0, 1, 2].into_response()
+            }),
+        )
         .route("/api/ws", get(ws))
         .with_state(fake.clone());
     (serve(router).await, fake)
@@ -2190,6 +2229,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 available: true,
                 enabled: true,
                 always_on: false,
+                snapshot_minutes: None,
             },
             entities: vec![Entity {
                 id: camera.clone(),
@@ -2237,6 +2277,26 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     fake.streams.lock().unwrap().clear();
 
     let cookie = login(&t.router, "bob", "bob-password-12").await;
+    let shot = format!("/api/v1/cameras/{camera}/snapshot");
+    let (status, _, _) = call(&t.router, "GET", &shot, Some(&cookie), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(cameras.capture("nope.camera").await.is_err());
+    cameras.capture(&camera).await.unwrap();
+    let (status, _, _) = call(&t.router, "GET", &shot, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let req = axum::http::Request::builder()
+        .uri(&shot)
+        .header(header::HOST, HOST)
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let res = t.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(res.headers()[header::LAST_MODIFIED].to_str().unwrap().ends_with(" GMT"));
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
     let addr = serve(t.router.clone()).await;
     let url = |entity: &str| format!("ws://{addr}/api/v1/cameras/{entity}/stream");
     let request = |entity: &str, origin: Option<&str>| {

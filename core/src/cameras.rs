@@ -1,16 +1,16 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Empty, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
@@ -40,6 +40,11 @@ const RETRY_MIN: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
 const REGISTER_RETRY_MAX: Duration = Duration::from_secs(300);
 const RECONCILE: Duration = Duration::from_secs(60);
+const MAX_JPEG: usize = 2 * 1024 * 1024;
+const FRAME_TIMEOUT: Duration = Duration::from_secs(40);
+const SCHEDULE: Duration = Duration::from_secs(60);
+const VIEWER_SNAPSHOT_DELAY: Duration = Duration::from_secs(5);
+const VIEWER_SNAPSHOT_AGE: Duration = Duration::from_secs(60);
 
 fn hex(value: &str, lengths: &[usize], upper_only: bool) -> bool {
     lengths.contains(&value.len())
@@ -144,9 +149,17 @@ struct Applied {
     preload: bool,
 }
 
+struct Shot {
+    jpeg: Bytes,
+    at: SystemTime,
+    taken: Instant,
+}
+
 struct Inner {
     base: String,
     hub: Hub,
+    shots: Mutex<HashMap<String, Shot>>,
+    tried: Mutex<HashMap<String, Instant>>,
     put_lock: tokio::sync::Mutex<()>,
     auth: String,
     http: Client<HttpConnector, Empty<Bytes>>,
@@ -165,6 +178,7 @@ impl Cameras {
     pub fn spawn(base: String, password: &str, hub: Hub) -> Cameras {
         let cameras = Cameras::new(base, password, hub);
         tokio::spawn(cameras.clone().sync());
+        tokio::spawn(cameras.clone().schedule());
         cameras
     }
 
@@ -175,6 +189,8 @@ impl Cameras {
             inner: Arc::new(Inner {
                 base: base.trim_end_matches('/').to_owned(),
                 hub,
+                shots: Mutex::default(),
+                tried: Mutex::default(),
                 put_lock: tokio::sync::Mutex::new(()),
                 auth: format!("Basic {credentials}"),
                 http: Client::builder(TokioExecutor::new()).build_http(),
@@ -193,6 +209,8 @@ impl Cameras {
         for entity in old.iter().filter(|e| !new.contains(e.as_str())) {
             s.urls.remove(entity);
             s.dirty.insert(entity.clone());
+            self.inner.shots.lock().unwrap().remove(entity);
+            self.inner.tried.lock().unwrap().remove(entity);
         }
         let mut owned = Vec::with_capacity(streams.len());
         for (entity, url) in streams {
@@ -275,6 +293,108 @@ impl Cameras {
             anyhow::bail!("go2rtc answered {status}");
         }
         Ok(body.to_bytes())
+    }
+
+    pub async fn capture(&self, entity: &str) -> anyhow::Result<()> {
+        if !self.has(entity) {
+            anyhow::bail!("no stream");
+        }
+        let uri = format!(
+            "{}/api/frame.jpeg?src={}&timeout={}s",
+            self.inner.base,
+            stream_name(entity),
+            FRAME_TIMEOUT.as_secs() - 5
+        );
+        let req = Request::builder()
+            .uri(uri)
+            .header(AUTHORIZATION, &self.inner.auth)
+            .body(Empty::new())?;
+        let jpeg = tokio::time::timeout(FRAME_TIMEOUT, async {
+            let res = self.inner.http.request(req).await?;
+            if res.status() != StatusCode::OK {
+                anyhow::bail!("go2rtc answered {}", res.status());
+            }
+            Limited::new(res.into_body(), MAX_JPEG)
+                .collect()
+                .await
+                .map(|b| b.to_bytes())
+                .map_err(|e| anyhow::anyhow!(e))
+        })
+        .await??;
+        if !jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            anyhow::bail!("not a JPEG");
+        }
+        if self.has(entity) {
+            let shot = Shot {
+                jpeg,
+                at: SystemTime::now(),
+                taken: Instant::now(),
+            };
+            self.inner.shots.lock().unwrap().insert(entity.to_owned(), shot);
+            self.inner
+                .tried
+                .lock()
+                .unwrap()
+                .insert(entity.to_owned(), Instant::now());
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self, entity: &str) -> Option<(Bytes, SystemTime)> {
+        self.inner
+            .shots
+            .lock()
+            .unwrap()
+            .get(entity)
+            .map(|s| (s.jpeg.clone(), s.at))
+    }
+
+    fn fresh(&self, entity: &str) -> bool {
+        self.inner
+            .shots
+            .lock()
+            .unwrap()
+            .get(entity)
+            .is_some_and(|s| s.taken.elapsed() < VIEWER_SNAPSHOT_AGE)
+    }
+
+    fn due(&self) -> Vec<String> {
+        let entities: Vec<(String, String)> = {
+            let s = self.inner.streams.lock().unwrap();
+            s.urls.iter().map(|(e, (_, p))| (e.clone(), p.clone())).collect()
+        };
+        let intervals: Vec<(String, Duration)> = self.inner.hub.read(|s| {
+            entities
+                .into_iter()
+                .filter_map(|(entity, plugin)| {
+                    let device = entity.split_once('.').map_or(entity.as_str(), |(d, _)| d);
+                    let label = s.labels.get(device)?;
+                    let minutes = label
+                        .snapshot_minutes
+                        .filter(|_| label.enabled && !s.disabled_plugins.contains(&plugin))?;
+                    Some((entity, Duration::from_secs(u64::from(minutes) * 60)))
+                })
+                .collect()
+        });
+        let tried = self.inner.tried.lock().unwrap();
+        intervals
+            .into_iter()
+            .filter(|(e, every)| tried.get(e).is_none_or(|t| t.elapsed() >= *every))
+            .map(|(e, _)| e)
+            .collect()
+    }
+
+    async fn schedule(self) {
+        let mut tick = tokio::time::interval(SCHEDULE);
+        loop {
+            tick.tick().await;
+            for entity in self.due() {
+                self.inner.tried.lock().unwrap().insert(entity.clone(), Instant::now());
+                if let Err(e) = self.capture(&entity).await {
+                    tracing::info!(entity, error = %e, "camera snapshot failed");
+                }
+            }
+        }
     }
 
     async fn preloads(&self) -> anyhow::Result<HashSet<String>> {
@@ -546,6 +666,15 @@ async fn relay(
     if socket.send(Message::Text(Utf8Bytes::from(reply))).await.is_err() {
         return;
     }
+    let grab = (!cameras.fresh(&entity)).then(|| {
+        let (cameras, entity) = (cameras.clone(), entity.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(VIEWER_SNAPSHOT_DELAY).await;
+            if let Err(e) = cameras.capture(&entity).await {
+                tracing::debug!(entity, error = %e, "camera snapshot failed");
+            }
+        })
+    });
     let mut revalidate = tokio::time::interval(REVALIDATE);
     revalidate.tick().await;
     loop {
@@ -576,8 +705,38 @@ async fn relay(
             }
         }
     }
+    if let Some(grab) = grab {
+        grab.abort();
+    }
     let _ = tokio::time::timeout(SEND_TIMEOUT, upstream.close(None)).await;
     let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(None))).await;
+}
+
+pub async fn snapshot(_: AuthUser, State(state): State<AppState>, Path(entity): Path<String>) -> ApiResult<Response> {
+    let cameras = state.cameras.clone().ok_or(ApiError::NotFound)?;
+    let camera = state
+        .hub
+        .read(|s| s.entities.get(&entity).is_some_and(|e| e.kind == Kind::Camera));
+    if !camera || !enabled(&state.hub, &entity) {
+        return Err(ApiError::NotFound);
+    }
+    let (jpeg, at) = cameras.snapshot(&entity).ok_or(ApiError::NotFound)?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/jpeg".to_owned()),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_owned()),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+            (axum::http::header::LAST_MODIFIED, httpdate(at)),
+        ],
+        jpeg,
+    )
+        .into_response())
+}
+
+fn httpdate(at: SystemTime) -> String {
+    jiff::Timestamp::try_from(at)
+        .map(|t| t.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

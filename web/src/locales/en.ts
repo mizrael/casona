@@ -259,6 +259,8 @@ export const en = {
   'camera.onDemand': 'On demand',
   'camera.alwaysOn': 'Always on',
   'camera.drains': 'Always on drains the battery',
+  'camera.preview': 'Preview',
+  'camera.previewWakes': 'Each preview wakes the camera',
   'chart.summary': '{label}: low {min}, high {max}',
   'common.room': 'Room',
   'common.icon': 'Icon',

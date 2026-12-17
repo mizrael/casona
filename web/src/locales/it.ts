@@ -261,6 +261,8 @@ export const it: Record<keyof typeof en, string> = {
   'camera.onDemand': 'Su richiesta',
   'camera.alwaysOn': 'Sempre attiva',
   'camera.drains': 'Sempre attiva scarica la batteria',
+  'camera.preview': 'Anteprima',
+  'camera.previewWakes': 'Ogni anteprima sveglia la telecamera',
   'chart.summary': '{label}: min {min}, max {max}',
   'common.room': 'Stanza',
   'common.icon': 'Icona',

@@ -136,6 +136,8 @@ pub struct DeviceLabel {
     pub enabled: bool,
     #[serde(default)]
     pub always_on: bool,
+    #[serde(default)]
+    pub snapshot_minutes: Option<u32>,
 }
 
 fn on() -> bool {
@@ -351,6 +353,8 @@ impl Payload {
             lower_hex(&d.id, 16)
                 && d.name.as_deref().is_none_or(|n| name(n, MAX_NAME))
                 && d.room.is_none_or(|r| rooms.contains(&r))
+                && d.snapshot_minutes
+                    .is_none_or(|m| crate::model::SNAPSHOT_MINUTES.contains(&m))
         }) && unique(self.devices.iter().map(|d| &d.id));
         let dashboards_ok = self.dashboards.len() <= MAX_DASHBOARDS as usize
             && self.dashboards.iter().any(|d| d.id == HOME)
@@ -439,7 +443,7 @@ impl Payload {
         })
         .collect();
         let devices = sqlx::query_as(
-            "SELECT id, name, room, display_type, icon, enabled, always_on FROM device_labels ORDER BY id",
+            "SELECT id, name, room, display_type, icon, enabled, always_on, snapshot_minutes FROM device_labels ORDER BY id",
         )
         .fetch_all(&mut *conn)
         .await?;
@@ -580,7 +584,7 @@ impl Payload {
             .await?;
         for label in &self.devices {
             sqlx::query(
-                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on, snapshot_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&label.id)
             .bind(&label.name)
@@ -589,6 +593,7 @@ impl Payload {
             .bind(label.icon)
             .bind(label.enabled)
             .bind(label.always_on)
+            .bind(label.snapshot_minutes)
             .execute(&mut *conn)
             .await?;
         }
@@ -651,6 +656,7 @@ impl Payload {
                         icon: d.icon,
                         enabled: d.enabled,
                         always_on: d.always_on,
+                        snapshot_minutes: d.snapshot_minutes,
                     },
                 )
             })
@@ -728,6 +734,7 @@ mod tests {
                 icon: Some(DeviceIcon::Moon),
                 enabled: false,
                 always_on: true,
+                snapshot_minutes: Some(60),
             }],
             dashboards: vec![Dashboard {
                 id: HOME,
@@ -842,6 +849,7 @@ mod tests {
         raw["devices"][0].as_object_mut().unwrap().remove("icon");
         raw["devices"][0].as_object_mut().unwrap().remove("enabled");
         raw["devices"][0].as_object_mut().unwrap().remove("always_on");
+        raw["devices"][0].as_object_mut().unwrap().remove("snapshot_minutes");
         raw.as_object_mut().unwrap().remove("disabled_plugins");
         let current = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
         assert_eq!(open(&current, PASS).err(), Some(OpenError::Damaged));
@@ -882,6 +890,7 @@ mod tests {
             },
             |p| p.dashboards[0].id = 2,
             |p| p.devices[0].room = Some(99),
+            |p| p.devices[0].snapshot_minutes = Some(5),
             |p| p.entries[0].plugin = "core".into(),
             |p| p.disabled_plugins = Some(vec!["core".into()]),
             |p| p.disabled_plugins = Some(vec!["tapo".into(), "tapo".into()]),

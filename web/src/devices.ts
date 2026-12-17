@@ -72,6 +72,7 @@ export function deviceDraft(device: Device) {
     display_type: device.display_type ?? null,
     icon: device.icon ?? null,
     always_on: device.always_on,
+    snapshot_minutes: device.snapshot_minutes ?? null,
   }
 }
 
@@ -83,5 +84,6 @@ export function devicePatch(initial: Device, draft: ReturnType<typeof deviceDraf
     ...(draft.display_type !== (initial.display_type ?? null) ? { display_type: draft.display_type } : {}),
     ...(draft.icon !== (initial.icon ?? null) ? { icon: draft.icon } : {}),
     ...(draft.always_on !== initial.always_on ? { always_on: draft.always_on } : {}),
+    ...(draft.snapshot_minutes !== (initial.snapshot_minutes ?? null) ? { snapshot_minutes: draft.snapshot_minutes } : {}),
   }
 }

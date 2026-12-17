@@ -926,6 +926,8 @@ export interface components {
             plugin: string;
             /** Format: int64 */
             room?: number | null;
+            /** Format: int32 */
+            snapshot_minutes?: number | null;
         };
         DeviceActivity: {
             counts?: components["schemas"]["Activity"] | null;
@@ -941,6 +943,8 @@ export interface components {
             name?: string | null;
             /** Format: int64 */
             room?: number | null;
+            /** Format: int32 */
+            snapshot_minutes?: number | null;
         };
         /** @enum {string} */
         DisplayType: "lamp" | "plug";
@@ -2458,7 +2462,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running */
+            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running; `snapshot_minutes` (15, 60 or 180, null for none) refreshes its camera preview */
             200: {
                 headers: {
                     [name: string]: unknown;

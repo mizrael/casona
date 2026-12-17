@@ -928,7 +928,7 @@
         },
         "responses": {
           "200": {
-            "description": "Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running",
+            "description": "Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running; `snapshot_minutes` (15, 60 or 180, null for none) refreshes its camera preview",
             "content": {
               "application/json": {
                 "schema": {
@@ -2479,6 +2479,14 @@
               "null"
             ],
             "format": "int64"
+          },
+          "snapshot_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -2562,6 +2570,14 @@
               "null"
             ],
             "format": "int64"
+          },
+          "snapshot_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
           }
         },
         "additionalProperties": false

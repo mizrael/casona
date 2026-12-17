@@ -1208,6 +1208,7 @@ impl Actor {
                     available: true,
                     enabled: true,
                     always_on: false,
+                    snapshot_minutes: None,
                 },
                 entities,
             ));

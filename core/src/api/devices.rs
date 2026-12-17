@@ -11,7 +11,7 @@ use crate::auth::{Admin, AuthUser};
 use crate::contract::{LogLevel, Reply};
 use crate::error::{ApiError, ApiResult};
 use crate::logs::Log;
-use crate::model::{Device, DeviceIcon, DisplayType, Entity, Label};
+use crate::model::{Device, DeviceIcon, DisplayType, Entity, Label, SNAPSHOT_MINUTES};
 use crate::state::{Hub, Update};
 
 const MAX_LABEL: usize = 64;
@@ -54,6 +54,9 @@ pub struct DevicePatch {
     pub icon: Option<Option<DeviceIcon>>,
     pub enabled: Option<bool>,
     pub always_on: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<u32>)]
+    pub snapshot_minutes: Option<Option<u32>>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
@@ -75,7 +78,7 @@ pub(crate) fn required(value: &str, what: &str, max: usize) -> ApiResult<String>
 }
 
 #[utoipa::path(patch, path = "/devices/{id}", tag = "devices", request_body = DevicePatch,
-    responses((status = 200, body = Device, description = "Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running"), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 200, body = Device, description = "Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running; `snapshot_minutes` (15, 60 or 180, null for none) refreshes its camera preview"), (status = 400), (status = 403), (status = 404)))]
 async fn patch_device(
     admin: Admin,
     State(state): State<AppState>,
@@ -88,7 +91,7 @@ async fn patch_device(
         .read(|s| s.devices.get(&id).cloned())
         .ok_or(ApiError::NotFound)?;
     let mut label = sqlx::query_as::<_, Label>(
-        "SELECT name, room, display_type, icon, enabled, always_on FROM device_labels WHERE id = ?",
+        "SELECT name, room, display_type, icon, enabled, always_on, snapshot_minutes FROM device_labels WHERE id = ?",
     )
     .bind(&id)
     .fetch_optional(&state.pool)
@@ -125,12 +128,19 @@ async fn patch_device(
     if let Some(always_on) = patch.always_on {
         label.always_on = always_on;
     }
+    if let Some(minutes) = patch.snapshot_minutes {
+        if minutes.is_some_and(|m| !SNAPSHOT_MINUTES.contains(&m)) {
+            return Err(ApiError::BadRequest("snapshot_minutes: 15, 60 or 180".into()));
+        }
+        label.snapshot_minutes = minutes;
+    }
     label.apply(&mut device);
     sqlx::query(
-        "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on) VALUES (?, ?, ?, ?, ?, ?, ?) \
+        "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on, snapshot_minutes) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room, \
          display_type = excluded.display_type, icon = excluded.icon, enabled = excluded.enabled, \
-         always_on = excluded.always_on",
+         always_on = excluded.always_on, snapshot_minutes = excluded.snapshot_minutes",
     )
     .bind(&id)
     .bind(&label.name)
@@ -139,6 +149,7 @@ async fn patch_device(
     .bind(label.icon)
     .bind(label.enabled)
     .bind(label.always_on)
+    .bind(label.snapshot_minutes)
     .execute(&state.pool)
     .await?;
     state
@@ -179,9 +190,11 @@ async fn patch_device(
 }
 
 pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
-    let rows = sqlx::query("SELECT id, name, room, display_type, icon, enabled, always_on FROM device_labels")
-        .fetch_all(pool)
-        .await?;
+    let rows = sqlx::query(
+        "SELECT id, name, room, display_type, icon, enabled, always_on, snapshot_minutes FROM device_labels",
+    )
+    .fetch_all(pool)
+    .await?;
     let labels = rows
         .iter()
         .map(|row| Ok((row.try_get("id")?, Label::from_row(row)?)))

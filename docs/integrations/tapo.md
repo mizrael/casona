@@ -75,7 +75,7 @@ One device per camera, named `Tapo <model>`, with:
 - **Privacy**: a switch that turns the camera's privacy mode on and off. Casona checks it about once a minute, so changes made in the Tapo app show up about a minute later.
 - Events for automations: `tapo.motion_detected`, and `tapo.person_detected` only on cameras that report person detection.
 
-Live view connects when someone opens it. To keep a camera streaming so it opens at once, open **Devices > the camera > Edit** and set **Live view** to **Always on**; room cards on dashboards then show it live too. Battery cameras left on demand show a play button there instead, so they wake only when you tap it. Casona warns when the camera is a battery model or reports a battery: always on drains it quickly.
+Live view connects when someone opens it. To keep a camera streaming so it opens at once, open **Devices > the camera > Edit** and set **Live view** to **Always on**; room cards on dashboards then show it live too. Battery cameras left on demand show a play button there instead, so they wake only when you tap it, over the last preview. Set **Preview** to 15 min, 1 h or 3 h to take one on a schedule; each one wakes the camera for a few seconds. Watching live also saves a preview and restarts the schedule. Casona warns when the camera is a battery model or reports a battery: always on drains it quickly.
 
 ### Plugs
 
