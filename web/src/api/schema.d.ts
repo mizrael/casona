@@ -596,6 +596,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plugins/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_plugin"];
+        trace?: never;
+    };
     "/plugins/{id}/setup": {
         parameters: {
             query?: never;
@@ -897,6 +913,7 @@ export interface components {
         Device: {
             available: boolean;
             display_type?: components["schemas"]["DisplayType"] | null;
+            enabled: boolean;
             entry: string;
             icon?: components["schemas"]["DeviceIcon"] | null;
             id: string;
@@ -917,6 +934,7 @@ export interface components {
         DeviceIcon: "bulb" | "plug" | "moon" | "sun" | "desk" | "star" | "leaf";
         DevicePatch: {
             display_type?: components["schemas"]["DisplayType"] | null;
+            enabled?: boolean | null;
             icon?: components["schemas"]["DeviceIcon"] | null;
             name?: string | null;
             /** Format: int64 */
@@ -961,7 +979,7 @@ export interface components {
             title: string;
         };
         /** @enum {string} */
-        EntryStatus: "starting" | "ready" | "down";
+        EntryStatus: "starting" | "ready" | "down" | "off";
         Event: {
             cause?: string | null;
             data: Record<string, unknown>;
@@ -1159,12 +1177,16 @@ export interface components {
             ids: number[];
         };
         PluginInfo: {
+            enabled: boolean;
             events: string[];
             id: string;
             oauth_portal?: string | null;
             online: boolean;
             setup: Record<string, unknown>;
             version?: string | null;
+        };
+        PluginPatch: {
+            enabled: boolean;
         };
         ProfileUpdate: {
             current_password?: string | null;
@@ -2434,7 +2456,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Null clears room, display_type or icon */
+            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2540,6 +2562,13 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The device or its integration is turned off */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2855,6 +2884,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PluginInfo"][];
                 };
+            };
+        };
+    };
+    patch_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginPatch"];
+            };
+        };
+        responses: {
+            /** @description `enabled: false` stops every connection and keeps it off */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInfo"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 64 integrations are off already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

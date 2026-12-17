@@ -7,7 +7,7 @@ import { applyMessage, emptyState } from './live'
 import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
-const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true })
+const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true })
 const entity = (device: string, key: string, kind: Entity['kind'], state: unknown, unit: string | null = null): Entity => ({
   id: `${device}.${key}`,
   device,

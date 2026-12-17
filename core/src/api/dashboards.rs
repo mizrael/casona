@@ -377,6 +377,7 @@ mod tests {
                 manufacturer: None,
                 parent: None,
                 available: true,
+                enabled: true,
             },
         );
         for (key, kind) in [

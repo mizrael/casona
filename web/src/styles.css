@@ -470,3 +470,14 @@ a.card.row + a.card.row { margin-top: 12px; }
   .grid > a.card.row { align-self: stretch; }
   .grid > a.card.row + a.card.row { margin-top: 0; }
 }
+
+.offmark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); color: var(--muted); flex: none; }
+.offmark .i { width: 16px; height: 16px; stroke-width: 2.4; }
+.row.off .ico, .row.off .mono, .row.off .name { opacity: .45; }
+.w.off > h2 a { color: var(--muted); }
+.w.off .empty { color: #b9b0a5; }
+.w.off .empty .i { width: 44px; height: 44px; stroke-width: 1.8; }
+.off-blank { min-height: 40vh; display: grid; place-items: center; color: #b9b0a5; }
+.device-switch { display: flex; align-items: center; gap: 12px; }
+.device-switch .mono { width: 36px; height: 36px; border-radius: 12px; font-size: 16px; }
+@media (max-width: 899px) { .device-header .device-switch { width: 100%; justify-content: flex-end; } }

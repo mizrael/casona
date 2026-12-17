@@ -10,3 +10,5 @@ Tap the pencil to edit: add a widget, move widgets up and down, or remove one. W
 - **Chart**: history of a reading.
 - **Camera**: a live camera view.
 - **Group**: every device in a room.
+
+A widget whose device is [turned off](devices.md) shows a power icon instead of its reading or control.

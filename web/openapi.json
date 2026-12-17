@@ -928,7 +928,7 @@
         },
         "responses": {
           "200": {
-            "description": "Null clears room, display_type or icon",
+            "description": "Null clears room, display_type or icon; `enabled` turns the device off or on",
             "content": {
               "application/json": {
                 "schema": {
@@ -1036,6 +1036,9 @@
           },
           "400": {},
           "404": {},
+          "409": {
+            "description": "The device or its integration is turned off"
+          },
           "422": {
             "description": "The plugin rejected the command"
           },
@@ -1428,6 +1431,52 @@
               }
             }
           }
+        }
+      }
+    },
+    "/plugins/{id}": {
+      "patch": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "patch_plugin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "`enabled: false` stops every connection and keeps it off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInfo"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "64 integrations are off already"
+          },
+          "503": {}
         }
       }
     },
@@ -2357,7 +2406,8 @@
           "entry",
           "key",
           "name",
-          "available"
+          "available",
+          "enabled"
         ],
         "properties": {
           "available": {
@@ -2372,6 +2422,9 @@
                 "type": "null"
               }
             ]
+          },
+          "enabled": {
+            "type": "boolean"
           },
           "entry": {
             "type": "string"
@@ -2469,6 +2522,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
             ]
           },
           "icon": {
@@ -2658,7 +2717,8 @@
         "enum": [
           "starting",
           "ready",
-          "down"
+          "down",
+          "off"
         ]
       },
       "Event": {
@@ -3460,9 +3520,13 @@
           "id",
           "online",
           "setup",
-          "events"
+          "events",
+          "enabled"
         ],
         "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
           "events": {
             "type": "array",
             "items": {
@@ -3491,6 +3555,18 @@
             ]
           }
         }
+      },
+      "PluginPatch": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "ProfileUpdate": {
         "type": "object",

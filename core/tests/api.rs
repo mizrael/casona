@@ -122,6 +122,7 @@ async fn add_device(hub: &Hub) -> Entity {
         manufacturer: None,
         parent: None,
         available: true,
+        enabled: true,
     };
     let entity = Entity {
         id: entity_id(&id, "temperature"),
@@ -1655,6 +1656,56 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     assert!(!body.to_string().contains("alice@example.com"));
     let (status, _, _) = call(&router, "GET", "/api/v1/logs/999999", Some(&admin), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let device = format!("/api/v1/devices/{}", device_id(&entry, "aa"));
+    let command = format!("/api/v1/entities/{relay}/commands/turn_on");
+    let off = Some(json!({"enabled": false}));
+    let (status, _, _) = call(&router, "PATCH", &device, Some(&bob), off.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body, _) = call(&router, "PATCH", &device, Some(&admin), off.clone()).await;
+    assert_eq!(
+        (status, &body["enabled"], &body["available"]),
+        (StatusCode::OK, &json!(false), &json!(false))
+    );
+    let (status, _, _) = call(&router, "POST", &command, Some(&admin), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"enabled": true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next(&mut out).await["entry"], json!(entry));
+
+    let (status, _, _) = call(&router, "PATCH", "/api/v1/plugins/nope", Some(&admin), off.clone()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(&router, "PATCH", "/api/v1/plugins/esp", Some(&bob), off.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body, _) = call(&router, "PATCH", "/api/v1/plugins/esp", Some(&admin), off).await;
+    assert_eq!((status, &body["enabled"]), (StatusCode::OK, &json!(false)));
+    let (_, body, _) = call(&router, "GET", "/api/v1/entries", Some(&admin), None).await;
+    assert_eq!(body[0]["status"], "off");
+    let (status, _, _) = call(
+        &router,
+        "POST",
+        "/api/v1/plugins/esp/setup",
+        Some(&admin),
+        Some(json!({"data": {"host": "h3"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _, _) = call(
+        &router,
+        "PATCH",
+        "/api/v1/plugins/esp",
+        Some(&admin),
+        Some(json!({"enabled": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    loop {
+        let req = next(&mut out).await;
+        if req["data"].is_object() {
+            assert_eq!(req["entry"], json!(entry));
+            break;
+        }
+    }
 }
 
 #[tokio::test]
@@ -2097,6 +2148,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 manufacturer: None,
                 parent: None,
                 available: true,
+                enabled: true,
             },
             entities: vec![Entity {
                 id: camera.clone(),

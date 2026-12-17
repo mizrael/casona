@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { api } from '../api/client'
 import DeviceTree from '../components/DeviceTree.vue'
 import Icon from '../components/Icon.vue'
 import LogList from '../components/LogList.vue'
 import StatusDot from '../components/StatusDot.vue'
+import Toggle from '../components/Toggle.vue'
 import { deviceRows, deviceTree } from '../deviceTree'
 import { t } from '../i18n'
 import { groupIcon, pluginTitle } from '../integrations'
@@ -17,7 +19,7 @@ import { usePageTitle } from '../title'
 const route = useRoute()
 const id = computed(() => String(route.params.id))
 usePageTitle(() => pluginTitle(id.value))
-const { plugins, entries, devicesOf, health, pluginHealth } = useInventory()
+const { plugins, entries, devicesOf, health, pluginHealth, load } = useInventory()
 const plugin = computed(() => plugins.value.find((p) => p.id === id.value))
 const pluginEntries = computed(() => entries.value.filter((e) => e.plugin === id.value))
 const connections = computed(() => route.query.connections === '1')
@@ -26,6 +28,15 @@ const tree = computed(() => {
   return deviceTree(deviceRows(devices, live.entities.values(), layout.rooms))
 })
 const { logs } = useLogs(() => ({ plugin: id.value, limit: 5 }))
+const busy = ref(false)
+
+async function toggle() {
+  if (!plugin.value) return
+  busy.value = true
+  await api.PATCH('/plugins/{id}', { params: { path: { id: id.value } }, body: { enabled: !plugin.value.enabled } })
+  await load()
+  busy.value = false
+}
 
 function icon(entry: string) {
   const devices = new Set(devicesOf(entry).map((d) => d.id))
@@ -39,8 +50,9 @@ function icon(entry: string) {
       <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1>
         <span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>{{ pluginTitle(id) }}
-        <StatusDot v-if="plugin" :health="pluginHealth(plugin)" />
+        <StatusDot v-if="plugin?.enabled" :health="pluginHealth(plugin)" />
       </h1>
+      <Toggle v-if="plugin" :on="plugin.enabled" :label="pluginTitle(id)" :disabled="busy" @toggle="toggle" />
     </header>
     <div class="device">
       <div>
@@ -52,7 +64,7 @@ function icon(entry: string) {
             </RouterLink>
           </h3>
           <template v-if="connections">
-            <RouterLink v-for="e in pluginEntries" :key="e.id" class="row" :to="{ name: 'device-group', params: { entry: e.id } }">
+            <RouterLink v-for="e in pluginEntries" :key="e.id" :class="['row', { off: health(e) === 'off' }]" :to="{ name: 'device-group', params: { entry: e.id } }">
               <span class="ico"><Icon name="user" /></span>
               <span class="name">{{ e.title }}</span>
               <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>
@@ -64,7 +76,7 @@ function icon(entry: string) {
           <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
         </section>
         <div class="actions">
-          <RouterLink v-if="plugin?.online" class="btn block" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />{{ t('common.add') }}</RouterLink>
+          <RouterLink v-if="plugin?.online && plugin.enabled" class="btn block" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />{{ t('common.add') }}</RouterLink>
         </div>
       </div>
       <section class="card" :aria-label="t('logs.log')">

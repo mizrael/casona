@@ -257,6 +257,10 @@ impl Found {
         found
     }
 
+    pub fn touch(&self) {
+        self.changed.notify_one();
+    }
+
     pub fn count(&self) -> watch::Receiver<Count> {
         self.count.clone()
     }
@@ -503,6 +507,7 @@ mod tests {
             manufacturer: None,
             parent: None,
             available: true,
+            enabled: true,
         };
         let rows = vec![
             item(1, "esphome", "aa"),

@@ -53,14 +53,28 @@ pub struct Device {
     pub manufacturer: Option<String>,
     pub parent: Option<String>,
     pub available: bool,
+    pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Label {
     pub name: Option<String>,
     pub room: Option<i64>,
     pub display_type: Option<DisplayType>,
     pub icon: Option<DeviceIcon>,
+    pub enabled: bool,
+}
+
+impl Default for Label {
+    fn default() -> Self {
+        Label {
+            name: None,
+            room: None,
+            display_type: None,
+            icon: None,
+            enabled: true,
+        }
+    }
 }
 
 impl Label {
@@ -71,6 +85,7 @@ impl Label {
         device.room = self.room;
         device.display_type = self.display_type;
         device.icon = self.icon;
+        device.enabled = self.enabled;
     }
 }
 

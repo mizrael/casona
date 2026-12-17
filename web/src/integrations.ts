@@ -2,9 +2,9 @@ import type { Device, EntryInfo, Entity, LogLevel, PluginInfo } from './api/clie
 import { locale, t, type Key } from './i18n'
 import type { IconName } from './icons'
 
-export type Health = 'ok' | 'bad' | 'idle'
+export type Health = 'ok' | 'bad' | 'idle' | 'off'
 
-export const HEALTH_LABEL: Record<Health, Key> = { ok: 'common.online', bad: 'common.error', idle: 'common.offline' }
+export const HEALTH_LABEL: Record<Health, Key> = { ok: 'common.online', bad: 'common.error', idle: 'common.offline', off: 'common.off' }
 
 export const LEVEL_ICON: Record<LogLevel, IconName> = { info: 'info', warning: 'warn', error: 'err' }
 
@@ -14,13 +14,21 @@ export function pluginTitle(id: string): string {
   return id.charAt(0).toUpperCase() + id.slice(1)
 }
 
+export function deviceHealth(device: Device): Health {
+  if (!device.enabled) return 'off'
+  return device.available ? 'ok' : 'bad'
+}
+
 export function entryHealth(entry: EntryInfo, online: boolean, devices: Device[]): Health {
+  if (entry.status === 'off') return 'off'
   if (!online || entry.status === 'starting') return 'idle'
   if (entry.status === 'down') return 'bad'
-  return devices.length === 0 || devices.some((d) => d.available) ? 'ok' : 'bad'
+  const on = devices.filter((d) => d.enabled)
+  return on.length === 0 || on.some((d) => d.available) ? 'ok' : 'bad'
 }
 
 export function pluginHealth(plugin: PluginInfo, entries: Health[]): Health {
+  if (!plugin.enabled) return 'off'
   if (!plugin.online) return 'idle'
   return entries.includes('bad') ? 'bad' : 'ok'
 }

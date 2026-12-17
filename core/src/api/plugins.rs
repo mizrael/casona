@@ -29,6 +29,7 @@ const CALLBACK: &str = "/api/v1/setup/callback";
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_plugins))
+        .routes(routes!(patch_plugin))
         .routes(routes!(start_setup))
         .routes(routes!(continue_setup))
         .routes(routes!(setup_callback))
@@ -46,6 +47,61 @@ fn enabled(state: &AppState) -> ApiResult<&(Plugins, Entries)> {
 #[utoipa::path(get, path = "/plugins", tag = "plugins", responses((status = 200, body = Vec<PluginInfo>)))]
 async fn list_plugins(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<PluginInfo>>> {
     Ok(Json(enabled(&state)?.0.list().await))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPatch {
+    pub enabled: bool,
+}
+
+#[utoipa::path(patch, path = "/plugins/{id}", tag = "plugins", request_body = PluginPatch,
+    responses((status = 200, body = PluginInfo, description = "`enabled: false` stops every connection and keeps it off"),
+        (status = 403), (status = 404), (status = 409, description = "64 integrations are off already"), (status = 503)))]
+async fn patch_plugin(
+    admin: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(patch): Json<PluginPatch>,
+) -> ApiResult<Json<PluginInfo>> {
+    let (plugins, _) = enabled(&state)?;
+    let off = plugins.list().await.iter().filter(|p| !p.enabled && p.id != id).count();
+    if !patch.enabled && off >= crate::backup::MAX_DISABLED_PLUGINS {
+        return Err(ApiError::Conflict("too many integrations are off".into()));
+    }
+    let changed = plugins
+        .set_enabled(id.clone(), patch.enabled)
+        .await
+        .ok_or(ApiError::NotFound)??;
+    if changed {
+        state.hub.sync().await;
+        if !patch.enabled {
+            state
+                .flows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|_, f| f.plugin != id);
+            if let Some(cameras) = &state.cameras {
+                cameras.kick();
+            }
+        }
+        if let Some(found) = &state.found {
+            found.touch();
+        }
+        let action = if patch.enabled { "Turned on" } else { "Turned off" };
+        state.logs.write(Log::new(
+            &id,
+            LogLevel::Info,
+            format!("{action} · {}", admin.0.user.name),
+        ));
+    }
+    plugins
+        .list()
+        .await
+        .into_iter()
+        .find(|p| p.id == id)
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 #[derive(Deserialize, ToSchema)]
