@@ -7,7 +7,7 @@ revision=${CASONA_REVISION:?source commit required}
 [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 [[ $revision =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full source commit" >&2; exit 1; }
 mkdir "$out" "$out/mosquitto" "$out/LICENSES"
-cp deploy/{init.sh,mqtt-user.sh,integration.sh,integration-check.sh,broker-image.sh,go2rtc.yaml} deploy/release/install.sh "$out"
+cp deploy/{init.sh,mqtt-user.sh,integration.sh,integration-check.sh,integration-scan.sh,installer-ops.sh,broker-image.sh,go2rtc.yaml} deploy/release/install.sh "$out"
 cp deploy/mosquitto/{mosquitto.conf,acl,acl-discovery} "$out/mosquitto"
 cp LICENSES/{GPL-3.0-or-later,Apache-2.0}.txt \
   deploy/release/notices/{GPL-2.0-only,LGPL-2.1-or-later,MPL-2.0,THIRD-PARTY}.txt "$out/LICENSES"

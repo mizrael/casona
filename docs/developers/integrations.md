@@ -130,7 +130,7 @@ secrets:
 - Other keys only with the values above, or the `x-plugin` limits in `deploy/docker-compose.yml`. Anything else is refused, for example `command`, volumes, ports, `privileged`, `network_mode`, `container_name`, `hostname`, aliases, `include` and `extends`.
 - Plain ASCII, without `$`, `\`, `!`, `&` or `*`: no variables, escapes, tags, anchors or aliases.
 
-For each new version, update the digest; users upgrade by running `add` with the link again.
+Keep one stable link and image repository: users upgrade by running `add` with the same link, and Casona refuses an update whose link or repository changed. For each new version, update the digest in the file behind that link. Users are asked to trust you by your GitHub, GitLab or Codeberg account, or your website, and every install and update is scanned for known vulnerabilities.
 
 ## Test it
 

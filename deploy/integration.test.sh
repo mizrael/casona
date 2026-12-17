@@ -102,3 +102,34 @@ if ./integration.sh add http://example.invalid/compose.yml 2>"$tmp/err"; then
   exit 1
 fi
 grep -Fq 'Only https://' "$tmp/err"
+mkdir "$tmp/bin"
+cat > "$tmp/bin/docker" <<'STUB'
+#!/bin/sh
+case "$*" in
+  "compose -f docker-compose.yml ps -q --status running scanner") printf '%s\n' "$STUB_SCANNER" ;;
+  "image inspect --format {{.Size}} "*) echo "${STUB_SIZE:-1000}" ;;
+  "exec abcdef123456 df -Pk /work") printf 'fs blocks used avail use mount\nfs 1 1 %s 1%% /work\n' "${STUB_FREE:-9999999}" ;;
+  "save "*) printf archive ;;
+  "exec -i abcdef123456 casona-scan image") cat >/dev/null; printf '%s\n' "$STUB_OUT"; exit "${STUB_EXIT:-0}" ;;
+  *) echo "unexpected: $*" >&2; exit 99 ;;
+esac
+STUB
+chmod +x "$tmp/bin/docker"
+scanned='{"v":1,"result":"scanned","critical":0,"high":1,"medium":0,"low":0,"fixable":1,"top":[]}'
+scan() {
+  local expected=$1
+  shift
+  local out
+  out=$(declare -x STUB_SCANNER=abcdef123456 STUB_OUT="$scanned" "$@"; PATH="$tmp/bin:$PATH" ./integration-scan.sh "sha256:$(printf 'b%.0s' {1..64})")
+  [ "$out" = "$expected" ] || { echo "Scan $*: expected $expected, got $out" >&2; exit 1; }
+}
+not_scanned() { printf '{"v":1,"result":"not_scanned","reason":"%s"}' "$1"; }
+scan "$scanned"
+scan "$(not_scanned unavailable)" STUB_SCANNER=
+scan "$(not_scanned too_big)" STUB_SIZE=3000000000
+scan "$(not_scanned no_space)" STUB_FREE=10
+scan "$(not_scanned failed)" STUB_EXIT=1
+scan "$(not_scanned failed)" STUB_OUT=garbage
+scan "$(not_scanned failed)" STUB_OUT='{"v":2,"result":"scanned"}'
+scan "$(not_scanned failed)" STUB_OUT="$(printf 'a%.0s' {1..5000})"
+[ "$(PATH="$tmp/bin:$PATH" ./integration-scan.sh latest)" = "$(not_scanned failed)" ]
