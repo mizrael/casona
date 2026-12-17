@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it } from 'vitest'
 import { setLang } from './i18n'
 import { emptyState, live } from './live'
+import DeviceEdit from './views/DeviceEdit.vue'
 import Devices from './views/Devices.vue'
 
 async function screen() {
@@ -25,7 +26,32 @@ it('shows connecting, then not connected once the live socket drops', async () =
   expect(html).not.toContain('Connecting…')
   setLang('it')
   expect(await screen()).toContain('Non connesso')
-  live.devices.set('d', { id: 'd', plugin: 'p', entry: 'e', key: 'k', name: 'Node', room: null, available: true, enabled: true })
+  live.devices.set('d', { id: 'd', plugin: 'p', entry: 'e', key: 'k', name: 'Node', room: null, available: true, enabled: true, always_on: false })
   setLang('en')
   expect(await screen()).toMatch(/Not connected[\s\S]*Node/)
+})
+
+async function edit(id: string) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/devices/:id/edit', name: 'device-edit', component: DeviceEdit }, { path: '/devices/:id', name: 'device', component: DeviceEdit }] })
+  await router.push(`/devices/${id}/edit`)
+  return renderToString(createSSRApp(DeviceEdit).use(router))
+}
+
+it('offers live view modes on cameras and warns only for battery cameras kept always on', async () => {
+  const base = { plugin: 'tapo', entry: 'e', room: null, available: true, enabled: true }
+  const camera = (device: string) => ({ id: `${device}.camera`, device, key: 'camera', kind: 'camera' as const, name: 'Camera', state: null, unit: null, available: true })
+  live.devices.set('bell', { ...base, id: 'bell', key: 'bell', name: 'Door', model: 'D230', always_on: true })
+  live.devices.set('hall', { ...base, id: 'hall', key: 'hall', name: 'Hall', model: 'C100', always_on: true })
+  live.devices.set('plug', { ...base, id: 'plug', key: 'plug', name: 'Plug', always_on: false })
+  live.entities.set('bell.camera', camera('bell'))
+  live.entities.set('hall.camera', camera('hall'))
+  const bell = await edit('bell')
+  expect(bell).toContain('Always on')
+  expect(bell).toContain('Always on drains the battery')
+  const hall = await edit('hall')
+  expect(hall).toContain('Always on')
+  expect(hall).not.toContain('drains the battery')
+  expect(await edit('plug')).not.toContain('Always on')
+  setLang('it')
+  expect(await edit('bell')).toContain('Sempre attiva scarica la batteria')
 })

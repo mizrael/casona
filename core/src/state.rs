@@ -511,6 +511,7 @@ mod tests {
             parent: None,
             available: true,
             enabled: true,
+            always_on: false,
         };
         let entity = Entity {
             id: entity_id(&id, "temperature"),

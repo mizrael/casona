@@ -39,6 +39,6 @@
 ## Known gaps
 
 - python-kasa is GPL-3.0 (discovery, and tapo for plugs and hubs; accepted by the owner); defusedxml has had no release since 2021.
-- go2rtc 1.10.0's binary is built with Go 1.27.4 and golang.org/x/net 0.63.0, which have fixable high CVEs (allowlisted); take the next go2rtc release.
+- go2rtc 1.11.0 still ships golang.org/x/net 0.63.0 (GO-2026-7051, allowlisted); take the next go2rtc release.
 - Scorecard (`scorecard.yml`) runs on main pushes and weekly; `publish_results: true` feeds the README badge and needs `id-token: write`, SARIF goes to code scanning. Workflow is `read-all`; write scopes sit on the job, as publishing requires.
 - CodeQL is GitHub default setup, so its badge uses the `github-code-scanning/codeql` workflow.

@@ -25,12 +25,26 @@ const KIND_LABELS: Record<Kind, Key> = {
   media_player: 'device.player',
 }
 
+const TAPO_BATTERY = new Set([
+  'C400', 'C401', 'C402', 'C403', 'C410', 'C411', 'C420', 'C425', 'C460', 'C465', 'C610', 'C615F', 'C630',
+  'C645D', 'C660', 'C665G', 'C675D', 'TC50', 'TC82', 'TC85', 'TCB82', 'TC90', 'TC92', 'TC93D', 'D230', 'D230S1',
+])
+
 type Appearance = Partial<Pick<Device, 'display_type' | 'icon' | 'plugin' | 'model'>>
+
+function tapoModel(device: Appearance): string | undefined {
+  if (device.plugin !== 'tapo') return undefined
+  return device.model?.split('(')[0].trim().toUpperCase().replace(/^TAPO /, '')
+}
+
+export function onBattery(device: Appearance, entities: Entity[]): boolean {
+  return entities.some((e) => e.key === 'battery' || e.key === 'battery_low') || TAPO_BATTERY.has(tapoModel(device) ?? '')
+}
 
 export function deviceType(device: Appearance, first?: Entity): Key | undefined {
   if (device.display_type) return DISPLAY_TYPES[device.display_type]
   if (device.plugin === 'tapo') {
-    const model = device.model?.split('(')[0].trim().toUpperCase().replace(/^TAPO /, '')
+    const model = tapoModel(device)
     if (model === 'H100' || model === 'H200') return 'device.hub'
     if (model === 'D230' || model === 'D230S1') return 'device.doorbell'
   }
@@ -57,6 +71,7 @@ export function deviceDraft(device: Device) {
     room: device.room ?? null,
     display_type: device.display_type ?? null,
     icon: device.icon ?? null,
+    always_on: device.always_on,
   }
 }
 
@@ -67,5 +82,6 @@ export function devicePatch(initial: Device, draft: ReturnType<typeof deviceDraf
     ...(draft.room !== (initial.room ?? null) ? { room: draft.room } : {}),
     ...(draft.display_type !== (initial.display_type ?? null) ? { display_type: draft.display_type } : {}),
     ...(draft.icon !== (initial.icon ?? null) ? { icon: draft.icon } : {}),
+    ...(draft.always_on !== initial.always_on ? { always_on: draft.always_on } : {}),
   }
 }

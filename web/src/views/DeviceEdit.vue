@@ -5,7 +5,8 @@ import { api, errorText, type Device, type Room } from '../api/client'
 import Icon from '../components/Icon.vue'
 import RoomChips from '../components/RoomChips.vue'
 import RoomForm from '../components/RoomForm.vue'
-import { DEVICE_ICONS, DISPLAY_TYPES, deviceDraft, deviceIcon, devicePatch, displayType } from '../devices'
+import Seg from '../components/Seg.vue'
+import { DEVICE_ICONS, DISPLAY_TYPES, deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from '../devices'
 import { t } from '../i18n'
 import { deviceEntities } from '../kinds'
 import { layout } from '../layout'
@@ -15,7 +16,14 @@ const route = useRoute()
 const router = useRouter()
 const id = computed(() => String(route.params.id))
 const device = computed(() => live.devices.get(id.value))
-const first = computed(() => deviceEntities(id.value, live.entities.values())[0])
+const entities = computed(() => deviceEntities(id.value, live.entities.values()))
+const first = computed(() => entities.value[0])
+const camera = computed(() => entities.value.some((e) => e.kind === 'camera'))
+const battery = computed(() => !!device.value && onBattery(device.value, entities.value))
+const streamModes = computed(() => [
+  { value: false, label: t('camera.onDemand'), icon: 'play' as const },
+  { value: true, label: t('camera.alwaysOn'), icon: 'clock' as const },
+])
 const autoType = computed(() => displayType({ ...device.value, display_type: null }, first.value))
 const appearance = computed(() => ({ ...device.value, ...draft.value }))
 const draft = ref<ReturnType<typeof deviceDraft>>()
@@ -86,6 +94,11 @@ async function save() {
       <div class="field">
         <span class="field-label"><Icon name="house" />{{ t('common.room') }}</span>
         <RoomChips v-model="draft.room" :rooms="layout.rooms" show-none @new="adding = true" />
+      </div>
+      <div v-if="camera" class="field">
+        <span class="field-label"><Icon name="video" />{{ t('camera.live') }}</span>
+        <Seg v-model="draft.always_on" :options="streamModes" :label="t('camera.live')" small />
+        <p v-if="draft.always_on && battery" class="note"><Icon name="warn" />{{ t('camera.drains') }}</p>
       </div>
       <div class="field">
         <label for="display-type"><Icon name="devices" />{{ t('device.type') }}</label>

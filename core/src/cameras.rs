@@ -25,7 +25,7 @@ use crate::auth::{self, AuthUser, Credential};
 use crate::error::{ApiError, ApiResult};
 use crate::found::local;
 use crate::model::Kind;
-use crate::state::Hub;
+use crate::state::{Hub, Snapshot};
 
 const MAX_URL: usize = 1024;
 const MAX_CODECS: usize = 256;
@@ -43,7 +43,7 @@ pub fn valid_stream(url: &str, host: IpAddr) -> bool {
     if url.len() > MAX_URL || !url.bytes().all(|b| b.is_ascii_graphic()) || url.contains('#') {
         return false;
     }
-    let Some(rest) = url.strip_prefix("rtsp://") else {
+    let Some(rest) = url.strip_prefix("rtsp://").or_else(|| url.strip_prefix("tapo://")) else {
         return false;
     };
     let authority = rest.split('/').next().unwrap_or_default();
@@ -67,6 +67,10 @@ pub fn valid_stream(url: &str, host: IpAddr) -> bool {
     };
     let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0));
     port_ok && local(host) && ip.parse::<IpAddr>().is_ok_and(|ip| ip == host)
+}
+
+pub fn always_on(s: &Snapshot, device: &str, plugin: &str) -> bool {
+    s.labels.get(device).is_some_and(|l| l.always_on && l.enabled) && !s.disabled_plugins.contains(plugin)
 }
 
 pub fn stream_name(entity: &str) -> String {
@@ -103,6 +107,14 @@ struct Streams {
     urls: HashMap<String, String>,
     owned: HashMap<String, Vec<String>>,
     dirty: HashSet<String>,
+    always: HashSet<String>,
+    applied: HashMap<String, Applied>,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Applied {
+    url: Option<String>,
+    preload: bool,
 }
 
 struct Inner {
@@ -143,19 +155,25 @@ impl Cameras {
         }
     }
 
-    pub fn replace(&self, entry: &str, streams: Vec<(String, String)>) {
+    pub fn replace(&self, entry: &str, streams: Vec<(String, String, bool)>) {
         let mut s = self.inner.streams.lock().unwrap();
         let old = s.owned.remove(entry).unwrap_or_default();
-        let new: HashSet<&str> = streams.iter().map(|(e, _)| e.as_str()).collect();
+        let new: HashSet<&str> = streams.iter().map(|(e, _, _)| e.as_str()).collect();
         for entity in old.iter().filter(|e| !new.contains(e.as_str())) {
             s.urls.remove(entity);
+            s.always.remove(entity);
             s.dirty.insert(entity.clone());
         }
         let mut owned = Vec::with_capacity(streams.len());
-        for (entity, url) in streams {
-            if s.urls.get(&entity) != Some(&url) {
+        for (entity, url, always) in streams {
+            if s.urls.get(&entity) != Some(&url) || s.always.contains(&entity) != always {
                 s.dirty.insert(entity.clone());
                 s.urls.insert(entity.clone(), url);
+                if always {
+                    s.always.insert(entity.clone());
+                } else {
+                    s.always.remove(&entity);
+                }
             }
             owned.push(entity);
         }
@@ -173,6 +191,58 @@ impl Cameras {
         self.inner.kick.notify_waiters();
     }
 
+    pub fn relabel(&self, hub: &Hub) {
+        let entities: Vec<String> = self.inner.streams.lock().unwrap().urls.keys().cloned().collect();
+        let wanted: HashSet<String> = hub.read(|s| {
+            entities
+                .into_iter()
+                .filter(|e| {
+                    let device = e.split_once('.').map_or(e.as_str(), |(d, _)| d);
+                    s.devices.get(device).is_some_and(|d| always_on(s, &d.id, &d.plugin))
+                })
+                .collect()
+        });
+        let mut guard = self.inner.streams.lock().unwrap();
+        let s = &mut *guard;
+        let changed: Vec<String> = s
+            .urls
+            .keys()
+            .filter(|e| s.always.contains(*e) != wanted.contains(*e))
+            .cloned()
+            .collect();
+        for entity in &changed {
+            if !s.always.remove(entity) {
+                s.always.insert(entity.clone());
+            }
+        }
+        let notify = !changed.is_empty();
+        s.dirty.extend(changed);
+        drop(guard);
+        if notify {
+            self.inner.wake.notify_one();
+        }
+    }
+
+    fn applied(&self, entity: &str) -> Applied {
+        self.inner
+            .streams
+            .lock()
+            .unwrap()
+            .applied
+            .get(entity)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn set_applied(&self, entity: &str, applied: &Applied) {
+        let mut s = self.inner.streams.lock().unwrap();
+        if *applied == Applied::default() {
+            s.applied.remove(entity);
+        } else {
+            s.applied.insert(entity.to_owned(), applied.clone());
+        }
+    }
+
     pub fn has(&self, entity: &str) -> bool {
         self.inner.streams.lock().unwrap().urls.contains_key(entity)
     }
@@ -181,8 +251,8 @@ impl Cameras {
         self.inner.streams.lock().unwrap().urls.get(entity).cloned()
     }
 
-    async fn call(&self, method: Method, query: String) -> anyhow::Result<Bytes> {
-        let uri = format!("{}/api/streams?{query}", self.inner.base);
+    async fn call(&self, method: Method, api: &str, query: String) -> anyhow::Result<Bytes> {
+        let uri = format!("{}/api/{api}?{query}", self.inner.base);
         let req = Request::builder()
             .method(method)
             .uri(uri)
@@ -197,23 +267,43 @@ impl Cameras {
         Ok(body.to_bytes())
     }
 
-    async fn put(&self, entity: &str) -> anyhow::Result<()> {
+    async fn put(&self, entity: &str, force: bool) -> anyhow::Result<()> {
         let name = stream_name(entity);
-        match self.url(entity) {
-            Some(url) => {
-                self.call(Method::PUT, format!("name={name}&src={}", encode(&url)))
-                    .await
-            }
-            None => self.call(Method::DELETE, format!("src={name}")).await,
+        let url = self.url(entity);
+        let preload = url.is_some() && self.inner.streams.lock().unwrap().always.contains(entity);
+        let mut now = self.applied(entity);
+        let restream = force || now.url != url;
+        if now.preload && (restream || !preload) {
+            self.call(Method::DELETE, "preload", format!("src={name}")).await?;
+            now.preload = false;
+            self.set_applied(entity, &now);
         }
-        .map(|_| ())
+        if restream {
+            match &url {
+                Some(url) => {
+                    self.call(Method::PUT, "streams", format!("name={name}&src={}", encode(url)))
+                        .await?
+                }
+                None => self.call(Method::DELETE, "streams", format!("src={name}")).await?,
+            };
+            now.url = url;
+            self.set_applied(entity, &now);
+        }
+        if preload && !now.preload {
+            self.call(Method::PUT, "preload", format!("src={name}")).await?;
+            now.preload = true;
+            self.set_applied(entity, &now);
+        }
+        Ok(())
     }
 
     async fn clear(&self) -> anyhow::Result<()> {
-        let body = self.call(Method::GET, String::new()).await?;
-        let names: HashMap<String, serde_json::Value> = serde_json::from_slice(&body)?;
-        for name in names.keys() {
-            self.call(Method::DELETE, format!("src={}", encode(name))).await?;
+        for api in ["preload", "streams"] {
+            let body = self.call(Method::GET, api, String::new()).await?;
+            let names: HashMap<String, serde_json::Value> = serde_json::from_slice(&body)?;
+            for name in names.keys() {
+                self.call(Method::DELETE, api, format!("src={}", encode(name))).await?;
+            }
         }
         Ok(())
     }
@@ -236,7 +326,7 @@ impl Cameras {
             }
             let mut failed = Vec::new();
             for entity in dirty {
-                if let Err(e) = self.put(&entity).await {
+                if let Err(e) = self.put(&entity, false).await {
                     tracing::warn!(entity, error = %e, "go2rtc stream registration failed");
                     failed.push(entity);
                 }
@@ -375,7 +465,7 @@ async fn relay(
     };
     let opened = match open(&cameras, &entity, &codecs).await {
         Ok(opened) => Ok(opened),
-        Err(_) => match cameras.put(&entity).await {
+        Err(_) => match cameras.put(&entity, true).await {
             Ok(()) => open(&cameras, &entity, &codecs).await,
             Err(e) => Err(e),
         },
@@ -444,8 +534,16 @@ mod tests {
         let host: IpAddr = "192.168.1.40".parse().unwrap();
         assert!(valid_stream("rtsp://u:p%40x@192.168.1.40:554/stream1", host));
         assert!(valid_stream("rtsp://192.168.1.40/stream1", host));
+        assert!(valid_stream(
+            "tapo://admin:ABC123@192.168.1.40/?deviceId=0A1B&subtype=1",
+            host
+        ));
         for bad in [
             "http://192.168.1.40/stream1",
+            "kasa://u:p@192.168.1.40:19443/https/stream/mixed",
+            "tapo://admin:ABC123@192.168.1.41/?deviceId=0A1B",
+            "tapo://admin:ABC123@192.168.1.40?deviceId=0A1B",
+            "tapo://admin:ABC123@192.168.1.40/?deviceId=0A1B#media=video",
             "rtsp://u:p@192.168.1.41:554/stream1",
             "rtsp://u:p@evil.example@192.168.1.41/x",
             "rtsp://192.168.1.40.evil.example/x",
@@ -478,14 +576,37 @@ mod tests {
     }
 
     #[test]
+    fn always_on_needs_the_label_and_an_enabled_plugin() {
+        let mut s = Snapshot::default();
+        assert!(!always_on(&s, "d", "tapo"));
+        s.labels.insert(
+            "d".into(),
+            crate::model::Label {
+                always_on: true,
+                ..Default::default()
+            },
+        );
+        assert!(always_on(&s, "d", "tapo"));
+        s.disabled_plugins.insert("tapo".into());
+        assert!(!always_on(&s, "d", "tapo"));
+        s.disabled_plugins.clear();
+        s.labels.get_mut("d").unwrap().enabled = false;
+        assert!(!always_on(&s, "d", "tapo"));
+    }
+
+    #[test]
     fn replace_tracks_changes_per_entry() {
         let c = Cameras::new("http://go2rtc:1984".into(), "pw");
-        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into())]);
+        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into(), false)]);
         assert!(c.has("d.camera"));
         assert_eq!(c.inner.streams.lock().unwrap().dirty.drain().count(), 1);
-        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into())]);
+        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into(), false)]);
         assert!(c.inner.streams.lock().unwrap().dirty.is_empty());
+        c.replace("e1", vec![("d.camera".into(), "rtsp://a".into(), true)]);
+        assert_eq!(c.inner.streams.lock().unwrap().dirty.drain().count(), 1);
+        assert!(c.inner.streams.lock().unwrap().always.contains("d.camera"));
         c.replace("e1", Vec::new());
+        assert!(c.inner.streams.lock().unwrap().always.is_empty());
         assert!(!c.has("d.camera"));
         assert_eq!(c.inner.streams.lock().unwrap().dirty.len(), 1);
         assert_eq!(

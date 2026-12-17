@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import hashlib
+import json
 import logging
 import re
 from contextlib import suppress
@@ -9,6 +12,8 @@ from casona_plugin import Device as HubDevice
 from casona_plugin import Entity, Hub, PluginError, Problem, PublishError, polls
 from kasa import Credentials, Device, DeviceConfig, DeviceType, Discover, Module
 from kasa.exceptions import AuthenticationError, KasaException, UnsupportedDeviceError
+
+from casona_tapo.rtsp import bracket
 
 log = logging.getLogger("casona_tapo")
 
@@ -59,6 +64,8 @@ SPECS = (
 )
 UNITS = {"celsius": "°C", "fahrenheit": "°F"}
 DIMMER = Spec("state", "light", "dimmer", "Light")
+CAMERA = Entity("camera", "camera", "Camera")
+CHILD_ID = re.compile(r"[0-9A-Fa-f]{1,64}")
 
 
 def key(value: str) -> str:
@@ -67,6 +74,23 @@ def key(value: str) -> str:
 
 def camera_child(device: Device) -> bool:
     return device.device_type in (DeviceType.Camera, DeviceType.Doorbell) or device.sys_info.get("category") == "camera"
+
+
+def hub_password(config: dict[str, Any]) -> str | None:
+    try:
+        decoded = json.loads(base64.b64decode(str(config.get("credentials_hash") or ""), validate=True))
+    except ValueError:
+        return None
+    password = decoded.get("pwd") if isinstance(decoded, dict) else None
+    return password if isinstance(password, str) and password else None
+
+
+def child_stream(host: str, config: dict[str, Any], device_id: str) -> str | None:
+    password = hub_password(config)
+    if password is None or not CHILD_ID.fullmatch(device_id):
+        return None
+    digest = hashlib.sha256(password.encode()).hexdigest().upper()
+    return f"tapo://admin:{digest}@{bracket(host)}/?deviceId={device_id}"
 
 
 def specs(device: Device) -> list[Spec]:
@@ -308,6 +332,10 @@ class Link:
             entities = []
             camera = camera_child(device)
             supported = specs(device)
+            stream = child_stream(self.host, self.data["config"], device.device_id) if camera else None
+            if stream is not None:
+                entities.append(CAMERA)
+                readings[k, CAMERA.key] = (None, up)
             for spec in supported:
                 state = value(device, spec) if up or camera else None
                 if camera and state is None and (k, spec.key) not in self.states:
@@ -323,11 +351,12 @@ class Link:
                         manufacturer="TP-Link",
                         entities=entities,
                         parent=parent,
+                        secrets={"stream": stream} if stream is not None else None,
                     )
                 )
                 if device is self.device and self.data["kind"] == "hub":
                     parent = k
-            elif not supported and device is not self.device:
+            elif not supported and stream is None and device is not self.device:
                 skipped.append(model(device))
         return devices, readings, skipped
 

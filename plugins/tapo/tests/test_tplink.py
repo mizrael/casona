@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import json
 
 import pytest
@@ -233,6 +235,57 @@ def plugin():
     instance.recorder = Recorder()
     Hub("tapo", instance, instance.recorder)
     return instance
+
+
+async def test_hub_camera_children_stream_through_the_hub(plugin):
+    hub, _ = device(hub_fixture({}), HOST)
+    await hub.update()
+    info = {
+        "device_id": "0A1B2C",
+        "device_model": "D230",
+        "device_type": "SMART.TAPODOORBELL",
+        "category": "camera",
+        "status": "configured",
+        "online": True,
+        "hw_ver": "1.20",
+        "sw_ver": "1.3.1",
+    }
+    components = {"app_component_list": [{"name": c, "version": 1} for c in ("battery", "video")]}
+    child = await SmartCamChild.create(hub, info, components)
+    hub._children["0A1B2C"] = child
+    child._update_internal_state(info)
+    await child._initialize_features()
+    secret = "cloud-secret"
+    credentials = base64.b64encode(json.dumps({"un": "me@example.com", "pwd": secret}).encode()).decode()
+    link = tplink.Link(plugin.hub, "e1", {"kind": "hub", "host": HOST, "config": {"credentials_hash": credentials}})
+    link.device = hub
+    await link.snapshot("s1")
+    await link._publish(None)
+    doorbell = sent(plugin, "devices")[-1]["devices"][-1]
+    digest = hashlib.sha256(secret.encode()).hexdigest().upper()
+    assert doorbell["secrets"] == {"stream": f"tapo://admin:{digest}@{HOST}/?deviceId=0A1B2C"}
+    assert entities(plugin)["0a1b2c"] == [("camera", "camera", None)]
+    assert secret not in json.dumps(sent(plugin, "devices"))
+    states = {(m["device"], m["entity"]): (m["state"], m["available"]) for m in sent(plugin, "state")}
+    assert states["0a1b2c", "camera"] == (None, True)
+    info["online"] = False
+    child._update_internal_state(info)
+    await link._publish(None)
+    assert sent(plugin, "state")[-1] == {**sent(plugin, "state")[-1], "entity": "camera", "available": False}
+
+
+def test_child_streams_need_the_hub_password_and_a_hex_id():
+    credentials = base64.b64encode(json.dumps({"un": "me", "pwd": "pw"}).encode()).decode()
+    assert tplink.child_stream("fd00::5", {"credentials_hash": credentials}, "AB").startswith("tapo://admin:")
+    assert "@[fd00::5]/?deviceId=AB" in tplink.child_stream("fd00::5", {"credentials_hash": credentials}, "AB")
+    for config, child in [
+        ({"credentials_hash": "aGFzaA=="}, "AB"),
+        ({"credentials_hash": "!!"}, "AB"),
+        ({}, "AB"),
+        ({"credentials_hash": credentials}, "AB&x=1"),
+        ({"credentials_hash": credentials}, ""),
+    ]:
+        assert tplink.child_stream(HOST, config, child) is None
 
 
 async def test_setup_signs_in_plugs_and_hubs_and_keeps_only_the_hash(plugin, monkeypatch):

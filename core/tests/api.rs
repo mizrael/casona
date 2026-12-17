@@ -123,6 +123,7 @@ async fn add_device(hub: &Hub) -> Entity {
         parent: None,
         available: true,
         enabled: true,
+        always_on: false,
     };
     let entity = Entity {
         id: entity_id(&id, "temperature"),
@@ -1672,6 +1673,13 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     let (status, _, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"enabled": true}))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(next(&mut out).await["entry"], json!(entry));
+    let always = Some(json!({"always_on": true}));
+    let (status, _, _) = call(&router, "PATCH", &device, Some(&bob), always.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body, _) = call(&router, "PATCH", &device, Some(&admin), always).await;
+    assert_eq!((status, &body["always_on"]), (StatusCode::OK, &json!(true)));
+    let (_, body, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"name": "Node"}))).await;
+    assert_eq!(body["always_on"], json!(true));
 
     let (status, _, _) = call(&router, "PATCH", "/api/v1/plugins/nope", Some(&admin), off.clone()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2032,6 +2040,8 @@ async fn oauth_setup_uses_a_single_use_state_bound_to_the_session() {
 struct FakeGo2rtc {
     calls: std::sync::Mutex<Vec<(String, String)>>,
     streams: std::sync::Mutex<std::collections::HashSet<String>>,
+    preload_calls: std::sync::Mutex<Vec<(String, String)>>,
+    preloads: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
@@ -2078,6 +2088,35 @@ async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
         }
     }
 
+    async fn preload(
+        State(fake): State<Arc<FakeGo2rtc>>,
+        method: Method,
+        headers: axum::http::HeaderMap,
+        RawQuery(query): RawQuery,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        if !authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let query = query.unwrap_or_default();
+        fake.preload_calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), query.clone()));
+        let src = param(&query, "src");
+        match method {
+            Method::GET => axum::Json(json!({"old": {"query": "video&audio"}})).into_response(),
+            Method::PUT if fake.streams.lock().unwrap().contains(&src) => {
+                fake.preloads.lock().unwrap().insert(src);
+                StatusCode::OK.into_response()
+            }
+            Method::DELETE if fake.preloads.lock().unwrap().remove(&src) || src == "old" => {
+                StatusCode::OK.into_response()
+            }
+            _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    }
+
     async fn ws(
         State(fake): State<Arc<FakeGo2rtc>>,
         headers: axum::http::HeaderMap,
@@ -2115,6 +2154,7 @@ async fn fake_go2rtc() -> (SocketAddr, std::sync::Arc<FakeGo2rtc>) {
     let fake = Arc::new(FakeGo2rtc::default());
     let router = Router::new()
         .route("/api/streams", any(streams))
+        .route("/api/preload", any(preload))
         .route("/api/ws", get(ws))
         .with_state(fake.clone());
     (serve(router).await, fake)
@@ -2149,6 +2189,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 parent: None,
                 available: true,
                 enabled: true,
+                always_on: false,
             },
             entities: vec![Entity {
                 id: camera.clone(),
@@ -2171,7 +2212,7 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     }
     cameras.replace(
         "entry1",
-        vec![(camera.clone(), "rtsp://u:p@192.168.1.40/stream1".into())],
+        vec![(camera.clone(), "rtsp://u:p@192.168.1.40/stream1".into(), false)],
     );
     let name = stream_name(&camera);
     for _ in 0..200 {
@@ -2248,6 +2289,29 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
     };
     assert_eq!(&media[..], &[1, 2, 3]);
     assert!(fake.streams.lock().unwrap().contains(&name));
+    assert_eq!(
+        fake.preload_calls.lock().unwrap()[..2],
+        [("GET".into(), String::new()), ("DELETE".into(), "src=old".into())]
+    );
+
+    let url = "rtsp://u:p@192.168.1.40/stream1".to_owned();
+    cameras.replace("entry1", vec![(camera.clone(), url.clone(), true)]);
+    for _ in 0..200 {
+        if fake.preloads.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(fake.preloads.lock().unwrap().contains(&name));
+    cameras.replace("entry1", Vec::new());
+    for _ in 0..200 {
+        if !fake.streams.lock().unwrap().contains(&name) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!fake.streams.lock().unwrap().contains(&name));
+    assert!(fake.preloads.lock().unwrap().is_empty());
 }
 
 struct BackupHub {

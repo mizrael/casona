@@ -54,6 +54,7 @@ pub struct Device {
     pub parent: Option<String>,
     pub available: bool,
     pub enabled: bool,
+    pub always_on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -63,6 +64,7 @@ pub struct Label {
     pub display_type: Option<DisplayType>,
     pub icon: Option<DeviceIcon>,
     pub enabled: bool,
+    pub always_on: bool,
 }
 
 impl Default for Label {
@@ -73,6 +75,7 @@ impl Default for Label {
             display_type: None,
             icon: None,
             enabled: true,
+            always_on: false,
         }
     }
 }
@@ -86,6 +89,7 @@ impl Label {
         device.display_type = self.display_type;
         device.icon = self.icon;
         device.enabled = self.enabled;
+        device.always_on = self.always_on;
     }
 }
 

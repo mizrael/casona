@@ -450,6 +450,7 @@ mod tests {
             parent: None,
             available: true,
             enabled: true,
+            always_on: false,
         };
         let entity = Entity {
             id: "d.t".into(),

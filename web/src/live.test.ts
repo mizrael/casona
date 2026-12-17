@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Device, Entity } from './api/client'
 import { applyMessage, emptyState } from './live'
 
-const device: Device = { id: 'd', plugin: 'p', entry: 'e', key: 'k', name: 'Node', room: null, available: true, enabled: true }
+const device: Device = { id: 'd', plugin: 'p', entry: 'e', key: 'k', name: 'Node', room: null, available: true, enabled: true, always_on: false }
 const entity = (state: unknown): Entity => ({ id: 'd.t', device: 'd', key: 't', kind: 'sensor', name: 'T', state, unit: '°C', available: true })
 const changed = (revision: number, value: Entity | null) => ({
   type: 'event' as const,

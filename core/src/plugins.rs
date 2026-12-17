@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use utoipa::ToSchema;
 
-use crate::cameras::{Cameras, valid_stream};
+use crate::cameras::{Cameras, always_on, valid_stream};
 use crate::contract::{
     CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, MAX_TEXT, Manifest, Reason,
     Reply, SetupRequest, StartRequest, StateMessage, StopRequest, valid_modes, valid_sources, valid_state,
@@ -1183,12 +1183,15 @@ impl Actor {
                 .collect();
             if let Some(url) = info.secrets.as_ref().and_then(|s| s.get("stream")) {
                 match (url.as_str(), host) {
-                    (Some(url), Some(host)) if valid_stream(url, host) => streams.extend(
-                        entities
-                            .iter()
-                            .filter(|e| e.kind == Kind::Camera)
-                            .map(|e| (e.id.clone(), url.to_owned())),
-                    ),
+                    (Some(url), Some(host)) if valid_stream(url, host) => {
+                        let always = self.hub.read(|s| always_on(s, &id, plugin));
+                        streams.extend(
+                            entities
+                                .iter()
+                                .filter(|e| e.kind == Kind::Camera)
+                                .map(|e| (e.id.clone(), url.to_owned(), always)),
+                        );
+                    }
                     _ => tracing::warn!(plugin, device = %id, "camera stream rejected"),
                 }
             }
@@ -1207,6 +1210,7 @@ impl Actor {
                     parent: info.parent.map(|key| device_id(&msg.entry, &key)),
                     available: true,
                     enabled: true,
+                    always_on: false,
                 },
                 entities,
             ));

@@ -14,5 +14,5 @@
 - [logs](logs.md): log table bounds, message checks, details sanitizing, related entries, plugin lifecycle, rate limit, what core logs
 - [metrics](metrics.md): Linux and container scope, private metrics history, rollups and retention
 - [dependencies](dependencies.md): latest-versions rule and holds, dependency bar and PR evidence, Dependabot, locks and hashes, image digests, action SHAs, CI audits, image scan, Scorecard
-- [cameras](cameras.md): tapo plugin, stream URL checks, go2rtc registration, stream WebSocket relay, MSE player, sim camera
+- [cameras](cameras.md): tapo plugin, H200 child streams, stream URL checks, go2rtc registration and always-on preload, stream WebSocket relay, MSE player, sim camera
 - [backup](backup.md): settings file format, key derivation, sections, validation, restore order, settings gate, snapshots and rollback

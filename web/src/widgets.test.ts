@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Device, Entity, Room } from './api/client'
-import { deviceDraft, deviceIcon, devicePatch, displayType } from './devices'
+import { deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from './devices'
 import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
 import { LOOSE, candidates, defaultHome, deviceSummary, resolve } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
-const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true })
+const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true, always_on: false })
 const entity = (device: string, key: string, kind: Entity['kind'], state: unknown, unit: string | null = null): Entity => ({
   id: `${device}.${key}`,
   device,
@@ -60,6 +60,25 @@ describe('device labels', () => {
     expect(deviceIcon(draft, dimmer)).toBe('bulb')
     expect(displayType(draft, dimmer)).toBe('Dimmer')
     expect(deviceIcon(draft)).toBe('cpu')
+  })
+})
+
+describe('camera live view', () => {
+  it('sends always_on only when it changes', () => {
+    const original = device('c', 1)
+    const draft = deviceDraft(original)
+    expect(devicePatch(original, draft)).toEqual({})
+    draft.always_on = true
+    expect(devicePatch(original, draft)).toEqual({ always_on: true })
+  })
+
+  it('knows a camera runs on battery only from a battery reading or a Tapo battery model', () => {
+    const cam = entity('c', 'cam', 'camera', null)
+    expect(onBattery({ plugin: 'tapo', model: 'C100' }, [cam])).toBe(false)
+    expect(onBattery({ plugin: 'onvif', model: 'C410' }, [cam])).toBe(false)
+    expect(onBattery({ plugin: 'tapo', model: 'Tapo C410(EU)' }, [cam])).toBe(true)
+    expect(onBattery({ plugin: 'tapo', model: 'D230S1' }, [cam])).toBe(true)
+    expect(onBattery({ plugin: 'other' }, [cam, entity('c', 'battery', 'sensor', 80, '%')])).toBe(true)
   })
 })
 

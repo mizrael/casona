@@ -1,6 +1,2 @@
 ignore:
-  - {vulnerability: GO-2026-7051, package: {name: "golang.org/x/net", version: "v0.63.0"}, reason: "in the go2rtc 1.10.0 binary; needs a go2rtc release"}
-  - {vulnerability: GO-2026-7037, package: {name: "stdlib", version: "go1.27.4"}, reason: "in the go2rtc 1.10.0 binary; needs a go2rtc release"}
-  - {vulnerability: GO-2026-7038, package: {name: "stdlib", version: "go1.27.4"}, reason: "in the go2rtc 1.10.0 binary; needs a go2rtc release"}
-  - {vulnerability: GO-2026-7051, package: {name: "stdlib", version: "go1.27.4"}, reason: "in the go2rtc 1.10.0 binary; needs a go2rtc release"}
-  - {vulnerability: GO-2026-7052, package: {name: "stdlib", version: "go1.27.4"}, reason: "in the go2rtc 1.10.0 binary; needs a go2rtc release"}
+  - {vulnerability: GO-2026-7051, package: {name: "golang.org/x/net", version: "v0.63.0"}, reason: "in the go2rtc 1.11.0 binary; needs a go2rtc release"}

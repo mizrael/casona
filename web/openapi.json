@@ -928,7 +928,7 @@
         },
         "responses": {
           "200": {
-            "description": "Null clears room, display_type or icon; `enabled` turns the device off or on",
+            "description": "Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running",
             "content": {
               "application/json": {
                 "schema": {
@@ -2407,9 +2407,13 @@
           "key",
           "name",
           "available",
-          "enabled"
+          "enabled",
+          "always_on"
         ],
         "properties": {
+          "always_on": {
+            "type": "boolean"
+          },
           "available": {
             "type": "boolean"
           },
@@ -2514,6 +2518,12 @@
       "DevicePatch": {
         "type": "object",
         "properties": {
+          "always_on": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "display_type": {
             "oneOf": [
               {

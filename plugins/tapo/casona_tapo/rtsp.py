@@ -15,12 +15,12 @@ class RtspError(Exception):
     pass
 
 
-def _host(host: str) -> str:
+def bracket(host: str) -> str:
     return f"[{host}]" if ":" in host else host
 
 
 def stream_url(host: str, username: str, password: str) -> str:
-    return f"rtsp://{quote(username, safe='')}:{quote(password, safe='')}@{_host(host)}:{PORT}{PATH}"
+    return f"rtsp://{quote(username, safe='')}:{quote(password, safe='')}@{bracket(host)}:{PORT}{PATH}"
 
 
 def _md5(text: str) -> str:
@@ -61,7 +61,7 @@ async def _response(reader: asyncio.StreamReader) -> tuple[int, dict[str, str]]:
 
 
 async def check(host: str, username: str, password: str, timeout: float = 10.0) -> bool:
-    uri = f"rtsp://{_host(host)}:{PORT}{PATH}"
+    uri = f"rtsp://{bracket(host)}:{PORT}{PATH}"
     async with asyncio.timeout(timeout):
         reader, writer = await asyncio.open_connection(host, PORT, limit=MAX_HEADER * 2)
         try:

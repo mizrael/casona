@@ -4,7 +4,8 @@ Connects TP-Link devices on your network:
 
 - Kasa HS220: power and brightness.
 - Kasa HS103: power only on legacy local models.
-- Compatible cameras such as C100: live view, motion events, person events when available and the privacy switch. [C410 and D230 do not support the local stream](https://www.tp-link.com/us/support/faq/4465/) required for direct setup.
+- Compatible cameras such as C100: live view, motion events, person events when available and the privacy switch.
+- Battery cameras and doorbells paired to an H200, such as C410 and D230: live view through the hub, on your network. They [have no RTSP](https://www.tp-link.com/us/support/faq/4465/), so add the H200, not the camera.
 - Smart plugs and power strips (P100, P105, P110, P110M, P115, P300 and similar): on/off per outlet; power and energy today on models that measure them.
 - Hubs H100 and H200 with their sensors: T310/T315 temperature and humidity, T110 contact, T100 motion, S200B button.
 
@@ -72,6 +73,8 @@ One device per camera, named `Tapo <model>`, with:
 - **Privacy**: a switch that turns the camera's privacy mode on and off. Casona checks it about once a minute, so changes made in the Tapo app show up about a minute later.
 - Events for automations: `tapo.motion_detected`, and `tapo.person_detected` only on cameras that report person detection.
 
+Live view connects when someone opens it. To keep a camera streaming so it opens at once, open **Devices > the camera > Edit** and set **Live view** to **Always on**. Casona warns when the camera is a battery model or reports a battery: always on drains it quickly.
+
 ### Plugs
 
 One device per plug, or per outlet on a power strip, named as in the Tapo app:
@@ -89,7 +92,7 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
   - T100: **Motion**. Event `tapo.motion_detected`.
   - S200B: events `tapo.pressed`, `tapo.double_pressed`, `tapo.rotated`.
   - Every sensor: **Battery low**, plus **Battery** in % on sensors that report it. A low battery also writes a warning to the log.
-  - Paired cameras and doorbells: read-only battery percentage and low-battery status only when reported by the hub. Offline or missing readings are unavailable. D230 reports these fields on some H200 firmware; C410 reporting is unverified. No power, video, motion or doorbell press is inferred.
+  - Paired cameras and doorbells: **Camera** (live view through the hub), plus read-only battery percentage and low-battery status when the hub reports them. D230 reports these on some H200 firmware; C410 reporting is unverified. No motion, doorbell press or two-way audio.
 - Casona asks the hub every 2 seconds, so events arrive up to 2 seconds late.
 
 ## Troubleshooting
@@ -121,7 +124,8 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
 
 ## Limits
 
-- Tapo bulbs, light strips, video through the H200 and hub sensors other than the ones listed above aren't supported yet.
+- Tapo bulbs, light strips and hub sensors other than the ones listed above aren't supported yet.
+- Live view through the H200 needs hub firmware that accepts the SHA-256 cloud password hash (reported working on 1.7.7). The C410's audio is silent.
 - Plugs and hubs are tested against python-kasa's recorded device data, not every firmware revision.
 - A door opened and closed between two hub checks still fires `opened` and `closed`, but **Open** may not change.
 - Newer firmware sign-in methods, H.265 video and person detection haven't been tested on every camera; results depend on the model and firmware.

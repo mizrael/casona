@@ -911,6 +911,7 @@ export interface components {
             widgets: components["schemas"]["Widget"][];
         };
         Device: {
+            always_on: boolean;
             available: boolean;
             display_type?: components["schemas"]["DisplayType"] | null;
             enabled: boolean;
@@ -933,6 +934,7 @@ export interface components {
         /** @enum {string} */
         DeviceIcon: "bulb" | "plug" | "moon" | "sun" | "desk" | "star" | "leaf";
         DevicePatch: {
+            always_on?: boolean | null;
             display_type?: components["schemas"]["DisplayType"] | null;
             enabled?: boolean | null;
             icon?: components["schemas"]["DeviceIcon"] | null;
@@ -2456,7 +2458,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on */
+            /** @description Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running */
             200: {
                 headers: {
                     [name: string]: unknown;

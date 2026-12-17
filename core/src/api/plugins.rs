@@ -75,6 +75,9 @@ async fn patch_plugin(
         .ok_or(ApiError::NotFound)??;
     if changed {
         state.hub.sync().await;
+        if let Some(cameras) = &state.cameras {
+            cameras.relabel(&state.hub);
+        }
         if !patch.enabled {
             state
                 .flows

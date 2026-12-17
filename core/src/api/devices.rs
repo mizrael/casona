@@ -53,6 +53,7 @@ pub struct DevicePatch {
     #[schema(value_type = Option<DeviceIcon>)]
     pub icon: Option<Option<DeviceIcon>>,
     pub enabled: Option<bool>,
+    pub always_on: Option<bool>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
@@ -74,7 +75,7 @@ pub(crate) fn required(value: &str, what: &str, max: usize) -> ApiResult<String>
 }
 
 #[utoipa::path(patch, path = "/devices/{id}", tag = "devices", request_body = DevicePatch,
-    responses((status = 200, body = Device, description = "Null clears room, display_type or icon; `enabled` turns the device off or on"), (status = 400), (status = 403), (status = 404)))]
+    responses((status = 200, body = Device, description = "Null clears room, display_type or icon; `enabled` turns the device off or on; `always_on` keeps its camera streams running"), (status = 400), (status = 403), (status = 404)))]
 async fn patch_device(
     admin: Admin,
     State(state): State<AppState>,
@@ -86,15 +87,16 @@ async fn patch_device(
         .hub
         .read(|s| s.devices.get(&id).cloned())
         .ok_or(ApiError::NotFound)?;
-    let mut label =
-        sqlx::query_as::<_, Label>("SELECT name, room, display_type, icon, enabled FROM device_labels WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&state.pool)
-            .await?
-            .unwrap_or(Label {
-                room: device.room,
-                ..Label::default()
-            });
+    let mut label = sqlx::query_as::<_, Label>(
+        "SELECT name, room, display_type, icon, enabled, always_on FROM device_labels WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?
+    .unwrap_or(Label {
+        room: device.room,
+        ..Label::default()
+    });
     if let Some(name) = &patch.name {
         label.name = Some(required(name, "name", MAX_LABEL)?);
     }
@@ -120,11 +122,15 @@ async fn patch_device(
     if let Some(enabled) = toggled {
         label.enabled = enabled;
     }
+    if let Some(always_on) = patch.always_on {
+        label.always_on = always_on;
+    }
     label.apply(&mut device);
     sqlx::query(
-        "INSERT INTO device_labels (id, name, room, display_type, icon, enabled) VALUES (?, ?, ?, ?, ?, ?) \
+        "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on) VALUES (?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, room = excluded.room, \
-         display_type = excluded.display_type, icon = excluded.icon, enabled = excluded.enabled",
+         display_type = excluded.display_type, icon = excluded.icon, enabled = excluded.enabled, \
+         always_on = excluded.always_on",
     )
     .bind(&id)
     .bind(&label.name)
@@ -132,6 +138,7 @@ async fn patch_device(
     .bind(label.display_type)
     .bind(label.icon)
     .bind(label.enabled)
+    .bind(label.always_on)
     .execute(&state.pool)
     .await?;
     state
@@ -142,6 +149,9 @@ async fn patch_device(
         })
         .await?;
     state.hub.sync().await;
+    if let Some(cameras) = &state.cameras {
+        cameras.relabel(&state.hub);
+    }
     if let Some(enabled) = toggled {
         let action = if enabled { "Turned on" } else { "Turned off" };
         state.logs.write(
@@ -169,7 +179,7 @@ async fn patch_device(
 }
 
 pub async fn load_labels(pool: &SqlitePool, hub: &Hub) -> anyhow::Result<()> {
-    let rows = sqlx::query("SELECT id, name, room, display_type, icon, enabled FROM device_labels")
+    let rows = sqlx::query("SELECT id, name, room, display_type, icon, enabled, always_on FROM device_labels")
         .fetch_all(pool)
         .await?;
     let labels = rows

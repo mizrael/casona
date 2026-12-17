@@ -325,6 +325,9 @@ async fn replace(
         plugins.replace_disabled(opened.payload.disabled()).await;
     }
     state.hub.sync().await;
+    if let Some(cameras) = &state.cameras {
+        cameras.relabel(&state.hub);
+    }
     state.automations.replace(opened.automations).await;
     if let Some(plugins) = plugins {
         for entry in opened.payload.entry_list() {
