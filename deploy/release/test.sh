@@ -31,7 +31,7 @@ docker compose -f "$tmp/bundle/docker-compose.yml" config --format json |
     (.services.core.volumes | any(.source == "installer" and .read_only)) and
     ([.services[] | .volumes[]? | select(.source == "installer")] | length) == 2
   ' >/dev/null
-for script in integration integration-check integration-scan installer-ops; do test -x "$tmp/bundle/$script.sh"; done
+for script in integration integration-check integration-scan integration-policy installer-ops; do test -x "$tmp/bundle/$script.sh"; done
 (cd "$tmp/bundle" && ./broker-image.sh) | grep -Fx "$(jq -r .mosquitto "$lock")"
 jq 'del(.core)' "$lock" > "$tmp/missing.json"
 if deploy/release/package.sh v1.2.3 "$tmp/missing.json" "$tmp/incomplete" 2>/dev/null; then

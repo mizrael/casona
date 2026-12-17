@@ -103,6 +103,10 @@ case "$action" in
       compose rm -sf "$id" >/dev/null 2>&1
       fail policy_failed
     fi
+    if ! ./integration-policy.sh "$id" "$container" 2> "$tmp/policy"; then
+      compose rm -sf "$id" >/dev/null 2>&1
+      fail "$(sed -n 's/^error=//p' "$tmp/policy" | head -n 1)"
+    fi
     compose start "$id" >/dev/null 2>&1 || fail start_failed
     jq -nc --arg id "$id" --arg digest "${image#*@}" '{$id, $digest}'
     ;;

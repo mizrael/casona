@@ -112,7 +112,10 @@ case "$op" in
     fi
     if ! timeout 300 ./installer-ops.sh commit "$arg" "$file" > "$tmp/out" 2> "$tmp/err"; then
       c=$(code)
-      if [ "$op" = upgrade ]; then restore "$id"; fi
+      case "$op:$c" in
+        upgrade:*) restore "$id" ;;
+        add:start_failed|add:policy_failed|add:image_volumes) timeout 300 ./integration.sh remove "$id" > /dev/null 2>&1 ;;
+      esac
       fail "$c"
     fi
     if [ "$op" = upgrade ] && ! healthy "$id"; then
