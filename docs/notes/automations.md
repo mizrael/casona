@@ -15,5 +15,5 @@
 - Plugin events carry no command id, so an event from a device that got an automation command in the last 10 s inherits that command's cause and depth (else a press -> event -> press loop would restart at 0). A real press in that window may count deeper.
 - The plugin actor skips commands whose caller has gone (aborted run); a command already queued in the microseconds between delete and abort can still go out.
 - The dispatcher exits, aborting runs, when the store's `watch` sender drops (router gone on shutdown), so the Hub and history can drain.
-- A command step that errors or times out stops the run.
+- A command step that errors or times out stops the run; one refused because the device or its integration is off (`RequestError::Disabled`) is skipped and the run continues. Re-enabling behaves like an outage ending: `to` and change triggers can fire once.
 - Latency: `RUST_LOG=casona::automations=debug` logs `latency_us` from the dispatcher receiving the envelope to handing the command to the plugin actor.

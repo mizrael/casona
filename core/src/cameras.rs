@@ -25,6 +25,7 @@ use crate::auth::{self, AuthUser, Credential};
 use crate::error::{ApiError, ApiResult};
 use crate::found::local;
 use crate::model::Kind;
+use crate::state::Hub;
 
 const MAX_URL: usize = 1024;
 const MAX_CODECS: usize = 256;
@@ -110,6 +111,7 @@ struct Inner {
     http: Client<HttpConnector, Empty<Bytes>>,
     streams: Mutex<Streams>,
     wake: Notify,
+    kick: Notify,
     viewers: Arc<Semaphore>,
 }
 
@@ -135,6 +137,7 @@ impl Cameras {
                 http: Client::builder(TokioExecutor::new()).build_http(),
                 streams: Mutex::default(),
                 wake: Notify::new(),
+                kick: Notify::new(),
                 viewers: Arc::new(Semaphore::new(MAX_VIEWERS)),
             }),
         }
@@ -164,6 +167,10 @@ impl Cameras {
         if changed {
             self.inner.wake.notify_one();
         }
+    }
+
+    pub fn kick(&self) {
+        self.inner.kick.notify_waiters();
     }
 
     pub fn has(&self, entity: &str) -> bool {
@@ -272,7 +279,7 @@ pub async fn upgrade(
     let camera = state
         .hub
         .read(|s| s.entities.get(&entity).is_some_and(|e| e.kind == Kind::Camera));
-    if !camera || !cameras.has(&entity) {
+    if !camera || !enabled(&state.hub, &entity) || !cameras.has(&entity) {
         return Err(ApiError::NotFound);
     }
     let permit = cameras
@@ -282,10 +289,23 @@ pub async fn upgrade(
         .try_acquire_owned()
         .map_err(|_| ApiError::Unavailable("too many camera streams".into()))?;
     let pool = state.pool.clone();
+    let hub = state.hub.clone();
     let epoch = state.epoch.subscribe();
     Ok(ws.max_message_size(4 * 1024).on_upgrade(move |socket| {
-        crate::app::until_restore(epoch, relay(socket, cameras, entity, pool, user.credential, permit))
+        crate::app::until_restore(
+            epoch,
+            relay(socket, cameras, hub, entity, pool, user.credential, permit),
+        )
     }))
+}
+
+fn enabled(hub: &Hub, entity: &str) -> bool {
+    hub.read(|s| {
+        s.entities
+            .get(entity)
+            .and_then(|e| s.devices.get(&e.device))
+            .is_some_and(|d| d.enabled)
+    })
 }
 
 type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -342,11 +362,13 @@ async fn hello(socket: &mut WebSocket) -> Option<String> {
 async fn relay(
     mut socket: WebSocket,
     cameras: Cameras,
+    hub: Hub,
     entity: String,
     pool: sqlx::SqlitePool,
     credential: Credential,
     _permit: OwnedSemaphorePermit,
 ) {
+    let mut kicked = std::pin::pin!(cameras.inner.kick.notified());
     let Some(codecs) = hello(&mut socket).await else {
         let _ = socket.send(Message::Close(None)).await;
         return;
@@ -359,7 +381,12 @@ async fn relay(
         },
     };
     let (mut upstream, mime) = match opened {
-        Ok(opened) => opened,
+        Ok(opened) if enabled(&hub, &entity) => opened,
+        Ok((mut upstream, _)) => {
+            let _ = tokio::time::timeout(SEND_TIMEOUT, upstream.close(None)).await;
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
         Err(e) => {
             tracing::info!(entity, error = %e, "camera stream unavailable");
             let _ = socket.send(Message::Close(None)).await;
@@ -378,6 +405,12 @@ async fn relay(
     revalidate.tick().await;
     loop {
         tokio::select! {
+            () = &mut kicked => {
+                if !enabled(&hub, &entity) {
+                    break;
+                }
+                kicked.set(cameras.inner.kick.notified());
+            },
             media = upstream.next() => match media {
                 Some(Ok(tungstenite::Message::Binary(data))) => {
                     if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Binary(data))).await, Ok(Ok(()))) {
@@ -392,7 +425,7 @@ async fn relay(
                 Some(Ok(_)) => {}
             },
             _ = revalidate.tick() => {
-                if !auth::still_valid(&pool, &credential).await {
+                if !enabled(&hub, &entity) || !auth::still_valid(&pool, &credential).await {
                     break;
                 }
             }

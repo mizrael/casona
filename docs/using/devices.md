@@ -7,3 +7,4 @@ The **Devices** tab lists every device with its room, type and a status dot. Dev
 - Tap a device to see and control its entities. Its edit page changes the name, room, icon and whether a switch shows as a lamp or a plug.
 - To delete a device, remove its connection; see [Removing a connection](../integrations/README.md#removing-a-connection).
 - The dot shows whether the device is online. See [Troubleshooting](../troubleshooting.md) if it isn't.
+- Admins turn a device off with the switch next to its name. A device that's off is dimmed with a power icon instead of the dot: Casona ignores its readings and events and refuses its commands, but keeps its name, room, dashboards and automations. Turn it back on with the same switch. If its integration is off, the switch is locked and the integration's badge next to it opens the integration.

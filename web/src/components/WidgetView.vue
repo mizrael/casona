@@ -16,6 +16,7 @@ import CameraView from './CameraView.vue'
 import ChartBody from './ChartBody.vue'
 import Dimmer from './Dimmer.vue'
 import Icon from './Icon.vue'
+import StatusDot from './StatusDot.vue'
 import Thermostat from './Thermostat.vue'
 import Toggle from './Toggle.vue'
 
@@ -28,6 +29,13 @@ const link = computed(() =>
   first.value ? { name: 'device', params: { id: first.value.device }, query: { tile: first.value.key } } : undefined,
 )
 const wide = computed(() => props.widget.type === 'chart')
+const off = computed(
+  () =>
+    !!first.value &&
+    live.devices.get(first.value.device)?.enabled === false &&
+    props.widget.type !== 'chart' &&
+    (props.widget.type !== 'group' || !!r.value?.device),
+)
 const busy = ref(false)
 const rows = computed(() => {
   const devices = r.value?.devices ?? []
@@ -59,12 +67,16 @@ async function run(name: string) {
 </script>
 
 <template>
-  <section v-if="!widget.metric || isAdmin()" :class="['w', { wide }]" :aria-label="title || t('common.unavailable')" :inert="preview">
+  <section v-if="!widget.metric || isAdmin()" :class="['w', { wide, off }]" :aria-label="title || t('common.unavailable')" :inert="preview">
     <slot />
     <MetricValue v-if="widget.metric" :source="widget.metric" :title="widget.title" :snapshot="metrics" />
     <template v-else-if="!r">
       <h2><Icon :name="icon" />{{ title }}</h2>
       <div class="empty" role="img" :aria-label="t('common.unavailable')"><Icon name="warn" /></div>
+    </template>
+    <template v-else-if="off && first">
+      <h2><RouterLink :to="link!"><Icon :name="tileIcon(first)" />{{ title }}</RouterLink></h2>
+      <div class="empty" role="img" :aria-label="t('common.off')"><Icon name="power" /></div>
     </template>
     <template v-else-if="widget.type === 'value' && first">
       <h2><RouterLink :to="link!"><Icon :name="tileIcon(first)" />{{ title }}</RouterLink></h2>
@@ -107,10 +119,11 @@ async function run(name: string) {
         </RouterLink>
       </template>
       <template v-else>
-        <RouterLink v-for="d in r.devices" :key="d.id" :class="['row', { 'off-line': !d.available }]" :to="{ name: 'device', params: { id: d.id } }">
+        <RouterLink v-for="d in r.devices" :key="d.id" :class="['row', { 'off-line': d.enabled && !d.available, off: !d.enabled }]" :to="{ name: 'device', params: { id: d.id } }">
           <span :class="['ico', { heat: rows.get(d.id)?.icon === 'flame' }]"><Icon :name="rows.get(d.id)?.icon ?? 'cpu'" /></span>
           <span class="name">{{ d.name }}</span>
-          <span class="val">
+          <StatusDot v-if="!d.enabled" health="off" />
+          <span v-else class="val">
             <span v-if="rows.get(d.id)?.summary.pill" :class="['pill', rows.get(d.id)?.summary.pill?.on ? 'hot' : 'ok']">{{ rows.get(d.id)?.summary.pill?.text }}</span>
             {{ rows.get(d.id)?.summary.main }} <small>{{ rows.get(d.id)?.summary.small }}</small>
           </span>

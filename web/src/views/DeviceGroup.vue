@@ -7,7 +7,7 @@ import Icon from '../components/Icon.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { deviceRows } from '../deviceTree'
 import { t } from '../i18n'
-import { pluginTitle } from '../integrations'
+import { deviceHealth, pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 import { layout } from '../layout'
 import { live } from '../live'
@@ -52,11 +52,11 @@ async function remove() {
       <Icon name="err" />{{ problem.message }}<span class="icon-btn" aria-hidden="true"><Icon name="log" /></span>
     </RouterLink>
     <section v-if="rows.length" class="card">
-      <div v-for="r in rows" :key="r.device.id" class="row device-row">
+      <div v-for="r in rows" :key="r.device.id" :class="['row', 'device-row', { off: !r.device.enabled }]">
         <RouterLink :to="{ name: 'device', params: { id: r.device.id } }">
           <span class="ico"><Icon :name="r.icon" /></span>
           <span class="name">{{ r.device.name }}<small class="where"><Icon v-if="r.room" :name="roomIcon(r.room)" />{{ r.room?.name ?? t('rooms.none') }}</small></span>
-          <StatusDot :health="r.device.available ? 'ok' : 'bad'" />
+          <StatusDot :health="deviceHealth(r.device)" />
         </RouterLink>
         <RouterLink class="edit-device" :to="{ name: 'device-edit', params: { id: r.device.id }, state: { fromDevice: true } }" :aria-label="t('device.edit', { name: r.device.name })">
           <Icon name="edit" />{{ t('common.edit') }}

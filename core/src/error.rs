@@ -71,6 +71,7 @@ impl From<crate::plugins::RequestError> for ApiError {
         match e {
             crate::plugins::RequestError::NotReady(m) => ApiError::Unavailable(m),
             crate::plugins::RequestError::Invalid(m) => ApiError::BadRequest(m),
+            crate::plugins::RequestError::Disabled => ApiError::Conflict("disabled".into()),
             crate::plugins::RequestError::Timeout => ApiError::Timeout,
         }
     }

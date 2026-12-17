@@ -64,6 +64,7 @@ pub struct Outgoing {
 pub enum RequestError {
     NotReady(String),
     Invalid(String),
+    Disabled,
     Timeout,
 }
 
@@ -76,6 +77,7 @@ pub struct PluginInfo {
     pub setup: Option<Value>,
     pub events: Vec<String>,
     pub oauth_portal: Option<String>,
+    pub enabled: bool,
 }
 
 pub struct SetupInput {
@@ -98,6 +100,7 @@ pub enum EntryStatus {
     Starting,
     Ready,
     Down,
+    Off,
 }
 
 pub enum Input {
@@ -127,6 +130,13 @@ pub enum Input {
     EntryAdded(Entry),
     EntryRemoved(String),
     StopAll(oneshot::Sender<bool>),
+    SetEnabled {
+        plugin: String,
+        enabled: bool,
+        reply: oneshot::Sender<Option<anyhow::Result<bool>>>,
+    },
+    Refresh(String),
+    ReplaceDisabled(HashSet<String>, oneshot::Sender<()>),
     List(oneshot::Sender<Vec<PluginInfo>>),
     Statuses(oneshot::Sender<HashMap<String, EntryStatus>>),
     Online(oneshot::Sender<Vec<String>>),
@@ -167,6 +177,8 @@ impl Plugins {
             })
             .collect();
         let statuses = logs.plugin_statuses().await?;
+        let disabled = entries.disabled_plugins().await?;
+        hub.send(Update::DisabledPlugins(disabled.clone())).await?;
         for entry in known.values() {
             hub.metrics.status(&entry.plugin, false);
         }
@@ -187,6 +199,7 @@ impl Plugins {
             statuses,
             logs,
             barrier: None,
+            disabled,
         };
         tokio::spawn(actor.run(rx));
         Ok(Plugins { tx })
@@ -270,6 +283,23 @@ impl Plugins {
         tokio::time::timeout(STOP_TIMEOUT + Duration::from_secs(5), rx)
             .await
             .is_ok_and(|r| r.unwrap_or(false))
+    }
+
+    pub async fn set_enabled(&self, plugin: String, enabled: bool) -> Option<anyhow::Result<bool>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Input::SetEnabled { plugin, enabled, reply }).await.ok()?;
+        rx.await.ok()?
+    }
+
+    pub async fn refresh(&self, entry: String) {
+        let _ = self.tx.send(Input::Refresh(entry)).await;
+    }
+
+    pub async fn replace_disabled(&self, plugins: HashSet<String>) {
+        let (done, rx) = oneshot::channel();
+        if self.tx.send(Input::ReplaceDisabled(plugins, done)).await.is_ok() {
+            let _ = rx.await;
+        }
     }
 
     pub async fn list(&self) -> Vec<PluginInfo> {
@@ -364,6 +394,7 @@ struct Actor {
     statuses: HashMap<String, PluginStatus>,
     logs: Logs,
     barrier: Option<Barrier>,
+    disabled: HashSet<String>,
 }
 
 pub fn compile(schema: &Value) -> Result<jsonschema::Validator, String> {
@@ -447,6 +478,22 @@ impl Actor {
             }
             Input::EntryRemoved(id) => self.entry_removed(id).await,
             Input::StopAll(done) => self.stop_all(done).await,
+            Input::SetEnabled { plugin, enabled, reply } => {
+                let _ = reply.send(self.set_enabled(plugin, enabled).await);
+            }
+            Input::Refresh(entry) => {
+                let refresh = self.entries.get(&entry).is_some_and(|e| {
+                    matches!(e.phase, Phase::Ready) && self.plugin_up(&e.plugin) && !self.disabled.contains(&e.plugin)
+                });
+                if refresh {
+                    self.start(&entry).await;
+                }
+            }
+            Input::ReplaceDisabled(plugins, done) => {
+                self.disabled = plugins;
+                let _ = self.hub.send(Update::DisabledPlugins(self.disabled.clone())).await;
+                let _ = done.send(());
+            }
             Input::List(reply) => {
                 let _ = reply.send(self.list());
             }
@@ -456,6 +503,7 @@ impl Actor {
                     .iter()
                     .map(|(id, e)| {
                         let status = match e.phase {
+                            _ if self.disabled.contains(&e.plugin) => EntryStatus::Off,
                             Phase::Ready => EntryStatus::Ready,
                             Phase::Starting { .. } if e.error.is_none() => EntryStatus::Starting,
                             _ => EntryStatus::Down,
@@ -466,7 +514,12 @@ impl Actor {
                 let _ = reply.send(statuses);
             }
             Input::Online(reply) => {
-                let online = self.plugins.keys().filter(|p| self.plugin_up(p)).cloned().collect();
+                let online = self
+                    .plugins
+                    .keys()
+                    .filter(|p| self.plugin_up(p) && !self.disabled.contains(*p))
+                    .cloned()
+                    .collect();
                 let _ = reply.send(online);
             }
             Input::Expired(id) => self.expired(id).await,
@@ -507,6 +560,7 @@ impl Actor {
                     setup: manifest.map(|m| m.setup.clone()),
                     events: manifest.map(|m| m.events.keys().cloned().collect()).unwrap_or_default(),
                     oauth_portal: manifest.and_then(|m| m.oauth.as_ref()).map(|o| o.portal.clone()),
+                    enabled: !self.disabled.contains(id),
                 }
             })
             .collect()
@@ -578,10 +632,52 @@ impl Actor {
         true
     }
 
+    async fn set_enabled(&mut self, plugin: String, enabled: bool) -> Option<anyhow::Result<bool>> {
+        let known = self.plugins.contains_key(&plugin) || self.entries.values().any(|e| e.plugin == plugin);
+        if !known {
+            return None;
+        }
+        if enabled != self.disabled.contains(&plugin) {
+            return Some(Ok(false));
+        }
+        if let Err(e) = self.store.set_plugin_enabled(&plugin, enabled).await {
+            return Some(Err(e));
+        }
+        if enabled {
+            self.disabled.remove(&plugin);
+        } else {
+            self.disabled.insert(plugin.clone());
+        }
+        let _ = self.hub.send(Update::DisabledPlugins(self.disabled.clone())).await;
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.plugin == plugin)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let up = self.plugin_up(&plugin);
+        for id in ids {
+            if enabled {
+                if up {
+                    self.start(&id).await;
+                }
+            } else {
+                if up {
+                    self.stop(&plugin, &id);
+                }
+                self.entry_down(&id).await;
+            }
+        }
+        Some(Ok(true))
+    }
+
     async fn start(&mut self, entry: &str) {
         let Some(state) = self.entries.get(entry) else {
             return;
         };
+        if self.disabled.contains(&state.plugin) {
+            return;
+        }
         let plugin = state.plugin.clone();
         let data = match self.store.data(entry).await {
             Ok(data) => data,
@@ -959,8 +1055,18 @@ impl Actor {
         }
     }
 
+    fn off(&mut self, plugin: &str, entry: &str) -> bool {
+        if !self.disabled.contains(plugin) {
+            return false;
+        }
+        if self.plugin_up(plugin) {
+            self.stop(plugin, entry);
+        }
+        true
+    }
+
     async fn route(&mut self, plugin: &str, entry: String, msg: Buffered) {
-        if !self.owner_check(plugin, &entry) {
+        if !self.owner_check(plugin, &entry) || self.off(plugin, &entry) {
             return;
         }
         let Some(state) = self.entries.get_mut(&entry) else {
@@ -1100,6 +1206,7 @@ impl Actor {
                     manufacturer: info.manufacturer,
                     parent: info.parent.map(|key| device_id(&msg.entry, &key)),
                     available: true,
+                    enabled: true,
                 },
                 entities,
             ));
@@ -1160,7 +1267,7 @@ impl Actor {
                 return;
             }
         };
-        if !self.owner_check(plugin, &msg.entry) {
+        if !self.owner_check(plugin, &msg.entry) || self.off(plugin, &msg.entry) {
             return;
         }
         if !self
@@ -1183,6 +1290,9 @@ impl Actor {
         let mut chain = (None, 0);
         if let Some(key) = &msg.device {
             let device = device_id(&msg.entry, key);
+            if self.hub.read(|s| s.devices.get(&device).is_some_and(|d| !d.enabled)) {
+                return;
+            }
             let entity = msg.entity.as_ref().map(|e| entity_id(&device, e));
             let Value::Object(map) = &mut data else {
                 tracing::warn!(plugin, name = %msg.name, "device events need object data");
@@ -1413,14 +1523,21 @@ impl Actor {
         let target = self.hub.read(|s| {
             let e = s.entities.get(&entity).ok_or("unknown entity")?;
             let device = s.devices.get(&e.device).ok_or("unknown device")?;
+            if !device.enabled {
+                return Ok(None);
+            }
             e.check_command(&name, &data)?;
             if voice_confirmed.is_some_and(|confirmed| !e.available || (e.risky && !confirmed)) {
                 return Err("voice action no longer permitted".to_owned());
             }
-            Ok((e.key.clone(), device.clone()))
+            Ok(Some((e.key.clone(), device.clone())))
         });
         let (key, device) = match target {
-            Ok(target) => target,
+            Ok(Some(target)) => target,
+            Ok(None) => {
+                let _ = reply.send(Err(RequestError::Disabled));
+                return;
+            }
             Err(error) => {
                 let _ = reply.send(Err(RequestError::Invalid(error)));
                 return;
@@ -1500,6 +1617,10 @@ impl Actor {
             let _ = reply.send(Err(RequestError::NotReady(format!("plugin {plugin} unknown"))));
             return;
         };
+        if self.disabled.contains(&plugin) {
+            let _ = reply.send(Err(RequestError::Disabled));
+            return;
+        }
         if first && !p.setup.as_ref().is_some_and(|v| v.is_valid(&data)) {
             let _ = reply.send(Err(RequestError::Invalid("data does not match the setup form".into())));
             return;
@@ -1912,6 +2033,78 @@ mod tests {
         f.settle().await;
         assert!(!f.hub.read(|s| s.entities[&relay].available));
         f.send("hub/plugins/esp/status", json!("online")).await;
+        assert_eq!(f.next().await.0.topic, "hub/plugins/esp/start");
+    }
+
+    #[tokio::test]
+    async fn an_integration_turned_off_stays_stopped_until_turned_on() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        assert!(f.plugins.set_enabled("nope".into(), false).await.is_none());
+        assert!(f.plugins.set_enabled("esp".into(), false).await.unwrap().unwrap());
+        let (o, stop) = f.next().await;
+        assert_eq!(
+            (o.topic.as_str(), stop["entry"].as_str()),
+            ("hub/plugins/esp/stop", Some(entry.id.as_str()))
+        );
+        assert_eq!(f.plugins.statuses().await[&entry.id], EntryStatus::Off);
+        assert!(f.plugins.online().await.is_empty());
+        assert!(!f.plugins.list().await[0].enabled);
+        assert!(
+            f.hub
+                .read(|s| !s.entities[&relay].available && !s.devices[&s.entities[&relay].device].enabled)
+        );
+        let refused = f
+            .plugins
+            .command(relay.clone(), "turn_on".into(), json!({}), "user:1".into(), None, 0)
+            .await;
+        assert_eq!(refused, Err(RequestError::Disabled));
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        f.settle().await;
+        assert!(f.out.try_recv().is_err());
+        assert!(!f.plugins.set_enabled("esp".into(), false).await.unwrap().unwrap());
+        assert!(f.plugins.set_enabled("esp".into(), true).await.unwrap().unwrap());
+        assert_eq!(f.next().await.0.topic, "hub/plugins/esp/start");
+        assert!(f.entries.disabled_plugins().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_device_turned_off_drops_states_and_refuses_commands() {
+        let mut f = fixture().await;
+        let (entry, relay) = f.ready().await;
+        let device = device_id(&entry.id, "aa");
+        let off = crate::model::Label {
+            enabled: false,
+            ..Default::default()
+        };
+        f.hub
+            .send(Update::Label {
+                device: device.clone(),
+                label: off,
+            })
+            .await
+            .unwrap();
+        f.hub.sync().await;
+        f.send(
+            "hub/plugins/esp/state",
+            json!({"entry": entry.id, "device": "aa", "entity": "relay", "state": true, "available": true}),
+        )
+        .await;
+        f.settle().await;
+        assert_eq!(f.hub.read(|s| s.entities[&relay].state.clone()), Value::Null);
+        let refused = f
+            .plugins
+            .command(relay, "turn_on".into(), json!({}), "user:1".into(), None, 0)
+            .await;
+        assert_eq!(refused, Err(RequestError::Disabled));
+        f.hub
+            .send(Update::Label {
+                device,
+                label: Default::default(),
+            })
+            .await
+            .unwrap();
+        f.plugins.refresh(entry.id.clone()).await;
         assert_eq!(f.next().await.0.topic, "hub/plugins/esp/start");
     }
 

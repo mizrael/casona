@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Device, EntryInfo, PluginInfo } from './api/client'
-import { entryHealth, logTime, pluginHealth } from './integrations'
+import { deviceHealth, entryHealth, logTime, pluginHealth } from './integrations'
 
 const entry = (status: EntryInfo['status']): EntryInfo => ({ id: 'e', plugin: 'mysa', title: 'Home', created_at: 0, status })
-const device = (available: boolean) => ({ id: 'd', entry: 'e', available }) as Device
-const plugin = (online: boolean) => ({ id: 'mysa', online }) as PluginInfo
+const device = (available: boolean, enabled = true) => ({ id: 'd', entry: 'e', available, enabled }) as Device
+const plugin = (online: boolean, enabled = true) => ({ id: 'mysa', online, enabled }) as PluginInfo
 
 describe('health', () => {
   it('is idle while the plugin is offline or the entry starts', () => {
@@ -16,6 +16,15 @@ describe('health', () => {
     expect(entryHealth(entry('down'), true, [device(true)])).toBe('bad')
     expect(entryHealth(entry('ready'), true, [device(false)])).toBe('bad')
     expect(entryHealth(entry('ready'), true, [device(false), device(true)])).toBe('ok')
+  })
+
+  it('shows off instead of a fault for what was turned off', () => {
+    expect(entryHealth(entry('off'), true, [device(true)])).toBe('off')
+    expect(entryHealth(entry('ready'), true, [device(false, false), device(true)])).toBe('ok')
+    expect(entryHealth(entry('ready'), true, [device(false, false)])).toBe('ok')
+    expect(pluginHealth(plugin(false, false), ['bad'])).toBe('off')
+    expect(deviceHealth(device(false, false))).toBe('off')
+    expect(deviceHealth(device(false))).toBe('bad')
   })
 
   it('marks a plugin bad when one of its entries is', () => {

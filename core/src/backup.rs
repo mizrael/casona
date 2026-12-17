@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 6;
+pub const FORMAT: u32 = 7;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -39,6 +39,7 @@ const MAX_ENTRY_DATA: usize = MAX_PACKET as usize - 4096;
 pub const MIN_PASSPHRASE: usize = 16;
 const MIN_DISTINCT: usize = 6;
 const MAX_PASSPHRASE: usize = 1024;
+pub const MAX_DISABLED_PLUGINS: usize = 64;
 
 #[derive(Debug, PartialEq)]
 pub enum OpenError {
@@ -90,6 +91,8 @@ pub struct Payload {
     pub address: Option<crate::address::Saved>,
     #[serde(default)]
     pub assistant: crate::assistant::Recognition,
+    #[serde(default)]
+    pub disabled_plugins: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +132,12 @@ pub struct DeviceLabel {
     pub room: Option<i64>,
     pub display_type: Option<DisplayType>,
     pub icon: Option<DeviceIcon>,
+    #[serde(default = "on")]
+    pub enabled: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -268,6 +277,9 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
         .decrypt(&Nonce::<Aes256Gcm>::from(nonce), AeadPayload { msg: cipher, aad })
         .map_err(|_| OpenError::Passphrase)?;
     let payload: Payload = serde_json::from_slice(&plain).map_err(|_| OpenError::Damaged)?;
+    if header.format >= 7 && payload.disabled_plugins.is_none() {
+        return Err(OpenError::Damaged);
+    }
     let automations = payload.validate().ok_or(OpenError::Damaged)?;
     Ok(Opened {
         created: header.created,
@@ -356,7 +368,17 @@ impl Payload {
                 && serde_json::to_vec(&e.data).is_ok_and(|d| d.len() <= MAX_ENTRY_DATA)
         }) && unique(self.entries.iter().map(|e| &e.id));
         let address_ok = self.address.as_ref().is_none_or(crate::address::Saved::valid);
-        if !(users_ok && rooms_ok && labels_ok && dashboards_ok && entries_ok && address_ok && self.assistant.valid())
+        let disabled_ok = self.disabled_plugins.as_ref().is_none_or(|d| {
+            d.len() <= MAX_DISABLED_PLUGINS && d.iter().all(|p| valid_plugin_id(p)) && unique(d.iter())
+        });
+        if !(users_ok
+            && rooms_ok
+            && labels_ok
+            && dashboards_ok
+            && entries_ok
+            && address_ok
+            && disabled_ok
+            && self.assistant.valid())
             || self.automations.len() > MAX_AUTOMATIONS
             || !unique(self.automations.iter().map(|a| &a.id))
         {
@@ -414,7 +436,11 @@ impl Payload {
             position,
         })
         .collect();
-        let devices = sqlx::query_as("SELECT id, name, room, display_type, icon FROM device_labels ORDER BY id")
+        let devices =
+            sqlx::query_as("SELECT id, name, room, display_type, icon, enabled FROM device_labels ORDER BY id")
+                .fetch_all(&mut *conn)
+                .await?;
+        let disabled_plugins = sqlx::query_scalar("SELECT plugin FROM disabled_plugins ORDER BY plugin")
             .fetch_all(&mut *conn)
             .await?;
         let boards: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dashboards ORDER BY id")
@@ -480,6 +506,7 @@ impl Payload {
             entries,
             address: None,
             assistant: crate::assistant::Recognition::read(conn).await?,
+            disabled_plugins: Some(disabled_plugins),
         })
     }
 
@@ -494,6 +521,7 @@ impl Payload {
             "DELETE FROM entries",
             "DELETE FROM entry_requests",
             "DELETE FROM address",
+            "DELETE FROM disabled_plugins",
         ] {
             sqlx::query(table).execute(&mut *conn).await?;
         }
@@ -548,12 +576,21 @@ impl Payload {
             .execute(&mut *conn)
             .await?;
         for label in &self.devices {
-            sqlx::query("INSERT INTO device_labels (id, name, room, display_type, icon) VALUES (?, ?, ?, ?, ?)")
-                .bind(&label.id)
-                .bind(&label.name)
-                .bind(label.room)
-                .bind(label.display_type)
-                .bind(label.icon)
+            sqlx::query(
+                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&label.id)
+            .bind(&label.name)
+            .bind(label.room)
+            .bind(label.display_type)
+            .bind(label.icon)
+            .bind(label.enabled)
+            .execute(&mut *conn)
+            .await?;
+        }
+        for plugin in self.disabled() {
+            sqlx::query("INSERT INTO disabled_plugins (plugin) VALUES (?)")
+                .bind(&plugin)
                 .execute(&mut *conn)
                 .await?;
         }
@@ -608,10 +645,15 @@ impl Payload {
                         room: d.room,
                         display_type: d.display_type,
                         icon: d.icon,
+                        enabled: d.enabled,
                     },
                 )
             })
             .collect()
+    }
+
+    pub fn disabled(&self) -> HashSet<String> {
+        self.disabled_plugins.iter().flatten().cloned().collect()
     }
 
     pub fn entry_list(&self) -> Vec<Entry> {
@@ -679,6 +721,7 @@ mod tests {
                 room: Some(3),
                 display_type: Some(DisplayType::Lamp),
                 icon: Some(DeviceIcon::Moon),
+                enabled: false,
             }],
             dashboards: vec![Dashboard {
                 id: HOME,
@@ -701,6 +744,7 @@ mod tests {
                 data: json!({"refresh_token": "s3cret"}),
             }],
             assistant: crate::assistant::Recognition::default(),
+            disabled_plugins: Some(vec!["tapo".into()]),
             address: Some(crate::address::Saved {
                 name: "demo".into(),
                 ip: "192.168.1.20".into(),
@@ -790,8 +834,13 @@ mod tests {
         raw["users"][0].as_object_mut().unwrap().remove("lang");
         raw["devices"][0].as_object_mut().unwrap().remove("display_type");
         raw["devices"][0].as_object_mut().unwrap().remove("icon");
+        raw["devices"][0].as_object_mut().unwrap().remove("enabled");
+        raw.as_object_mut().unwrap().remove("disabled_plugins");
+        let current = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
+        assert_eq!(open(&current, PASS).err(), Some(OpenError::Damaged));
         let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
         let opened = open(&old, PASS).unwrap().payload;
+        assert!(opened.devices[0].enabled && opened.disabled().is_empty());
         assert_eq!((opened.address, opened.users[0].lang), (None, None));
         assert_eq!(opened.assistant, crate::assistant::Recognition::default());
         assert_eq!((opened.devices[0].display_type, opened.devices[0].icon), (None, None));
@@ -827,6 +876,9 @@ mod tests {
             |p| p.dashboards[0].id = 2,
             |p| p.devices[0].room = Some(99),
             |p| p.entries[0].plugin = "core".into(),
+            |p| p.disabled_plugins = Some(vec!["core".into()]),
+            |p| p.disabled_plugins = Some(vec!["tapo".into(), "tapo".into()]),
+            |p| p.disabled_plugins = Some((0..65).map(|i| format!("p{i}")).collect()),
             |p| {
                 p.rooms.push(Room {
                     id: 4,

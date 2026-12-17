@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::model::{DEVICE_CHANGED, Device, Entity, Event, Label, MAX_DEPTH, STATE_CHANGED, new_event};
 
@@ -36,6 +36,8 @@ pub enum Update {
     },
     RoomDeleted(i64),
     ReplaceLabels(HashMap<String, Label>),
+    DisabledPlugins(HashSet<String>),
+    Sync(oneshot::Sender<()>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -44,6 +46,7 @@ pub struct Snapshot {
     pub devices: BTreeMap<String, Device>,
     pub entities: BTreeMap<String, Entity>,
     pub labels: HashMap<String, Label>,
+    pub disabled_plugins: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +106,13 @@ impl Hub {
             .send(update)
             .await
             .map_err(|_| anyhow::anyhow!("state task stopped"))
+    }
+
+    pub async fn sync(&self) {
+        let (done, rx) = oneshot::channel();
+        if self.send(Update::Sync(done)).await.is_ok() {
+            let _ = rx.await;
+        }
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Snapshot) -> T) -> T {
@@ -190,6 +200,11 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
         Update::Label { device, label } => set_label(state, device, label),
         Update::RoomDeleted(room) => room_deleted(state, room),
         Update::ReplaceLabels(labels) => replace_labels(state, labels),
+        Update::DisabledPlugins(plugins) => disabled_plugins(state, plugins),
+        Update::Sync(done) => {
+            let _ = done.send(());
+            return Vec::new();
+        }
         Update::Fire(event) => {
             if event.depth > MAX_DEPTH {
                 tracing::warn!(kind = %event.kind, depth = event.depth, "event chain too deep, dropped");
@@ -216,7 +231,11 @@ pub fn apply(state: &mut Snapshot, update: Update) -> Vec<Envelope> {
 
 fn set_label(state: &mut Snapshot, device: String, label: Label) -> Vec<Event> {
     state.labels.insert(device.clone(), label);
-    let Some(current) = state.devices.get(&device).cloned() else {
+    refresh_device(state, &device)
+}
+
+fn refresh_device(state: &mut Snapshot, device: &str) -> Vec<Event> {
+    let Some(current) = state.devices.get(device).cloned() else {
         return Vec::new();
     };
     let prefix = format!("{device}.");
@@ -227,6 +246,17 @@ fn set_label(state: &mut Snapshot, device: String, label: Label) -> Vec<Event> {
         .map(|(_, e)| e.clone())
         .collect();
     upsert_device(state, current, entities)
+}
+
+fn disabled_plugins(state: &mut Snapshot, plugins: HashSet<String>) -> Vec<Event> {
+    let old = std::mem::replace(&mut state.disabled_plugins, plugins);
+    let changed: Vec<String> = state
+        .devices
+        .values()
+        .filter(|d| old.contains(&d.plugin) != state.disabled_plugins.contains(&d.plugin))
+        .map(|d| d.id.clone())
+        .collect();
+    changed.iter().flat_map(|id| refresh_device(state, id)).collect()
 }
 
 fn replace_labels(state: &mut Snapshot, labels: HashMap<String, Label>) -> Vec<Event> {
@@ -277,9 +307,18 @@ fn room_deleted(state: &mut Snapshot, room: i64) -> Vec<Event> {
     events
 }
 
-fn upsert_device(state: &mut Snapshot, mut device: Device, entities: Vec<Entity>) -> Vec<Event> {
-    if let Some(label) = state.labels.get(&device.id) {
+fn upsert_device(state: &mut Snapshot, mut device: Device, mut entities: Vec<Entity>) -> Vec<Event> {
+    let label = state.labels.get(&device.id);
+    if let Some(label) = label {
         label.apply(&mut device);
+    }
+    device.enabled = label.is_none_or(|l| l.enabled) && !state.disabled_plugins.contains(&device.plugin);
+    if !device.enabled {
+        device.available = false;
+        for e in &mut entities {
+            e.available = false;
+            e.state = Value::Null;
+        }
     }
     let plugin = device.plugin.clone();
     let mut events = Vec::new();
@@ -296,8 +335,10 @@ fn upsert_device(state: &mut Snapshot, mut device: Device, entities: Vec<Entity>
     let prefix = format!("{}.", device.id);
     let stale: Vec<String> = state
         .entities
-        .keys()
-        .filter(|id| id.starts_with(&prefix) && !entities.iter().any(|e| &e.id == *id))
+        .range(prefix.clone()..)
+        .map(|(id, _)| id)
+        .take_while(|id| id.starts_with(&prefix))
+        .filter(|id| !entities.iter().any(|e| &e.id == *id))
         .cloned()
         .collect();
     for id in stale {
@@ -414,6 +455,9 @@ fn set_state(
         tracing::warn!(entity = id, "state for unknown entity ignored");
         return Vec::new();
     };
+    if state.devices.get(&entity.device).is_some_and(|d| !d.enabled) {
+        return Vec::new();
+    }
     if entity.state == value && entity.available == available {
         return Vec::new();
     }
@@ -466,6 +510,7 @@ mod tests {
             manufacturer: None,
             parent: None,
             available: true,
+            enabled: true,
         };
         let entity = Entity {
             id: entity_id(&id, "temperature"),
@@ -481,6 +526,56 @@ mod tests {
             available: true,
         };
         (device, entity)
+    }
+
+    #[test]
+    fn turned_off_devices_hide_their_state_until_turned_on() {
+        let mut s = Snapshot::default();
+        let (d, e) = device("a");
+        apply(
+            &mut s,
+            Update::UpsertDevice {
+                device: d.clone(),
+                entities: vec![e.clone()],
+            },
+        );
+        let off = Label {
+            enabled: false,
+            ..Label::default()
+        };
+        apply(
+            &mut s,
+            Update::Label {
+                device: d.id.clone(),
+                label: off,
+            },
+        );
+        assert!(!s.devices[&d.id].enabled && !s.devices[&d.id].available);
+        assert_eq!(
+            (s.entities[&e.id].state.clone(), s.entities[&e.id].available),
+            (Value::Null, false)
+        );
+        let set = Update::SetState {
+            entity: e.id.clone(),
+            state: json!(25),
+            available: true,
+            cause: None,
+            depth: 0,
+        };
+        assert!(apply(&mut s, set).is_empty());
+
+        apply(
+            &mut s,
+            Update::Label {
+                device: d.id.clone(),
+                label: Label::default(),
+            },
+        );
+        apply(&mut s, Update::DisabledPlugins(HashSet::from(["test".to_owned()])));
+        assert!(!s.devices[&d.id].enabled);
+        let out = apply(&mut s, Update::DisabledPlugins(HashSet::new()));
+        assert!(s.devices[&d.id].enabled);
+        assert_eq!(out[0].event.kind, DEVICE_CHANGED);
     }
 
     #[test]
