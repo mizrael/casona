@@ -1,3 +1,9 @@
+[![CI](https://github.com/mizrael/casona/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mizrael/casona/actions/workflows/ci.yml?query=branch%3Amain)
+[![CodeQL](https://github.com/mizrael/casona/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/mizrael/casona/actions/workflows/github-code-scanning/codeql)
+[![Release](https://img.shields.io/github/v/release/mizrael/casona)](https://github.com/mizrael/casona/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](docs/licensing.md)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mizrael/casona/badge)](https://scorecard.dev/viewer/?uri=github.com/mizrael/casona)
+
 # Your home, your data, your control.
 
 Casona is free and open source. It runs on your own hardware, without mandatory cloud accounts, subscriptions or external dependencies for core functionality.
