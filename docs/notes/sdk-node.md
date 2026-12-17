@@ -8,4 +8,4 @@ TypeScript implementation of the plugin contract (`plugins/sdk-node`, package `c
 - Shutdown publishes `offline` and disconnects within 10 s each, then force-closes so the LWT covers a stuck broker.
 - Hub warnings carry error class names only, never request data.
 - Image: built on `node:26.15.0-trixie-slim`, run on `gcr.io/distroless/nodejs26-debian13:nonroot` (both by digest, same Node line as CI and `@types/node`). Dev dependencies, sources, tests and other platforms' aws-crt binaries are removed.
-- CI runs `npm audit --omit=dev --audit-level=high`. Known moderate: uuid GHSA-w5hq-g745-h8pq via aws-iot-device-sdk-v2, which only calls `v4()` without `buf` in modules mysa doesn't load.
+- CI runs `npm audit --omit=dev --audit-level=high`. uuid is overridden to a fixed version (see [dependencies](dependencies.md)).
