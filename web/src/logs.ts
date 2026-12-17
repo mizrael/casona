@@ -86,7 +86,7 @@ export function fields(entry: LogEntry): Field[] {
       value: entry.version ? `${pluginTitle(entry.plugin)} · v${entry.version}` : pluginTitle(entry.plugin),
     },
   ]
-  if (entry.entry_name) out.push({ icon: 'user', label: t('logs.account'), value: entry.entry_name })
+  if (entry.entry_name) out.push({ icon: 'user', label: t('logs.connection'), value: entry.entry_name })
   if (entry.device_name) out.push({ icon: 'cpu', label: t('logs.device'), value: entry.device_name })
   const cmd = command(details)
   if (cmd) out.push({ icon: 'zap', label: t('logs.command'), value: cmd, code: true })

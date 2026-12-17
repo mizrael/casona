@@ -37,7 +37,7 @@ describe('log fields', () => {
     }
     expect(fields(entry).map((f) => [f.label, f.value])).toEqual([
       ['Integration', 'Mysa · v0.1.0'],
-      ['Account', 'Demo Home'],
+      ['Connection', 'Demo Home'],
       ['Device', 'Basement bathroom'],
       ['Command', 'set_mode · cool'],
       ['Reason', 'Not supported'],

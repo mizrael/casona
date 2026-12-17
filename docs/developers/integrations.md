@@ -1,6 +1,6 @@
 # Write your own integration
 
-An integration (plugin) is a separate process that talks to Casona over MQTT 5. Casona asks it to set up accounts, start and stop them and run commands; the plugin reports devices, states, events and logs. The [Python SDK](../../plugins/sdk-python/) handles the wire format, so a plugin is one class.
+An integration (plugin) is a separate process that talks to Casona over MQTT 5. Casona asks it to set up connections, start and stop them and run commands; the plugin reports devices, states, events and logs. The [Python SDK](../../plugins/sdk-python/) handles the wire format, so a plugin is one class.
 
 Start from the [Hello World example](../../plugins/examples/hello/): one virtual switch, about 60 lines.
 
@@ -16,7 +16,7 @@ flowchart LR
 ```
 
 - The plugin id is its MQTT user name, for example `hello`. All topics are under `hub/plugins/<id>/`.
-- An **entry** is one configured account or device, created by the setup wizard. Its data is stored encrypted and handed back on every `start`.
+- An **entry**, called a *connection* in the app, is one device or vendor sign-in added through the setup wizard. Its data is stored encrypted and handed back on every `start`.
 - A **device** has **entities**. Each entity has a kind, which fixes its state and commands.
 
 The wire format and every limit: [plugin notes](../notes/plugins.md). JSON Schemas: [`docs/contract/`](../contract/).

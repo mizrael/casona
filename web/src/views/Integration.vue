@@ -19,7 +19,7 @@ const id = computed(() => String(route.params.id))
 usePageTitle(() => pluginTitle(id.value))
 const { plugins, entries, devicesOf, health, pluginHealth } = useInventory()
 const plugin = computed(() => plugins.value.find((p) => p.id === id.value))
-const accounts = computed(() => entries.value.filter((e) => e.plugin === id.value))
+const pluginEntries = computed(() => entries.value.filter((e) => e.plugin === id.value))
 const connections = computed(() => route.query.connections === '1')
 const tree = computed(() => {
   const devices = [...live.devices.values()].filter((d) => d.plugin === id.value)
@@ -44,7 +44,7 @@ function icon(entry: string) {
     </header>
     <div class="device">
       <div>
-        <section v-if="accounts.length || tree.count" class="card">
+        <section v-if="pluginEntries.length || tree.count" class="card">
           <h3 class="log-head tree-head">
             <Icon :name="connections ? 'sliders' : 'devices'" />{{ t(connections ? 'integrations.connections' : 'nav.devices') }}
             <RouterLink class="tree-switch" :to="{ query: connections ? {} : { connections: '1' } }" replace>
@@ -52,7 +52,7 @@ function icon(entry: string) {
             </RouterLink>
           </h3>
           <template v-if="connections">
-            <RouterLink v-for="e in accounts" :key="e.id" class="row" :to="{ name: 'device-group', params: { entry: e.id } }">
+            <RouterLink v-for="e in pluginEntries" :key="e.id" class="row" :to="{ name: 'device-group', params: { entry: e.id } }">
               <span class="ico"><Icon name="user" /></span>
               <span class="name">{{ e.title }}</span>
               <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>

@@ -301,7 +301,7 @@ describe('entry', () => {
 
   it('rejects incomplete entry data', async () => {
     const { plugin } = make()
-    await assert.rejects(plugin.start('e1', { username: 'x' }, 's1'), /set the account up again/)
+    await assert.rejects(plugin.start('e1', { username: 'x' }, 's1'), /set the connection up again/)
   })
 
   it('restarts idempotently and reopens when the data changes', async () => {

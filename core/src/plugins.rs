@@ -758,7 +758,7 @@ impl Actor {
             }
             Waiter::Start(entry) => {
                 tracing::warn!(plugin = %pending.plugin, entry, "start timed out");
-                let log = Log::new(&pending.plugin, LogLevel::Error, "Account start failed: no answer")
+                let log = Log::new(&pending.plugin, LogLevel::Error, "Connection start failed: no answer")
                     .reason(Some(Reason::Timeout));
                 self.start_error(&entry, &id, log);
                 self.start_failed(&entry, &id).await;
@@ -1247,7 +1247,7 @@ impl Actor {
                 Log::new(
                     plugin,
                     LogLevel::Error,
-                    format!("Saving account data failed: {message}"),
+                    format!("Saving connection data failed: {message}"),
                 )
                 .entry(Some(&req.entry))
                 .correlation(&req.id),
@@ -1365,7 +1365,7 @@ impl Actor {
                             .reason(reason)
                             .code(code.as_deref())
                             .details(details),
-                        _ => Log::new(plugin, LogLevel::Error, "Account start failed"),
+                        _ => Log::new(plugin, LogLevel::Error, "Connection start failed"),
                     };
                     self.start_error(&entry, id, log);
                     self.start_failed(&entry, id).await;
@@ -1383,7 +1383,7 @@ impl Actor {
                 };
                 state.error = None;
                 self.logs.write(
-                    Log::new(plugin, LogLevel::Info, "Account started")
+                    Log::new(plugin, LogLevel::Info, "Connection started")
                         .entry(Some(&entry))
                         .correlation(id),
                 );
@@ -1688,7 +1688,7 @@ mod tests {
         let texts: Vec<&str> = rows.iter().map(|r| r.3.as_str()).collect();
         assert_eq!(
             texts[..3],
-            ["Plugin started · v1", "Account started", "Cannot reach the node"]
+            ["Plugin started · v1", "Connection started", "Cannot reach the node"]
         );
         assert_eq!(texts.len(), 20, "{texts:?}");
         assert!(rows.iter().all(|r| !r.3.contains("rtsp") && r.3 != "not my entry"));
@@ -1736,9 +1736,9 @@ mod tests {
             texts,
             [
                 ("Plugin started · v1", LogLevel::Info),
-                ("Account started", LogLevel::Info),
+                ("Connection started", LogLevel::Info),
                 ("Cannot reach the node", LogLevel::Error),
-                ("Account started", LogLevel::Info),
+                ("Connection started", LogLevel::Info),
                 ("Command turn_on failed on Node: Relay stuck", LogLevel::Error),
             ]
         );
@@ -1767,7 +1767,7 @@ mod tests {
         let rows = f.logged(7).await;
         let texts: Vec<(&str, &str, LogLevel)> = rows
             .iter()
-            .filter(|r| !r.3.starts_with("Account"))
+            .filter(|r| !r.3.starts_with("Connection"))
             .map(|r| (r.0.as_str(), r.3.as_str(), r.2))
             .collect();
         assert_eq!(

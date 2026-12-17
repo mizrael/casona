@@ -13,4 +13,4 @@
 - The actor refuses `entry/update` for entries it doesn't hold, so a stopped entry's row can't be rewritten during a restore. A plugin's late credential save from before the restore can still land after the restart (same account, its own newer token).
 - Settings gate: every `/api/v1` request except inspect and restore reads its body first (2 MiB, 512 KiB for utterances, 10 s), then holds a read guard, so a stalled upload can't block a restore; sockets hold it only for the handshake, then the epoch closes them. Under the write guard restore re-resolves the caller and needs a current admin.
 - Snapshots go to `/data/snapshots/` (0700) and are kept; delete old ones by hand. `core rollback <snapshot>` needs core stopped: it stages a copy, checks integrity, drops its sessions, switches the live DB out of WAL (fails if anything has it open) and renames the copy over it.
-- Restoring can't undo provider-side changes (rotated refresh tokens); an account may need setting up again.
+- Restoring can't undo provider-side changes (rotated refresh tokens); a connection may need setting up again.

@@ -106,14 +106,14 @@ One device per plug, or per outlet on a power strip, named as in the Tapo app:
 | `Cannot sign in to the camera` | The Tapo sign-in (used for the privacy switch) failed for a reason other than a wrong password. Try again. |
 | `No answer` | The checks took longer than 30 seconds. Check the camera is reachable and try again. |
 | `Tapo cloud sign-in refused` | Check your TP-Link ID password and [Third-Party Compatibility](#third-party-compatibility). |
-| `Cannot reach the camera` (log) | The camera is offline or changed IP. Casona keeps retrying. If the IP changed, set a DHCP reservation and [set it up again](README.md#setting-an-account-up-again). |
-| `Sign-in refused: set the camera up again` (log) | The camera account or cloud password changed. [Set the camera up again](README.md#setting-an-account-up-again). |
+| `Cannot reach the camera` (log) | The camera is offline or changed IP. Casona keeps retrying. If the IP changed, set a DHCP reservation and [set it up again](README.md#setting-a-connection-up-again). |
+| `Sign-in refused: set the camera up again` (log) | The camera account or cloud password changed. [Set the camera up again](README.md#setting-a-connection-up-again). |
 | `The camera rejected the command` | The privacy switch didn't change. Try again; check the camera is online. |
 | `Hub sign-in refused` / `TP-Link sign-in refused` | Check the owner's email (including capitalization) and [Third-Party Compatibility](#third-party-compatibility). A refusal doesn't prove the password is wrong. |
 | `TP-Link email and password are required` | Fill in both. |
 | `Casona does not support this TP-Link device` | Check the supported models above. The HS220 must report writable brightness. |
 | `Cannot reach the device` | The plug or hub didn't answer. Check it's on and on the same network as Casona. Casona keeps retrying in the background. |
-| `Sign-in refused: set the device up again` (log) | Your TP-Link password changed. [Set the device up again](README.md#setting-an-account-up-again). |
+| `Sign-in refused: set the device up again` (log) | Your TP-Link password changed. [Set the device up again](README.md#setting-a-connection-up-again). |
 | `The device rejected the command` | The switch didn't change. Try again; check the device is online. |
 | `Skipped N hub devices Casona does not support (models)` (log) | Those hub sensors (for example T300 water leak or KE100 radiator valves) aren't supported yet. The others work. |
 | `Battery low` (log) | Replace the sensor's battery. |

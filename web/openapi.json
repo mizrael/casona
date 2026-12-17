@@ -2279,14 +2279,14 @@
           "rooms",
           "dashboards",
           "automations",
-          "accounts"
+          "connections"
         ],
         "properties": {
-          "accounts": {
+          "automations": {
             "type": "integer",
             "minimum": 0
           },
-          "automations": {
+          "connections": {
             "type": "integer",
             "minimum": 0
           },

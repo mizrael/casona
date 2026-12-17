@@ -30,7 +30,7 @@ Casona starts with its own certificate, so the browser warns you. Open the certi
 
 ![Restore step 1: backup file, setup code and passphrase](images/restore.webp)
 - **Create admin**: enter the setup code, a name and a password of at least 12 characters. Then sign in.
-- **Restore from backup**: pick a `.casona` [backup](settings/backup.md), enter the setup code and its passphrase, review what it contains and restore. Sign in with a restored account; no new admin needed.
+- **Restore from backup**: pick a `.casona` [backup](settings/backup.md), enter the setup code and its passphrase, review what it contains and restore. Sign in with a restored user; no new admin needed.
 
 The setup code works once. A restart makes a new one; rerun the install command to see it.
 

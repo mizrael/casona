@@ -878,8 +878,8 @@ export interface components {
             last_export?: components["schemas"]["LastExport"] | null;
         };
         Counts: {
-            accounts: number;
             automations: number;
+            connections: number;
             dashboards: number;
             rooms: number;
             tokens: number;

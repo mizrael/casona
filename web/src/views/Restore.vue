@@ -33,7 +33,7 @@ const counts = computed(() => {
     item(c.rooms, 'house', 'restore.room.one', 'restore.room.other'),
     item(c.dashboards, 'layout', 'restore.dashboard.one', 'restore.dashboard.other'),
     item(c.automations, 'zap', 'restore.automation.one', 'restore.automation.other'),
-    item(c.accounts, 'plug', 'restore.account.one', 'restore.account.other'),
+    item(c.connections, 'plug', 'restore.connection.one', 'restore.connection.other'),
     item(c.tokens, 'key', 'restore.token.one', 'restore.token.other'),
   ]
 })
