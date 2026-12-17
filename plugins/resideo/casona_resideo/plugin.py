@@ -43,7 +43,7 @@ DECLINED = "Resideo did not finish the sign-in: sign in again"
 TOKEN = "Sign-in refused: the refresh token was not accepted"
 NO_THERMOSTATS = "No thermostats in this Resideo Connect account"
 NO_LIST = "Resideo could not list this account's devices"
-SET_UP_AGAIN = "Sign-in refused: set the account up again"
+SET_UP_AGAIN = "Sign-in refused: set the connection up again"
 
 MANIFEST = {
     "version": version("casona-resideo"),

@@ -314,7 +314,7 @@ impl Payload {
             rooms: self.rooms.len(),
             dashboards: self.dashboards.len(),
             automations: self.automations.len(),
-            accounts: self.entries.len(),
+            connections: self.entries.len(),
         }
     }
 
@@ -634,7 +634,7 @@ pub struct Counts {
     pub rooms: usize,
     pub dashboards: usize,
     pub automations: usize,
-    pub accounts: usize,
+    pub connections: usize,
 }
 
 #[cfg(test)]

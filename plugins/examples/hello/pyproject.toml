@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "casona-hello"
+version = "0.1.0"
+license = "Apache-2.0"
+description = "Hello World example plugin for Casona: one virtual switch"
+requires-python = ">=3.15"
+dependencies = ["casona-plugin"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120

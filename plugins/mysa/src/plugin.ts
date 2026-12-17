@@ -48,7 +48,7 @@ export const CONFIRM_MS = 6_000
 const START_TIMEOUT_MS = 25_000
 const SETUP_TIMEOUT_MS = 10_000
 
-export const SIGN_IN_REFUSED = 'Sign-in refused: set the account up again'
+export const SIGN_IN_REFUSED = 'Sign-in refused: set the connection up again'
 export const CANNOT_REACH = 'Cannot reach Mysa'
 export const RATE_LIMITED = 'Mysa is rate-limiting requests; '
 export const LIVE_UNAVAILABLE = 'Live updates from Mysa are unavailable; retrying'
@@ -621,7 +621,7 @@ export class MysaPlugin implements Plugin {
 
   async start(entry: string, raw: JsonObject, request: string): Promise<void> {
     const data = entryData(raw)
-    if (data === undefined) throw new PluginError('Entry data is incomplete; set the account up again')
+    if (data === undefined) throw new PluginError('Entry data is incomplete; set the connection up again')
     await this.locked(entry, async () => {
       let account = this.accounts.get(entry)
       if (account !== undefined && !same(account.data, data)) {

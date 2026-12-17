@@ -13,7 +13,7 @@ Thermostats that only appear in the older **Resideo - Smart Home** app (formerly
 2. Tap **Next**.
 3. Pick a room for each thermostat (tap **Next** for more), then tap **Done**.
 
-The account is named after your first Resideo location, or `Resideo` if it has no name.
+The connection is named after your first Resideo location, or `Resideo` if it has no name.
 
 ## What you get
 
@@ -38,9 +38,9 @@ Casona reads Resideo about every 2 minutes, and again a few seconds after a chan
 | `Resideo could not list this account's devices` | Resideo signed you in but didn't return the account's devices. Accounts created directly in Resideo Connect may hit this; check the log line's code. |
 | `No thermostats in this Resideo Connect account` | Add the thermostat in the Resideo Connect app first. |
 | `Resideo is rate-limiting requests; try again later` / `...; retrying later` | Wait. |
-| `Cannot reach Resideo` | Check Casona's internet access; Resideo may be down. For an account already added, Casona keeps retrying. |
+| `Cannot reach Resideo` | Check Casona's internet access; Resideo may be down. For a connection already added, Casona keeps retrying. |
 | `Resideo rejected the request` | Resideo refused a call. Try again later; check the log line's details. |
-| `Sign-in refused: set the account up again` (log) | Resideo no longer accepts the saved sign-in, or the account was added before Resideo Connect support. [Set the account up again](README.md#setting-an-account-up-again). |
+| `Sign-in refused: set the connection up again` (log) | Resideo no longer accepts the saved sign-in, or the connection was added before Resideo Connect support. [Set the connection up again](README.md#setting-a-connection-up-again). |
 | `This thermostat cannot use mode ...`, `... setpoint out of range`, `... setpoint must be a multiple of ...` | Use a mode and setpoint the thermostat allows: steps of 0.5 °C or 1 °F. |
 | `Heat setpoint above cool setpoint` | In auto, set heat at or below cool. |
 | `Connected again` (log, under **All**) | Resideo is reachable again. Nothing to do. |

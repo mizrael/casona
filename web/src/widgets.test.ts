@@ -73,7 +73,7 @@ describe('device tree', () => {
     entity('lamp', 'power', 'switch', false),
   ], rooms)
 
-  it('keeps unrelated devices in one account separate and counts only matching children', () => {
+  it('keeps unrelated devices in one connection separate and counts only matching children', () => {
     expect(deviceTree(rows).branches.map((b) => b.root.device.id)).toEqual(['hub', 'lamp'])
     const result = deviceTree(rows, 'device.doorbell', '2')
     expect(result.count).toBe(1)

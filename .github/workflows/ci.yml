@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: shellcheck deploy/{broker-image,init,mqtt-user}.sh deploy/release/*.sh
+      - run: shellcheck deploy/{broker-image,init,integration,mqtt-user}.sh deploy/release/*.sh
       - run: deploy/release/test.sh
 
   core:
@@ -68,6 +68,8 @@ jobs:
       - run: pip install ruff pip-audit==2.10.1 -e "plugins/sdk-python[test]"
       - run: ruff check plugins && ruff format --check plugins
       - run: cd plugins/sdk-python && pytest
+      - run: cd plugins/examples/hello && pytest
+      - run: pip-audit --require-hashes --disable-pip -r plugins/examples/hello/requirements.txt
       - run: pip-audit --require-hashes --disable-pip -r plugins/build-requirements.txt
 
   python-plugin:

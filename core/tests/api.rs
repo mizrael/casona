@@ -1651,7 +1651,7 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
         .iter()
         .map(|l| l["message"].as_str().unwrap())
         .collect();
-    assert!(related.contains(&"Account started"), "{related:?}");
+    assert!(related.contains(&"Connection started"), "{related:?}");
     assert!(!body.to_string().contains("alice@example.com"));
     let (status, _, _) = call(&router, "GET", "/api/v1/logs/999999", Some(&admin), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2431,7 +2431,7 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         summary["counts"],
-        json!({"users": 2, "tokens": 1, "rooms": 1, "dashboards": 1, "automations": 0, "accounts": 1})
+        json!({"users": 2, "tokens": 1, "rooms": 1, "dashboards": 1, "automations": 0, "connections": 1})
     );
 
     let (status, _) = upload(

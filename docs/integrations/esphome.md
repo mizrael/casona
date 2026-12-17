@@ -41,7 +41,7 @@ When the node goes offline its entities show as unavailable and come back on the
 |---|---|
 | `Cannot reach the node` | Check the IP and port, that the node is on and that `api:` is in its YAML, then tap **Next** again. For a node already added, Casona keeps retrying. |
 | `Sign-in refused: wrong encryption key` (wizard) | Copy the key again from the node's YAML. Reflash if you changed it. |
-| `Sign-in refused: set the node up again` (log) | The node's key changed. [Set the node up again](README.md#setting-an-account-up-again) with the new key. |
+| `Sign-in refused: set the node up again` (log) | The node's key changed. [Set the node up again](README.md#setting-a-connection-up-again) with the new key. |
 | `Host and encryption key are required` | Fill in both fields. |
 | `Connected again` (log) | The node is back after a problem; nothing to do. |
 
