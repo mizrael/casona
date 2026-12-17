@@ -1,86 +1,153 @@
 import asyncio
+import base64
+import hashlib
 import json
 import logging
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 import pytest
-from casona_plugin import Done, Hub, PluginError, Redirect
+from casona_plugin import Done, Form, Hub, PluginError
 
 from casona_resideo import mapping
 from casona_resideo import plugin as plugin_module
 from casona_resideo.plugin import ResideoPlugin
 
-API = "https://resideo.test"
-CALLBACK = "https://hub.test/api/v1/setup/callback"
+LOGIN = "https://login.test"
+API = "https://api.test"
+CALLBACK = LOGIN + "/ios/com.resideo.firstalert/callback"
+MAC = "00D02D000001"
+ACCOUNT_ID = base64.b64encode(f"LyricThermostatDevice:{MAC}".encode()).decode()
+SMOKE_ID = base64.b64encode(b"SmokeDetectorDevice:00D02D000002").decode()
 
 
-def thermostat(**changes):
-    device = {
-        "deviceClass": "Thermostat",
-        "deviceID": "LCC-00D02D",
-        "userDefinedDeviceName": "Hall",
-        "deviceModel": "T6-T6Pro",
-        "units": "Celsius",
-        "isAlive": True,
-        "indoorTemperature": 20.5,
-        "indoorHumidity": 41,
-        "allowedModes": ["Heat", "Off", "Cool", "Auto"],
-        "minHeatSetpoint": 4.5,
-        "maxHeatSetpoint": 32,
-        "minCoolSetpoint": 10,
-        "maxCoolSetpoint": 37,
-        "changeableValues": {
-            "mode": "Heat",
-            "heatSetpoint": 21,
-            "coolSetpoint": 25,
-            "thermostatSetpointStatus": "PermanentHold",
-            "heatCoolMode": "Heat",
-        },
+def configuration(**changes):
+    config = {
+        "SystemSwitchCapabilities": ["Heat", "Off", "Cool", "Auto"],
+        "MinimumHeatSetpointAllowed": 40.0,
+        "MaximumHeatSetpointAllowed": 90.0,
+        "MinimumCoolSetpointAllowed": 50.0,
+        "MaximumCoolSetpointAllowed": 99.0,
+        "TemperatureUnits": "C",
     }
-    device.update(changes)
-    return device
+    config.update(changes)
+    return config
+
+
+def shadow(**changes):
+    reported = {
+        "DeviceName": "Hall",
+        "SystemSwitch": "Heat",
+        "Setpoint": {"SetpointStatus": "NoHold", "HeatSetpoint": 70.0, "CoolSetpoint": 77.0},
+        "DisplayedIndoorTemperature": 69.0,
+        "DisplayedIndoorHumidity": 41,
+        "ScheduleEnabled": True,
+        "Online": True,
+    }
+    reported.update(changes)
+    return reported
+
+
+def accounts(devices):
+    return {
+        "data": {
+            "consumerUsers": [
+                {"consumerAccount": {"locations": [{"id": "L1", "name": "Home", "consumerDevices": devices}]}}
+            ]
+        }
+    }
+
+
+def thermostat_entry(mac=MAC, name="Hall"):
+    gid = base64.b64encode(f"LyricThermostatDevice:{mac}".encode()).decode()
+    return {"name": name, "device": {"deviceId": mac, "globalDeviceType": "T10", "id": gid}}
 
 
 class Cloud:
     def __init__(self):
-        self.device = thermostat()
+        self.email, self.password = "me@example.com", "pw"
+        self.login_code = None
+        self.codes = {}
         self.refresh = "r0"
         self.access = "a0"
-        self.posts = []
+        self.devices = [thermostat_entry(), {"name": "Smoke", "device": {"deviceId": "X", "id": SMOKE_ID}}]
+        self.shadows = {MAC: shadow()}
+        self.configs = {MAC: configuration()}
+        self.puts = []
+        self.reads = []
         self.unauthorized_once = False
-        self.locations_status = None
+        self.accounts_status = None
+        self.shadow_status = None
+
+    def issue(self):
+        n = int(self.refresh[1:]) + 1
+        self.refresh, self.access = f"r{n}", f"a{n}"
+        return httpx.Response(
+            200, json={"access_token": self.access, "refresh_token": self.refresh, "expires_in": 3600}
+        )
+
+    def code_for(self, state, challenge):
+        code = f"c{len(self.codes)}"
+        self.codes[code] = challenge
+        return f"{CALLBACK}?{urlencode({'code': code, 'state': state})}"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if path == "/oauth2/token":
-            assert request.headers["authorization"].startswith("Basic ")
-            form = parse_qs(request.content.decode())
-            if form["grant_type"] == ["authorization_code"]:
-                assert form["redirect_uri"] == [CALLBACK]
-                if form["code"] != ["c1"]:
-                    return httpx.Response(400, json={"error": "invalid_grant", "client_id": "ck123"})
-            elif form["refresh_token"] != [self.refresh]:
-                return httpx.Response(401)
-            n = int(self.refresh[1:]) + 1
-            self.refresh, self.access = f"r{n}", f"a{n}"
-            return httpx.Response(
-                200, json={"access_token": self.access, "refresh_token": self.refresh, "expires_in": "1799"}
-            )
+        url = request.url
+        if url.host == "login.test":
+            return self.login(request)
+        assert request.headers["ocp-apim-subscription-key"]
         if request.headers.get("authorization") != f"Bearer {self.access}" or self.unauthorized_once:
             self.unauthorized_once = False
             return httpx.Response(401)
-        assert request.url.params["apikey"] == "ck123"
-        if path == "/v2/locations" and self.locations_status:
-            return httpx.Response(self.locations_status, text="ck123 cs456 " + self.access)
-        if path == "/v2/locations":
-            return httpx.Response(200, json=[{"locationID": 7, "name": "Home", "devices": [self.device]}])
-        if path == "/v2/devices/thermostats/LCC-00D02D" and request.method == "POST":
-            assert request.url.params["locationId"] == "7"
+        self.reads.append(url.path)
+        if url.path == "/ris-public-api/api/v1/accounts":
+            if self.accounts_status:
+                return httpx.Response(self.accounts_status, text=f"{self.access} {self.refresh}")
+            return httpx.Response(200, json=accounts(self.devices))
+        mac = url.path.split("/")[6]
+        if request.method == "PUT":
             body = json.loads(request.content)
-            self.posts.append(body)
-            self.device = {**self.device, "changeableValues": body}
-            return httpx.Response(200)
+            assert body.pop("ChannelId") == "ds-notification-service"
+            self.puts.append((url.path.rsplit("/", 1)[1], body))
+            return httpx.Response(202, json={"TransactionId": "t"})
+        if url.path.endswith("/configuration"):
+            return httpx.Response(200, json={"DeviceId": mac, "Reported": self.configs[mac]})
+        if self.shadow_status:
+            return httpx.Response(self.shadow_status)
+        return httpx.Response(200, json={"DeviceId": mac, "Reported": self.shadows[mac]})
+
+    def login(self, request: httpx.Request) -> httpx.Response:
+        path, query = request.url.path, parse_qs(request.url.query.decode())
+        if path == "/authorize":
+            assert query["redirect_uri"] == [CALLBACK] and query["code_challenge_method"] == ["S256"]
+            self.pending = (query["state"][0], query["code_challenge"][0])
+            return httpx.Response(302, headers={"Location": "/login?state=auth0"})
+        if path == "/login":
+            return httpx.Response(200, headers={"Set-Cookie": "_csrf=x; Path=/"}, text="<form>")
+        if path == "/usernamepassword/login":
+            body = json.loads(request.content)
+            assert body["_csrf"] == "x" and body["state"] == "auth0" and "_csrf=x" in request.headers["cookie"]
+            if self.login_code:
+                return httpx.Response(400, json={"code": self.login_code})
+            if (body["username"], body["password"]) != (self.email, self.password):
+                return httpx.Response(401, json={"code": "invalid_user_password"})
+            return httpx.Response(200, text='<input name="wresult" value="w&amp;1"><input name="wctx" value="c">')
+        if path == "/login/callback":
+            assert parse_qs(request.content.decode()) == {"wa": ["wsignin1.0"], "wresult": ["w&1"], "wctx": ["c"]}
+            return httpx.Response(302, headers={"Location": "/authorize/resume?state=auth0"})
+        if path == "/authorize/resume":
+            return httpx.Response(302, headers={"Location": self.code_for(*self.pending)})
+        if path == "/oauth/token":
+            body = json.loads(request.content)
+            if body["grant_type"] == "authorization_code":
+                challenge = self.codes.pop(body["code"], None)
+                digest = base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"].encode()).digest())
+                if challenge != digest.decode().rstrip("=") or body["redirect_uri"] != CALLBACK:
+                    return httpx.Response(403, json={"error": "invalid_grant"})
+                return self.issue()
+            if body["refresh_token"] != self.refresh:
+                return httpx.Response(403, json={"error": "invalid_grant"})
+            return self.issue()
         return httpx.Response(404)
 
 
@@ -109,46 +176,132 @@ class FakeHub:
 @pytest.fixture
 def world():
     cloud = Cloud()
-    plugin = ResideoPlugin(api=API, http=httpx.AsyncClient(transport=httpx.MockTransport(cloud)))
+    plugin = ResideoPlugin(login=LOGIN, api=API, transport=httpx.MockTransport(cloud))
     plugin.hub = FakeHub()
     return plugin, cloud
 
 
 async def started(plugin, cloud):
-    await plugin.start("e1", {"key": "ck123", "secret": "cs456", "refresh_token": cloud.refresh}, "s1")
+    await plugin.start("e1", {"refresh_token": cloud.refresh}, "s1")
     return plugin.hub
 
 
-async def test_setup_redirects_then_exchanges_the_code(world):
+async def until(condition):
+    async with asyncio.timeout(2):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+async def test_email_and_password_keep_only_the_refresh_token(world):
     plugin, _ = world
-    step = await plugin.setup({"consumer_key": "ck123", "consumer_secret": "cs456"}, None, CALLBACK)
-    assert isinstance(step, Redirect)
-    query = parse_qs(urlparse(step.url).query)
-    assert step.url.startswith(API + "/oauth2/authorize?")
-    assert query == {"response_type": ["code"], "client_id": ["ck123"], "redirect_uri": [CALLBACK]}
-    assert "cs456" not in step.url
-    done = await plugin.setup({"code": "c1"}, step.context, CALLBACK)
-    assert done == Done(title="Home", data={"key": "ck123", "secret": "cs456", "refresh_token": "r1"})
+    form = await plugin.setup({"method": "password"}, None, "")
+    assert isinstance(form, Form) and list(form.schema["properties"]) == ["email", "password"]
+    done = await plugin.setup({"email": " me@example.com ", "password": "pw"}, form.context, "")
+    assert done == Done(title="Home", data={"refresh_token": "r1"})
+    assert "pw" not in json.dumps(form.context)
 
 
-async def test_start_persists_the_rotated_refresh_token_and_publishes(world):
+@pytest.mark.parametrize(
+    ("code", "password", "message"),
+    [
+        (None, "nope", plugin_module.WRONG),
+        ("invalid_captcha", "pw", plugin_module.CAPTCHA),
+        ("too_many_attempts", "pw", plugin_module.LOCKED),
+        ("something_new", "pw", plugin_module.FLOW),
+    ],
+)
+async def test_email_and_password_refusals_have_fixed_messages(world, code, password, message):
+    plugin, cloud = world
+    cloud.login_code = code
+    form = await plugin.setup({"method": "password"}, None, "")
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"email": "me@example.com", "password": password}, form.context, "")
+    assert str(error.value) == message
+
+
+async def test_browser_sign_in_takes_the_pasted_address_with_its_state(world):
+    plugin, cloud = world
+    form = await plugin.setup({"method": "browser"}, None, "")
+    url = urlparse(form.schema["x-sign-in"])
+    query = parse_qs(url.query)
+    assert (url.scheme, url.netloc, url.path) == ("https", "login.test", "/authorize")
+    assert query["redirect_uri"] == [CALLBACK] and query["code_challenge_method"] == ["S256"]
+    assert form.context["verifier"] not in form.schema["x-sign-in"]
+    cloud.pending = (query["state"][0], query["code_challenge"][0])
+    pasted = f"Failed to launch '{cloud.code_for(*cloud.pending)}' because"
+    done = await plugin.setup({"redirect": pasted}, form.context, "")
+    assert done.data == {"refresh_token": "r1"}
+
+
+@pytest.mark.parametrize(
+    ("pasted", "message"),
+    [
+        ("hello", plugin_module.PASTE),
+        ("https://evil.test/ios/com.resideo.firstalert/callback?code=c0&state=S", plugin_module.PASTE),
+        (f"{CALLBACK}?code=c0&state=other", plugin_module.STATE),
+        (f"{CALLBACK}?code=c0&code=c1&state=S", plugin_module.PASTE),
+        (f"{CALLBACK}?error=access_denied&state=S", plugin_module.DECLINED),
+        (f"{CALLBACK}?code=c0&state=S" + "x" * 5000, plugin_module.PASTE),
+    ],
+)
+async def test_browser_sign_in_refuses_other_addresses(world, pasted, message):
+    plugin, cloud = world
+    form = await plugin.setup({"method": "browser"}, None, "")
+    context = {**form.context, "state": "S"}
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"redirect": pasted}, context, "")
+    assert str(error.value) == message
+    assert cloud.codes == {}
+
+
+async def test_a_refresh_token_is_exchanged_once(world):
+    plugin, _ = world
+    form = await plugin.setup({"method": "token"}, None, "")
+    assert (await plugin.setup({"refresh_token": " r0 "}, form.context, "")).data == {"refresh_token": "r1"}
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"refresh_token": "r0"}, form.context, "")
+    assert str(error.value) == plugin_module.TOKEN
+
+
+@pytest.mark.parametrize(("status", "devices", "message"), [(500, None, "NO_LIST"), (None, [], "NO_THERMOSTATS")])
+async def test_setup_says_when_the_account_lists_no_thermostats(world, status, devices, message):
+    plugin, cloud = world
+    cloud.accounts_status = status
+    if devices is not None:
+        cloud.devices = devices
+    form = await plugin.setup({"method": "token"}, None, "")
+    with pytest.raises(PluginError) as error:
+        await plugin.setup({"refresh_token": "r0"}, form.context, "")
+    assert str(error.value) == getattr(plugin_module, message)
+    assert cloud.access not in json.dumps([str(error.value), error.value.details])
+
+
+async def test_start_publishes_celsius_and_persists_the_rotation(world):
     plugin, cloud = world
     hub = await started(plugin, cloud)
-    assert hub.updates == [{"key": "ck123", "secret": "cs456", "refresh_token": "r1"}]
-    assert [e.key for e in hub.devices[0][0].entities] == ["thermostat", "temperature", "humidity"]
-    assert hub.devices[0][0].entities[0].modes == ["off", "heat", "cool", "auto"]
+    assert hub.updates == [{"refresh_token": "r1"}]
+    device = hub.devices[0][0]
+    assert (device.key, device.name, device.model) == (MAC, "Hall", "T10")
+    assert [e.key for e in device.entities] == ["thermostat", "temperature", "humidity"]
+    assert device.entities[0].modes == ["off", "heat", "cool", "auto"]
     assert hub.states["thermostat"] == (
-        {"current": 20.5, "mode": "heat", "unit": "°C", "heat_setpoint": 21.0},
+        {"current": 20.6, "mode": "heat", "unit": "°C", "heat_setpoint": 21.0},
         True,
         "s1",
     )
     assert hub.states["humidity"][0] == 41.0
+    await plugin.stop("e1")
 
 
-async def test_fifty_idle_thermostats_refresh_without_republishing(world, monkeypatch):
+async def test_old_entries_must_be_set_up_again(world):
+    plugin, _ = world
+    with pytest.raises(PluginError) as error:
+        await plugin.start("e1", {"key": "k", "secret": "s", "refresh_token": "r"}, "s1")
+    assert str(error.value) == plugin_module.SET_UP_AGAIN
+
+
+async def test_polls_read_shadows_and_the_account_list_every_fifteenth_time(world, monkeypatch):
     plugin, cloud = world
-    devices = [thermostat(deviceID=f"dev{i}") for i in range(50)]
-    reads = []
     states = []
     intervals = []
     complete = asyncio.Event()
@@ -159,31 +312,24 @@ async def test_fifty_idle_thermostats_refresh_without_republishing(world, monkey
             await asyncio.Future()
         intervals.append(delay)
 
-    def locations(request):
-        if request.url.path != "/v2/locations":
-            return cloud(request)
-        reads.append(request.url.path)
-        return httpx.Response(200, json=[{"locationID": 7, "devices": devices}])
-
     async def publish(topic, payload, **options):
         if topic.endswith("/state"):
             states.append(payload)
         if topic.endswith("/entry/update"):
             await plugin.hub.dispatch(options["response_topic"], b'{"type":"ok"}')
 
-    plugin._http = httpx.AsyncClient(transport=httpx.MockTransport(locations))
     Hub("resideo", plugin, publish)
     monkeypatch.setattr(asyncio, "sleep", wait)
     await started(plugin, cloud)
     try:
-        assert len(states) == 150
         states.clear()
-        reads.clear()
+        cloud.reads.clear()
         await asyncio.wait_for(complete.wait(), 2)
         assert intervals == [120] * 15
-        assert len(reads) == 15
-        assert (len(states), sum(map(len, states))) == (0, 0)
-        devices[0]["indoorHumidity"] = 42
+        assert cloud.reads.count("/ris-public-api/api/v1/accounts") == 1
+        assert len(cloud.reads) == 16
+        assert states == []
+        cloud.shadows[MAC] = shadow(DisplayedIndoorHumidity=42)
         await plugin.accounts["e1"].refresh()
         assert [json.loads(state)["entity"] for state in states] == ["humidity"]
     finally:
@@ -195,105 +341,117 @@ async def test_an_unauthorized_call_refreshes_once_and_retries(world):
     hub = await started(plugin, cloud)
     cloud.unauthorized_once = True
     await plugin.accounts["e1"].refresh()
-    assert hub.updates[-1]["refresh_token"] == "r2"
+    assert hub.updates[-1] == {"refresh_token": "r2"}
     await plugin.stop("e1")
 
 
-async def test_a_rotation_survives_a_failed_start_and_stop_ends_a_pending_start(world):
+async def test_setpoints_go_out_in_whole_fahrenheit_and_are_read_back(world, monkeypatch):
     plugin, cloud = world
-    data = {"key": "ck123", "secret": "cs456", "refresh_token": cloud.refresh}
-    calls = []
-
-    def flaky(request):
-        calls.append(request.url.path)
-        if request.url.path == "/v2/locations" and len(calls) == 2:
-            return httpx.Response(503)
-        return cloud(request)
-
-    plugin._http = httpx.AsyncClient(transport=httpx.MockTransport(flaky))
-    with pytest.raises(PluginError):
-        await plugin.start("e1", data, "s1")
-    await plugin.start("e1", data, "s2")
-    assert plugin.hub.updates == [{**data, "refresh_token": "r1"}]
-    assert plugin.hub.states["thermostat"][2] == "s2"
-    await plugin.stop("e1")
-    assert "e1" not in plugin.accounts
-
-
-async def test_set_setpoints_changes_only_what_is_given(world):
-    plugin, cloud = world
+    monkeypatch.setattr(plugin_module, "READBACK", 0)
     hub = await started(plugin, cloud)
-    await plugin.command("e1", "LCC-00D02D", "thermostat", "set_setpoints", {"heat": 22.5}, "c1")
-    assert cloud.posts == [{**thermostat()["changeableValues"], "heatSetpoint": 22.5}]
-    assert hub.states["thermostat"][0]["heat_setpoint"] == 22.5
-    assert hub.states["thermostat"][2] == "c1"
-    await plugin.command("e1", "LCC-00D02D", "thermostat", "set_mode", {"mode": "cool"}, "c2")
-    assert cloud.posts[-1] == {**thermostat()["changeableValues"], "heatSetpoint": 22.5, "mode": "Cool"}
-    assert hub.states["thermostat"][0] == {"current": 20.5, "mode": "cool", "unit": "°C", "cool_setpoint": 25.0}
+    await plugin.command("e1", MAC, "thermostat", "set_setpoints", {"heat": 22.5}, "c1")
+    assert cloud.puts == [("heatSetpoint", {"SetpointStatus": "TemporaryHold", "SetpointValue": 73})]
+    assert hub.states["thermostat"] == (
+        {"current": 20.6, "mode": "heat", "unit": "°C", "heat_setpoint": 23.0},
+        True,
+        "c1",
+    )
+    await until(lambda: hub.states["thermostat"][0]["heat_setpoint"] == 21.0)
+    await plugin.command("e1", MAC, "thermostat", "set_mode", {"mode": "cool"}, "c2")
+    assert cloud.puts[-1] == ("systemSwitch", {"SystemSwitchValue": "Cool"})
     await plugin.stop("e1")
+
+
+def test_holds_follow_the_schedule_and_auto_writes_cool_then_heat():
+    auto = shadow(SystemSwitch="Auto", ScheduleEnabled=False)
+    wire = mapping.setpoint_changes(configuration(), auto, {"heat": 20, "cool": 24})
+    assert mapping.setpoint_commands(auto, wire) == [
+        ("coolSetpoint", {"SetpointStatus": "PermanentHold", "SetpointValue": 75}),
+        ("heatSetpoint", {"SetpointStatus": "PermanentHold", "SetpointValue": 68}),
+    ]
+    with pytest.raises(PluginError):
+        mapping.setpoint_changes(configuration(), auto, {"heat": 26})
+    state = mapping.states(configuration(TemperatureUnits="F"), shadow(SystemSwitch="Auto"))
+    assert state["thermostat"] == {
+        "current": 69.0,
+        "mode": "auto",
+        "unit": "°F",
+        "heat_setpoint": 70.0,
+        "cool_setpoint": 77.0,
+    }
 
 
 @pytest.mark.parametrize(
-    ("data", "device"),
+    ("data", "config"),
     [
-        ({"heat": 40}, thermostat()),
-        ({"heat": 21.3}, thermostat()),
-        ({"cool": 24}, thermostat(allowedModes=["Heat", "Off"])),
-        ({}, thermostat()),
-        ({"heat": 71.5}, thermostat(units="Fahrenheit", minHeatSetpoint=40, maxHeatSetpoint=90)),
+        ({"heat": 40}, configuration()),
+        ({"heat": 21.3}, configuration()),
+        ({"cool": 24}, configuration(SystemSwitchCapabilities=["Heat", "Off"])),
+        ({}, configuration()),
+        ({"heat": 71.5}, configuration(TemperatureUnits="F")),
     ],
 )
-def test_setpoints_the_device_cannot_take_are_rejected(data, device):
+def test_setpoints_the_device_cannot_take_are_rejected(data, config):
     with pytest.raises(PluginError):
-        mapping.setpoints_change(device, data)
+        mapping.setpoint_changes(config, shadow(), data)
 
 
-def test_mode_the_device_lacks_is_rejected():
+@pytest.mark.parametrize(
+    ("allowed", "expected"),
+    [
+        (["Heat", "Off"], ["off", "heat"]),
+        (["Off", "EmergencyHeat"], ["off", "heat"]),
+        (["EmergencyHeat", "Heat", "Off", "Cool", "Auto"], ["off", "heat", "cool", "auto"]),
+        ([], None),
+        (None, None),
+    ],
+)
+def test_the_thermostat_declares_the_allowed_modes(allowed, expected):
+    config = configuration(SystemSwitchCapabilities=allowed)
+    entity = mapping.to_device("k", {"name": "Hall", "model": ""}, config, shadow()).entities[0]
+    assert (entity.kind, entity.modes) == ("thermostat", expected)
+
+
+def test_heat_uses_emergency_heat_when_that_is_the_only_heat_mode():
+    only = configuration(SystemSwitchCapabilities=["Off", "EmergencyHeat"])
+    assert mapping.mode_command(only, "heat") == ("systemSwitch", {"SystemSwitchValue": "EmergencyHeat"})
+    assert mapping.mode_command(configuration(), "heat")[1]["SystemSwitchValue"] == "Heat"
     with pytest.raises(PluginError):
-        mapping.mode_change(thermostat(allowedModes=["Heat", "Off"]), "auto")
+        mapping.mode_command(only, "cool")
 
 
-def test_no_hold_becomes_a_temporary_hold_and_auto_shows_both_setpoints():
-    values = {"mode": "Auto", "heatSetpoint": 20, "coolSetpoint": 24, "thermostatSetpointStatus": "NoHold"}
-    device = thermostat(changeableValues=values)
-    assert mapping.setpoints_change(device, {"cool": 25})["thermostatSetpointStatus"] == "TemporaryHold"
-    with pytest.raises(PluginError):
-        mapping.setpoints_change(device, {"heat": 26})
-    state = mapping.states(thermostat(changeableValues={**values, "mode": "EmergencyHeat"}, units="Fahrenheit"))
-    assert state["thermostat"] == {"current": 20.5, "mode": "heat", "unit": "°F", "heat_setpoint": 20.0}
-    assert mapping.states(device)["thermostat"]["cool_setpoint"] == 24.0
+def test_only_thermostats_are_kept():
+    found, places = mapping.thermostats(accounts([thermostat_entry(), {"device": {"deviceId": "X", "id": SMOKE_ID}}]))
+    assert (found, places) == ({MAC: {"name": "Hall", "model": "T10"}}, ["Home"])
+    assert mapping.thermostats({"data": None}) == ({}, [])
 
 
-async def test_network_errors_never_log_keys_or_tokens(world, caplog):
+async def test_network_errors_never_log_secrets(world, caplog):
     plugin, cloud = world
 
     def down(request):
-        raise httpx.ConnectError(f"cannot reach {request.url} {request.headers}")
+        raise httpx.ConnectError(f"cannot reach {request.url} {request.headers} {request.content}")
 
     hub = await started(plugin, cloud)
-    plugin.accounts["e1"].client.http = httpx.AsyncClient(transport=httpx.MockTransport(down))
-    plugin.accounts["e1"].tokens = None
+    account = plugin.accounts["e1"]
+    account.client.http = httpx.AsyncClient(transport=httpx.MockTransport(down))
+    account.tokens = None
     with caplog.at_level(logging.DEBUG), pytest.raises(PluginError) as error:
-        await plugin.command("e1", "LCC-00D02D", "thermostat", "set_mode", {"mode": "off"}, "c1")
-    text = caplog.text + str(error.value)
-    for secret in ("ck123", "cs456", cloud.refresh, cloud.access):
+        await plugin.command("e1", MAC, "thermostat", "set_mode", {"mode": "off"}, "c1")
+    form = await plugin.setup({"method": "password"}, None, "")
+    plugin._transport = httpx.MockTransport(down)
+    with caplog.at_level(logging.DEBUG), pytest.raises(PluginError) as setup_error:
+        await plugin.setup({"email": "me@example.com", "password": "hunter2"}, form.context, "")
+    text = caplog.text + str(error.value) + str(setup_error.value) + json.dumps(hub.failures)
+    for secret in (cloud.refresh, cloud.access, "hunter2", "me@example.com"):
         assert secret not in text
-    assert hub.states["thermostat"][1] is True
     await plugin.stop("e1")
-
-
-async def test_setup_with_a_wrong_key_or_secret_says_so(world):
-    plugin, _ = world
-    step = await plugin.setup({"consumer_key": "ck123", "consumer_secret": "cs456"}, None, CALLBACK)
-    with pytest.raises(PluginError) as error:
-        await plugin.setup({"code": "bad"}, step.context, CALLBACK)
-    assert str(error.value) == "Sign-in refused: check the consumer key and secret"
 
 
 @pytest.mark.parametrize(
     ("status", "message", "reason"),
     [
-        (403, "Sign-in refused: set the account up again", "wrong_credentials"),
+        (403, plugin_module.SET_UP_AGAIN, "wrong_credentials"),
         (429, "Resideo is rate-limiting requests; retrying later", "rate_limited"),
         (503, "Cannot reach Resideo", "connection_lost"),
         (404, "Resideo rejected the request", "other"),
@@ -301,7 +459,7 @@ async def test_setup_with_a_wrong_key_or_secret_says_so(world):
 )
 async def test_start_errors_are_fixed_messages(world, status, message, reason):
     plugin, cloud = world
-    cloud.locations_status = status
+    cloud.accounts_status = status
     with pytest.raises(PluginError) as error:
         await started(plugin, cloud)
     assert str(error.value) == message
@@ -316,43 +474,18 @@ async def test_poll_failure_is_logged_once_then_recovery(world, monkeypatch):
     plugin, cloud = world
     monkeypatch.setattr(plugin_module, "POLL", 0.001)
     hub = await started(plugin, cloud)
-    cloud.locations_status = 503
+    cloud.shadow_status = 503
     await until(lambda: hub.logs and not hub.states["thermostat"][1])
     await asyncio.sleep(0.05)
-    cloud.locations_status = None
+    cloud.shadow_status = None
     await until(lambda: hub.logs[-1][0] == "info")
     await plugin.stop("e1")
     assert hub.logs == [("warning", "Cannot reach Resideo", "e1"), ("info", "Connected again", "e1")]
     assert hub.failures[0] == {"reason": "connection_lost", "code": "http.503", "details": {"upstream_status": 503}}
-    for secret in ("ck123", "cs456", cloud.refresh, cloud.access):
-        assert secret not in json.dumps([hub.logs, hub.failures])
 
 
-async def until(condition):
-    async with asyncio.timeout(2):
-        while not condition():
-            await asyncio.sleep(0.005)
-
-
-@pytest.mark.parametrize(
-    ("allowed", "expected"),
-    [
-        (["Heat", "Off"], ["off", "heat"]),
-        (["Off", "Cool"], ["off", "cool"]),
-        (["Off", "EmergencyHeat"], ["off", "heat"]),
-        (["Heat", "Off", "Cool", "Auto"], ["off", "heat", "cool", "auto"]),
-        ([], None),
-        (None, None),
-    ],
-)
-def test_the_thermostat_declares_the_allowed_modes(allowed, expected):
-    entity = mapping.to_device("k", thermostat(allowedModes=allowed)).entities[0]
-    assert (entity.kind, entity.modes) == ("thermostat", expected)
-
-
-def test_heat_uses_emergency_heat_when_that_is_the_only_heat_mode():
-    device = thermostat(allowedModes=["Off", "EmergencyHeat"])
-    assert mapping.mode_change(device, "heat")["mode"] == "EmergencyHeat"
-    assert mapping.mode_change(thermostat(), "heat")["mode"] == "Heat"
-    with pytest.raises(PluginError):
-        mapping.mode_change(device, "cool")
+def test_a_celsius_step_always_moves_the_fahrenheit_setpoint():
+    warm = shadow(Setpoint={"SetpointStatus": "NoHold", "HeatSetpoint": 73.0, "CoolSetpoint": 77.0})
+    assert mapping.states(configuration(), warm)["thermostat"]["heat_setpoint"] == 23.0
+    assert mapping.setpoint_changes(configuration(), warm, {"heat": 22.5}) == {"heat": 72}
+    assert mapping.setpoint_changes(configuration(), warm, {"heat": 23.5}) == {"heat": 74}

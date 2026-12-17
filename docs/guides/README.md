@@ -5,7 +5,7 @@ How to connect your devices to Casona. You need an admin account.
 - [ESPHome](esphome.md): your own ESPHome boards and sensors
 - [Tapo and Kasa](tapo.md): TP-Link cameras, plugs including HS103, hubs with sensors and HS220 dimmers
 - [Mysa](mysa.md): Mysa baseboard and in-floor thermostats
-- [Resideo](resideo.md): Honeywell Home / Resideo thermostats
+- [Resideo](resideo.md): thermostats in the Resideo Connect app
 - [Neon Clock](neon-clock.md): DIY ESP32-S3 alarm clock and internet radio
 - [Secure address](secure-address.md): a trusted `https://<name>.duckdns.org` address for Casona, with no certificate to install
 

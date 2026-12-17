@@ -9,30 +9,89 @@ from importlib.metadata import version
 from typing import Any, TypeVar
 
 import httpx
-from casona_plugin import Device, Done, Hub, Plugin, PluginError, Problem, Redirect, polls
+from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError, Problem, polls
 
-from casona_resideo.client import DEFAULT_API, AuthError, Client, ResideoError, Tokens, Unreachable
-from casona_resideo.mapping import available, mode_change, setpoints_change, states, thermostats, to_device
+from casona_resideo.client import API, LOGIN, AuthError, Client, ResideoError, SignInError, Tokens, Unreachable
+from casona_resideo.mapping import (
+    applied,
+    available,
+    mode_command,
+    setpoint_changes,
+    setpoint_commands,
+    states,
+    thermostats,
+    to_device,
+)
 
 log = logging.getLogger("casona_resideo")
 
 POLL = 120.0
-REFRESH_MARGIN = 60.0
+INVENTORY_EVERY = 15
+READBACK = 8.0
+REFRESH_MARGIN = 300.0
 SAVE_WAIT = 5.0
-PORTAL = "https://developer.honeywellhome.com"
+
+METHODS = ("password", "browser", "token")
+CAPTCHA = "Resideo asked for a CAPTCHA: sign in with your browser"
+LOCKED = "Resideo blocked sign-in after too many attempts: sign in with your browser"
+FLOW = "Resideo's sign-in page did not answer as expected: sign in with your browser"
+WRONG = "Sign-in refused: wrong email or password"
+PASTE = "That isn't the address Resideo opened after sign-in"
+STATE = "That address belongs to another sign-in: sign in again"
+EXPIRED = "Sign-in expired or already used: sign in again"
+DECLINED = "Resideo did not finish the sign-in: sign in again"
+TOKEN = "Sign-in refused: the refresh token was not accepted"
+NO_THERMOSTATS = "No thermostats in this Resideo Connect account"
+NO_LIST = "Resideo could not list this account's devices"
+SET_UP_AGAIN = "Sign-in refused: set the account up again"
 
 MANIFEST = {
     "version": version("casona-resideo"),
     "setup": {
         "type": "object",
-        "properties": {
-            "consumer_key": {"type": "string", "minLength": 1, "maxLength": 256, "title": "Consumer key"},
-            "consumer_secret": {"type": "string", "minLength": 1, "maxLength": 256, "title": "Consumer secret"},
-        },
-        "required": ["consumer_key", "consumer_secret"],
+        "properties": {"method": {"type": "string", "enum": list(METHODS), "title": "Sign-in method"}},
+        "required": ["method"],
         "additionalProperties": False,
     },
-    "oauth": {"portal": PORTAL},
+}
+
+
+def _form(properties: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "type": "object",
+        **extra,
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+PASSWORD_FORM = _form(
+    {
+        "email": {"type": "string", "minLength": 3, "maxLength": 254, "title": "Email"},
+        "password": {"type": "string", "minLength": 1, "maxLength": 256, "title": "Password", "writeOnly": True},
+    }
+)
+TOKEN_FORM = _form(
+    {
+        "refresh_token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "title": "Refresh token",
+            "writeOnly": True,
+        }
+    }
+)
+
+SIGN_IN = {
+    "credentials": (WRONG, "wrong_credentials"),
+    "captcha": (CAPTCHA, "other"),
+    "locked": (LOCKED, "rate_limited"),
+    "flow": (FLOW, "other"),
+    "paste": (PASTE, "unsupported"),
+    "state": (STATE, "unsupported"),
+    "refused": (DECLINED, "wrong_credentials"),
 }
 
 T = TypeVar("T")
@@ -46,12 +105,16 @@ def _failure(error: ResideoError, reason: str) -> dict[str, Any]:
     return {"reason": reason, "code": code, "details": details}
 
 
+def _transient(error: ResideoError) -> bool:
+    return isinstance(error, Unreachable) or error.status == 429 or (error.status or 0) >= 500
+
+
 def _problem(error: ResideoError, refused: str, later: str) -> tuple[str, str, dict[str, Any]]:
-    if isinstance(error, AuthError) or error.status in (401, 403):
+    if isinstance(error, AuthError) or error.status == 403:
         return "error", refused, _failure(error, "wrong_credentials")
     if error.status == 429:
         return "warning", f"Resideo is rate-limiting requests; {later}", _failure(error, "rate_limited")
-    if isinstance(error, Unreachable) or (error.status or 0) >= 500:
+    if _transient(error):
         return "warning", "Cannot reach Resideo", _failure(error, "connection_lost")
     return "warning", "Resideo rejected the request", _failure(error, "other")
 
@@ -61,7 +124,14 @@ def _error(problem: tuple[str, str, dict[str, Any]]) -> PluginError:
 
 
 def _runtime(error: ResideoError) -> tuple[str, str, dict[str, Any]]:
-    return _problem(error, "Sign-in refused: set the account up again", "retrying later")
+    return _problem(error, SET_UP_AGAIN, "retrying later")
+
+
+def _setup_error(error: ResideoError, refused: str) -> PluginError:
+    if isinstance(error, SignInError):
+        message, reason = SIGN_IN.get(str(error), SIGN_IN["flow"])
+        return PluginError(message, reason=reason, code=str(error))
+    return _error(_problem(error, refused, "try again later"))
 
 
 class Account:
@@ -74,15 +144,20 @@ class Account:
         self.lock = asyncio.Lock()
         self.writing = asyncio.Lock()
         self.saving: asyncio.Task[None] | None = None
-        self.devices: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.inventory: dict[str, dict[str, str]] = {}
+        self.configs: dict[str, dict[str, Any]] = {}
+        self.shadows: dict[str, dict[str, Any]] = {}
         self.announced: list[Device] | None = None
         self.task: asyncio.Task[None] | None = None
+        self.readbacks: dict[str, asyncio.Task[None]] = {}
+        self.stopped = False
         self.problem = Problem(hub, entry)
 
     async def access(self, stale: str | None = None) -> str:
         async with self.lock:
             tokens = self.tokens
-            if tokens and tokens.access != stale and tokens.expires_at - REFRESH_MARGIN > time.time():
+            margin = min(REFRESH_MARGIN, tokens.lifetime / 2) if tokens else 0
+            if tokens and tokens.access != stale and tokens.expires_at - margin > time.time():
                 return tokens.access
             self.tokens = tokens = await self.client.refresh(self.data["refresh_token"])
             if tokens.refresh != self.data["refresh_token"]:
@@ -106,32 +181,47 @@ class Account:
         except AuthError:
             return await fn(await self.access(stale=access))
 
-    async def refresh(self, request: str | None = None) -> None:
+    async def refresh(self, request: str | None = None, inventory: bool = False) -> None:
         async with self.writing:
-            self.devices = thermostats(await self.call(self.client.locations))
-            devices = [to_device(key, device) for key, (_, device) in self.devices.items()]
+            if inventory or not self.inventory:
+                self.inventory, _ = thermostats(await self.call(self.client.accounts))
+            for mac in self.inventory:
+                if mac not in self.configs:
+                    self.configs[mac] = await self.call(lambda access, m=mac: self.client.configuration(access, m))
+                self.shadows[mac] = await self.call(lambda access, m=mac: self.client.shadow(access, m))
+            for mac in list(self.shadows):
+                if mac not in self.inventory:
+                    self.shadows.pop(mac)
+                    self.configs.pop(mac, None)
+            devices = [self.device(mac) for mac in self.inventory]
             if request is not None or devices != self.announced:
                 await self.hub.publish_devices(self.entry, devices, request)
                 self.announced = devices
-            for key, (_, device) in self.devices.items():
-                await self.publish(key, device, request)
+            for mac in self.inventory:
+                await self.publish(mac, request)
 
-    async def publish(self, key: str, device: dict[str, Any], request: str | None = None, up: bool = True) -> None:
-        values = states(device)
-        ok = up and available(device)
-        for entity in to_device(key, device).entities:
-            await self.hub.publish_state(self.entry, key, entity.key, values[entity.key], ok, request)
+    def device(self, mac: str) -> Device:
+        return to_device(mac, self.inventory[mac], self.configs[mac], self.shadows[mac])
+
+    async def publish(self, mac: str, request: str | None = None, up: bool = True) -> None:
+        config, shadow = self.configs[mac], self.shadows[mac]
+        values = states(config, shadow)
+        ok = up and available(shadow)
+        for entity in self.device(mac).entities:
+            await self.hub.publish_state(self.entry, mac, entity.key, values[entity.key], ok, request)
 
     async def run(self) -> None:
+        count = 0
         async for tick in polls(POLL, retry_max=8 * POLL, stagger=False):
+            count += 1
             try:
-                await self.refresh()
+                await self.refresh(inventory=count % INVENTORY_EVERY == 0)
             except ResideoError as error:
                 tick.failed(error.retry_after)
                 log.warning("entry %s: poll failed (%s)", self.entry, error)
-                for key, (_, device) in self.devices.items():
+                for mac in self.shadows:
                     with suppress(Exception):
-                        await self.publish(key, device, up=False)
+                        await self.publish(mac, up=False)
                 level, message, failure = _runtime(error)
                 await self.problem.report(level, message, **failure)
             except Exception as error:  # noqa: BLE001
@@ -140,74 +230,136 @@ class Account:
             else:
                 await self.problem.clear()
 
-    async def command(self, device: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
+    async def command(self, mac: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
         async with self.writing:
-            await self._command(device, entity, name, data, request)
+            await self._command(mac, entity, name, data, request)
 
-    async def _command(self, device: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
-        if entity != "thermostat" or device not in self.devices:
+    async def _command(self, mac: str, entity: str, name: str, data: dict[str, Any], request: str) -> None:
+        if entity != "thermostat" or mac not in self.shadows:
             raise PluginError("Unknown entity", reason="unsupported", code="unknown_entity")
-        location, current = self.devices[device]
+        config, shadow = self.configs[mac], self.shadows[mac]
         if name == "set_setpoints":
-            values = setpoints_change(current, data)
+            commands = setpoint_commands(shadow, setpoint_changes(config, shadow, data))
         elif name == "set_mode":
-            values = mode_change(current, data.get("mode"))
+            commands = [mode_command(config, data.get("mode"))]
         else:
             raise PluginError("Unknown command", reason="unsupported", code="unknown_command")
+        sent = False
         try:
-            await self.call(lambda access: self.client.change(access, location, device, values))
+            for command, body in commands:
+                await self.call(lambda access, c=command, b=body: self.client.change(access, mac, c, b))
+                sent = True
+                shadow = applied(shadow, command, body)
         except ResideoError as error:
             log.warning("entry %s: command %s failed (%s)", self.entry, name, error)
-            raise _error(_problem(error, "Sign-in refused: set the account up again", "try again later")) from None
-        current = {**current, "changeableValues": values}
-        self.devices[device] = (location, current)
-        await self.publish(device, current, request)
+            raise _error(_problem(error, SET_UP_AGAIN, "try again later")) from None
+        finally:
+            if sent:
+                self.shadows[mac] = shadow
+                self.read_back(mac)
+        await self.publish(mac, request)
+
+    def read_back(self, mac: str) -> None:
+        if self.stopped:
+            return
+        if mac in self.readbacks:
+            self.readbacks[mac].cancel()
+        self.readbacks[mac] = asyncio.create_task(self._read_back(mac))
+
+    async def _read_back(self, mac: str) -> None:
+        await asyncio.sleep(READBACK)
+        try:
+            async with self.writing:
+                if mac in self.shadows:
+                    self.shadows[mac] = await self.call(lambda access: self.client.shadow(access, mac))
+                    await self.publish(mac)
+        except ResideoError as error:
+            log.info("entry %s: read-back failed (%s)", self.entry, error)
+        finally:
+            if self.readbacks.get(mac) is asyncio.current_task():
+                del self.readbacks[mac]
+
+    def cancel(self) -> list[asyncio.Task[None]]:
+        self.stopped = True
+        tasks = [t for t in (self.task, *self.readbacks.values()) if t is not None]
+        for task in tasks:
+            task.cancel()
+        return tasks
 
 
 class ResideoPlugin(Plugin):
     manifest = MANIFEST
 
-    def __init__(self, api: str | None = None, http: httpx.AsyncClient | None = None):
-        self.api = api or os.environ.get("RESIDEO_API") or DEFAULT_API
-        self._http = http
+    def __init__(
+        self, login: str | None = None, api: str | None = None, transport: httpx.AsyncBaseTransport | None = None
+    ):
+        self.login = login or os.environ.get("RESIDEO_LOGIN") or LOGIN
+        self.api = api or os.environ.get("RESIDEO_API") or API
+        self._transport = transport
+        self._http: httpx.AsyncClient | None = None
         self.accounts: dict[str, Account] = {}
 
-    def client(self, key: str, secret: str) -> Client:
-        if self._http is None:
-            self._http = httpx.AsyncClient(verify=ssl.create_default_context(), trust_env=False)
-        return Client(self._http, self.api, key, secret)
+    def _session(self) -> httpx.AsyncClient:
+        if self._transport is not None:
+            return httpx.AsyncClient(transport=self._transport)
+        return httpx.AsyncClient(verify=ssl.create_default_context(), trust_env=False)
 
-    async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Redirect | Done:
+    def client(self) -> Client:
+        if self._http is None:
+            self._http = self._session()
+        return Client(self._http, self._session, self.login, self.api)
+
+    async def setup(self, data: dict[str, Any], context: Any, callback: str) -> Form | Done:
+        client = self.client()
         if not isinstance(context, dict):
-            if not callback.startswith("https://"):
-                raise PluginError("Casona has no HTTPS address for the sign-in callback")
-            key, secret = str(data["consumer_key"]).strip(), str(data["consumer_secret"]).strip()
-            url = self.client(key, secret).authorize_url(callback)
-            return Redirect(url=url, context={"key": key, "secret": secret, "callback": callback})
-        code = data.get("code")
-        if not isinstance(code, str) or not code:
-            raise PluginError("Sign-in did not finish; try again")
-        client = self.client(context["key"], context["secret"])
+            method = data.get("method")
+            if method == "password":
+                return Form(PASSWORD_FORM, {"method": method})
+            if method == "token":
+                return Form(TOKEN_FORM, {"method": method})
+            if method == "browser":
+                start = client.authorize()
+                schema = _form(
+                    {"redirect": {"type": "string", "minLength": 1, "maxLength": 4096, "title": "Redirect address"}},
+                    **{"x-sign-in": start.url},
+                )
+                return Form(schema, {"method": method, "verifier": start.verifier, "state": start.state})
+            raise PluginError("Unknown sign-in method", reason="unsupported", code="unknown_method")
         try:
-            tokens = await client.exchange(code, context["callback"])
-            locations = await client.locations(tokens.access)
+            tokens = await self._sign_in(client, data, context)
         except ResideoError as error:
             log.info("setup: sign-in failed (%s)", error)
-            refused = "Sign-in refused: check the consumer key and secret"
-            raise _error(_problem(error, refused, "try again later")) from None
-        names = [str(loc.get("name")) for loc in locations if loc.get("name")]
-        title = (names[0] if names else "Resideo")[:64]
-        return Done(
-            title=title, data={"key": context["key"], "secret": context["secret"], "refresh_token": tokens.refresh}
-        )
+            raise _setup_error(error, TOKEN if context.get("method") == "token" else EXPIRED) from None
+        try:
+            found, places = thermostats(await client.accounts(tokens.access))
+        except ResideoError as error:
+            log.warning("setup: account listing failed (%s)", error)
+            if error.status == 429:
+                raise _error(_problem(error, SET_UP_AGAIN, "try again later")) from None
+            raise PluginError(NO_LIST, **_failure(error, "other")) from None
+        if not found:
+            raise PluginError(NO_THERMOSTATS, reason="unsupported", code="no_thermostats")
+        return Done(title=(places[0] if places else "Resideo")[:64], data={"refresh_token": tokens.refresh})
+
+    @staticmethod
+    async def _sign_in(client: Client, data: dict[str, Any], context: dict[str, Any]) -> Tokens:
+        method = context.get("method")
+        if method == "password":
+            return await client.sign_in(str(data["email"]).strip(), str(data["password"]))
+        if method == "token":
+            return await client.refresh(str(data["refresh_token"]).strip())
+        code = client.code_from(str(data["redirect"]), context["state"])
+        return await client.exchange(code, context["verifier"])
 
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
+        if not isinstance(data.get("refresh_token"), str) or "key" in data:
+            raise PluginError(SET_UP_AGAIN, reason="wrong_credentials", code="old_entry")
         account = self.accounts.get(entry)
         if account is None:
-            account = Account(self.hub, entry, data, self.client(data["key"], data["secret"]))
+            account = Account(self.hub, entry, data, self.client())
             self.accounts[entry] = account
         try:
-            await account.refresh(request)
+            await account.refresh(request, inventory=True)
         except ResideoError as error:
             log.warning("entry %s: start failed (%s)", entry, error)
             raise _error(_runtime(error)) from None
@@ -218,10 +370,11 @@ class ResideoPlugin(Plugin):
 
     async def stop(self, entry: str) -> None:
         account = self.accounts.pop(entry, None)
-        if account is not None and account.task is not None:
-            account.task.cancel()
+        if account is None:
+            return
+        for task in account.cancel():
             with suppress(asyncio.CancelledError):
-                await account.task
+                await task
 
     async def command(
         self, entry: str, device: str, entity: str, name: str, data: dict[str, Any], request: str
