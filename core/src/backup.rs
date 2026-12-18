@@ -1289,7 +1289,7 @@ mod tests {
     }
 
     fn seal_bytes(plain: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
-        let (salt, nonce) = ([7u8; 16], [9u8; 12]);
+        let (salt, nonce): ([u8; 16], [u8; 12]) = (rand::random(), rand::random());
         let mut header = json!({
             "format": FORMAT,
             "casona": CORE_VERSION,
