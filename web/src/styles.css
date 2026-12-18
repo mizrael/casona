@@ -560,7 +560,7 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .inbox-btn { position: absolute; top: 16px; right: 16px; z-index: 4; margin: 0; color: var(--ink); }
 .inbox-btn .badge { top: -4px; right: -6px; }
 .app.inbox .top { padding-right: 64px; }
-@media (min-width: 900px) { .inbox-btn { top: 32px; right: 40px; } }
+@media (min-width: 900px) { .inbox-btn { display: none; } .app.inbox .top { padding-right: 0; } }
 .inbox { display: grid; gap: 12px; }
 .card.row.notice { margin: 0; padding: 10px 10px 10px 12px; min-height: 72px; }
 .notice .lvl { width: 44px; height: 44px; border-radius: 14px; }
@@ -570,3 +570,9 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .notice .mono.brand { background: var(--accent); }
 .notice .mono.xs .i { width: 14px; height: 14px; }
 .notice .icon-btn { width: 44px; height: 44px; background: var(--bg); color: var(--muted); }
+@media (max-width: 899px) {
+  nav.tabs { padding: 8px 4px; }
+  nav.tabs a { padding: 6px 1px; font-size: 10px; letter-spacing: -0.01em; }
+  nav.tabs a.inbox-tab { flex: 0 0 48px; justify-content: center; }
+  nav.tabs a.inbox-tab .tab-label { display: none; }
+}
