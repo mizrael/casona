@@ -34,17 +34,15 @@ describe('installer helpers', () => {
 describe('trust rows', () => {
   afterEach(() => setLang('en'))
 
-  const text = async (key: 'install.trustSite' | 'install.trustAuthor', value: string) =>
-    (await renderToString(createSSRApp({ render: () => h(TrustRow, { icon: 'globe', label: t(key), value, on: false }) })))
-      .replace(/<[^>]+>/g, '')
-      .replace(/&nbsp;/g, ' ')
+  const html = (key: 'install.trustSite' | 'install.trustAuthor', value: string) =>
+    renderToString(createSSRApp({ render: () => h(TrustRow, { icon: 'globe', label: t(key), value, on: false }) }))
 
   it('keeps a space between the question and the name in both languages', async () => {
-    expect(await text('install.trustSite', 'httpbin.org')).toBe('I trust this website: httpbin.org')
-    expect(await text('install.trustAuthor', 'mizrael')).toBe('I trust this author: mizrael')
+    expect(await html('install.trustSite', 'httpbin.org')).toContain('>I trust this website: <b>httpbin.org</b><')
+    expect(await html('install.trustAuthor', 'mizrael')).toContain('>I trust this author: <b>mizrael</b><')
     setLang('it')
-    expect(await text('install.trustSite', 'httpbin.org')).toBe('Mi fido di questo sito: httpbin.org')
-    expect(await text('install.trustAuthor', 'mizrael')).toBe('Mi fido di questo autore: mizrael')
+    expect(await html('install.trustSite', 'httpbin.org')).toContain('>Mi fido di questo sito: <b>httpbin.org</b><')
+    expect(await html('install.trustAuthor', 'mizrael')).toContain('>Mi fido di questo autore: <b>mizrael</b><')
   })
 })
 
