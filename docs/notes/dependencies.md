@@ -40,6 +40,7 @@
 ## Known gaps
 
 - python-kasa is GPL-3.0 (discovery, and tapo for plugs and hubs; accepted by the owner); defusedxml has had no release since 2021.
+- `third-party-image` fixable high CVEs (2026-12-17): every image is on its latest tag and digest; fixes await upstream rebuilds (Alpine/Debian packages, Go stdlib/x/net in pebble and mediamtx, npm's bundled tar 7.5.22, which needs tar 8). Shipped images are distroless or run `apk`/`apt-get upgrade`, and `local-image` gates them. Dev `fake-resideo` uses `-slim-trixie` to drop ImageMagick/libde265. Exit: Dependabot digest bumps.
 - go2rtc 1.11.0 still ships golang.org/x/net 0.63.0 (GO-2026-7051, allowlisted); take the next go2rtc release.
 - Scorecard (`scorecard.yml`) runs on main pushes and weekly; `publish_results: true` feeds the README badge and needs `id-token: write`, SARIF goes to code scanning. Workflow is `read-all`; write scopes sit on the job, as publishing requires.
 - CodeQL is GitHub default setup, so its badge uses the `github-code-scanning/codeql` workflow.
