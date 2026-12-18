@@ -63,6 +63,7 @@ pub enum CallError {
 pub struct Installer {
     socket: PathBuf,
     pub flows: Mutex<HashMap<String, crate::api::installs::Flow>>,
+    pub notices: Mutex<HashMap<String, crate::notifications::Notice>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -348,6 +349,7 @@ impl Installer {
         Installer {
             socket,
             flows: Mutex::default(),
+            notices: Mutex::default(),
         }
     }
 

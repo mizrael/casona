@@ -5,11 +5,11 @@ import StatusDot from '../components/StatusDot.vue'
 import { t } from '../i18n'
 import { useInventory } from '../inventory'
 import { pluginTitle } from '../integrations'
-import { installed, loadInstaller, loadJobs, running, stageKey, visibleJobs } from '../installer'
+import { installed, loadInstaller } from '../installer'
 import { live } from '../live'
 
 const { plugins, loaded, pluginHealth } = useInventory()
-onMounted(() => Promise.all([loadInstaller(), loadJobs()]))
+onMounted(loadInstaller)
 </script>
 
 <template>
@@ -22,13 +22,6 @@ onMounted(() => Promise.all([loadInstaller(), loadJobs()]))
       <span class="ico"><Icon name="wifi" /></span>
       <span class="name"></span>
       <span class="count" aria-hidden="true">{{ live.found }}</span>
-      <span class="chev"><Icon name="next" /></span>
-    </RouterLink>
-    <RouterLink v-for="j in visibleJobs" :key="j.flow" :class="['card', 'row', running(j) ? 'job-card' : 'ready-card']" :to="{ name: 'integration-install', params: { flow: j.flow } }">
-      <span :class="['mono', j.id]" aria-hidden="true">{{ pluginTitle(j.id).charAt(0) }}</span>
-      <span class="name">{{ pluginTitle(j.id) }}</span>
-      <span v-if="running(j)" class="pill"><Icon name="auto" />{{ t(stageKey(j)) }}</span>
-      <span v-else class="pill"><Icon name="warn" />{{ t(j.status === 'expired' ? 'install.expiredShort' : 'install.review') }}</span>
       <span class="chev"><Icon name="next" /></span>
     </RouterLink>
     <div v-if="loaded && plugins.length === 0" class="empty" role="img" :aria-label="t('integrations.empty')"><Icon name="plug" /></div>

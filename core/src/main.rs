@@ -261,6 +261,7 @@ async fn serve(
     }
     api::devices::load_labels(&pool, &state.hub).await?;
     if let Some(installer) = state.installer.clone() {
+        casona::api::installs::spawn_notices(installer.clone(), state.notifications.clone());
         casona::installer::spawn_watch(installer, state.logs.clone());
     }
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());

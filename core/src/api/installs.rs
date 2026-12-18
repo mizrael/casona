@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::installer::{self, CallError, Checked, Installer, InstallerState, Scan, Stage};
 use crate::logs::{CORE, Log};
 use crate::model::now_ms;
+use crate::notifications::{Notice, Notifications};
 
 const FLOW_TTL: Duration = Duration::from_secs(600);
 const KEEP: Duration = Duration::from_secs(24 * 3600);
@@ -238,16 +239,87 @@ fn reuse(installer: &Installer, admin: &Admin, id: &str, digest: &str) -> Option
     Some(flow.view.clone())
 }
 
-fn set_status(installer: &Installer, flow: &str, status: FlowStatus, receipt: Option<String>) {
-    let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(f) = flows.get_mut(flow) {
-        f.expires = Instant::now() + if status.finished() { KEEP } else { FLOW_TTL };
-        if status.finished() {
-            f.file = Vec::new();
+fn set_status(state: &AppState, flow: &str, status: FlowStatus, receipt: Option<String>) {
+    let Some(installer) = state.installer.as_ref() else {
+        return;
+    };
+    {
+        let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = flows.get_mut(flow) {
+            f.expires = Instant::now() + if status.finished() { KEEP } else { FLOW_TTL };
+            if status.finished() {
+                f.file = Vec::new();
+            }
+            f.view.status = status;
+            f.receipt = receipt;
         }
-        f.view.status = status;
-        f.receipt = receipt;
     }
+    sync(installer, &state.notifications);
+}
+
+fn notice(view: &FlowView) -> Option<(u8, Notice)> {
+    if view.kind == FlowKind::Uninstall {
+        return None;
+    }
+    let (rank, level, code) = match &view.status {
+        s if s.running() => (3, LogLevel::Info, "install_running"),
+        FlowStatus::Findings { .. } => (2, LogLevel::Warning, "install_review"),
+        FlowStatus::Failed { .. } => (1, LogLevel::Error, "install_failed"),
+        FlowStatus::Expired => (0, LogLevel::Warning, "install_expired"),
+        _ => return None,
+    };
+    let notice = Notice::core(
+        &format!("install.{}", view.id),
+        level,
+        code,
+        serde_json::json!({ "id": view.id }),
+        Some(format!("/integrations/install/{}", view.flow)),
+    );
+    Some((rank, notice))
+}
+
+fn wanted(flows: &HashMap<String, Flow>) -> HashMap<String, Notice> {
+    let mut best: HashMap<String, (u8, Instant, Notice)> = HashMap::new();
+    for f in flows.values() {
+        let Some((rank, notice)) = notice(&f.view) else {
+            continue;
+        };
+        let better = best
+            .get(&notice.key)
+            .is_none_or(|(r, expires, _)| (rank, f.expires) > (*r, *expires));
+        if better {
+            best.insert(notice.key.clone(), (rank, f.expires, notice));
+        }
+    }
+    best.into_iter().map(|(key, (_, _, notice))| (key, notice)).collect()
+}
+
+pub fn sync(installer: &Installer, notifications: &Notifications) {
+    let wanted = {
+        let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+        sweep(&mut flows, Instant::now());
+        wanted(&flows)
+    };
+    let mut posted = installer.notices.lock().unwrap_or_else(|e| e.into_inner());
+    for key in posted.keys().filter(|k| !wanted.contains_key(*k)) {
+        notifications.clear(key);
+    }
+    for (key, notice) in &wanted {
+        if posted.get(key) != Some(notice) {
+            notifications.post(notice.clone());
+        }
+    }
+    *posted = wanted;
+}
+
+pub fn spawn_notices(installer: Arc<Installer>, notifications: Notifications) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            sync(&installer, &notifications);
+        }
+    });
 }
 
 struct Record {
@@ -382,6 +454,7 @@ async fn confirm(
         f.expires = Instant::now() + FLOW_TTL + Duration::from_secs(660);
         Ok((f.view.clone(), f.file.clone()))
     })?;
+    sync(installer, &state.notifications);
     let user = admin.0.user.id;
     tokio::spawn(prepare(state.clone(), view.clone(), file, user));
     Ok((StatusCode::ACCEPTED, Json(view)))
@@ -404,6 +477,7 @@ async fn accept(
         f.expires = Instant::now() + FLOW_TTL;
         Ok((f.view.clone(), f.file.clone(), receipt))
     })?;
+    sync(installer, &state.notifications);
     tokio::spawn(commit(state.clone(), view.clone(), file, receipt, admin.0.user.id));
     Ok((StatusCode::ACCEPTED, Json(view)))
 }
@@ -421,6 +495,7 @@ async fn cancel(admin: Admin, State(state): State<AppState>, Path(flow): Path<St
         _ => Err(ApiError::Conflict("flow is running".into())),
     })?;
     installer.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);
+    sync(installer, &state.notifications);
     if let Some(receipt) = receipt {
         let installer = installer.clone();
         tokio::spawn(async move {
@@ -440,7 +515,7 @@ async fn prepare(state: AppState, view: FlowView, file: Vec<u8>, user: i64) {
         Ok(p) => {
             let _ = installer.discard(&p.receipt).await;
             set_status(
-                &installer,
+                &state,
                 &view.flow,
                 FlowStatus::Failed {
                     code: "not_prepared".into(),
@@ -450,17 +525,17 @@ async fn prepare(state: AppState, view: FlowView, file: Vec<u8>, user: i64) {
             return;
         }
         Err(e) => {
-            set_status(&installer, &view.flow, FlowStatus::Failed { code: code(e) }, None);
+            set_status(&state, &view.flow, FlowStatus::Failed { code: code(e) }, None);
             return;
         }
     };
     let scan = Scan::parse(&prepared.scan);
     if scan.clean() {
-        set_status(&installer, &view.flow, FlowStatus::Installing, None);
+        set_status(&state, &view.flow, FlowStatus::Installing, None);
         commit(state, view, file, prepared.receipt, user).await;
     } else {
         set_status(
-            &installer,
+            &state,
             &view.flow,
             FlowStatus::Findings { scan },
             Some(prepared.receipt),
@@ -502,7 +577,7 @@ async fn commit(state: AppState, view: FlowView, file: Vec<u8>, receipt: String,
         },
         Err(e) => FlowStatus::Failed { code: code(e) },
     };
-    set_status(&installer, &view.flow, status, None);
+    set_status(&state, &view.flow, status, None);
 }
 
 async fn saved(state: &AppState, view: &FlowView, user: i64) -> anyhow::Result<()> {
@@ -759,7 +834,7 @@ async fn remove(state: AppState, view: FlowView) {
         },
         Err(e) => FlowStatus::Failed { code: code(e) },
     };
-    set_status(&installer, &view.flow, status, None);
+    set_status(&state, &view.flow, status, None);
 }
 
 async fn forget(state: &AppState, id: &str) -> anyhow::Result<()> {
@@ -839,5 +914,35 @@ mod tests {
             FlowStatus::Failed { code: "timeout".into() }
         );
         assert!(flows["live"].view.status.running());
+    }
+
+    #[test]
+    fn one_notice_per_integration_prefers_running_checks_and_skips_uninstalls() {
+        let now = Instant::now();
+        let mut running = flow(FlowStatus::preparing(), now);
+        running.view.flow = "new".into();
+        let mut other = flow(FlowStatus::Findings { scan: Scan::parse("") }, now);
+        other.view.id = "clock".into();
+        let mut removing = flow(FlowStatus::Removing, now);
+        removing.view.id = "gone".into();
+        removing.view.kind = FlowKind::Uninstall;
+        let flows = HashMap::from([
+            (
+                "old".to_owned(),
+                flow(FlowStatus::Failed { code: "x".into() }, now + KEEP),
+            ),
+            ("new".to_owned(), running),
+            ("clock".to_owned(), other),
+            ("gone".to_owned(), removing),
+            ("done".to_owned(), flow(FlowStatus::Done, now)),
+        ]);
+        let wanted = wanted(&flows);
+        assert_eq!(wanted.len(), 2);
+        let demo = &wanted["install.demo"];
+        assert_eq!(
+            (demo.code.as_deref(), demo.link.as_deref()),
+            (Some("install_running"), Some("/integrations/install/new"))
+        );
+        assert_eq!(wanted["install.clock"].level, LogLevel::Warning);
     }
 }

@@ -485,7 +485,6 @@ export const en = {
   'install.download': 'Download',
   'install.scan': 'Scan',
   'install.start': 'Start',
-  'install.review': 'Review',
   'install.expiredShort': 'Expired',
   'install.hardened': "Locked down",
   'install.findings': "Vulnerabilities",

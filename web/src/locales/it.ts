@@ -487,7 +487,6 @@ export const it: Record<keyof typeof en, string> = {
   'install.download': 'Scarica',
   'install.scan': 'Analizza',
   'install.start': 'Avvia',
-  'install.review': 'Da vedere',
   'install.expiredShort': 'Scaduta',
   'install.hardened': "Isolata",
   'install.findings': "Vulnerabilità",

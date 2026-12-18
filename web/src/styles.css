@@ -539,12 +539,6 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .checks li .pct { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent-ink); }
 .stage-bar { display: block; height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; margin-top: 8px; }
 .stage-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
-.job-card, .ready-card { margin-bottom: 16px; }
-.job-card .pill { background: var(--accent-soft); color: var(--accent-ink); }
-.job-card .pill .i { animation: spin 1.2s linear infinite; }
-.ready-card { border: 3px dashed var(--accent); }
-.ready-card .pill { background: #f6d9d5; color: #a3251a; }
-@media (prefers-reduced-motion: reduce) { .job-card .pill .i { animation: none; } }
 
 .row.pick { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .row.pick:hover { background: var(--bg); }
