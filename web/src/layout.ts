@@ -2,9 +2,16 @@ import { reactive } from 'vue'
 import { api, type Dashboard, type Room } from './api/client'
 
 export const MAX_DASHBOARDS = 5
-export const HOME = 1
 
 export const layout = reactive({ rooms: [] as Room[], dashboards: [] as Dashboard[], loaded: false })
+
+export function homeId(): number | null {
+  return layout.dashboards.find((d) => d.home)?.id ?? null
+}
+
+export function others(): Dashboard[] {
+  return layout.dashboards.filter((d) => !d.home)
+}
 
 let pending: Promise<void> | null = null
 let again = false

@@ -22,7 +22,7 @@ async function signOut() {
     <RouterLink :to="{ name: 'users' }" :aria-current="route.name === 'users' ? 'page' : undefined"><Icon name="users" />{{ t('title.users') }}</RouterLink>
     <RouterLink :to="{ name: 'tokens' }" :aria-current="route.name === 'tokens' ? 'page' : undefined"><Icon name="key" />{{ t('title.tokens') }}</RouterLink>
     <RouterLink :to="{ name: 'rooms' }" :aria-current="route.name === 'rooms' ? 'page' : undefined"><Icon name="house" />{{ t('title.rooms') }}</RouterLink>
-    <RouterLink :to="{ name: 'logs' }" :aria-current="route.name === 'logs' ? 'page' : undefined"><Icon name="log" />{{ t('title.logs') }}</RouterLink>
-    <RouterLink :to="{ name: 'system' }" :aria-current="route.name === 'system' ? 'page' : undefined"><Icon name="shield" />{{ t('title.system') }}</RouterLink>
+    <RouterLink :to="{ name: 'dashboards' }" :aria-current="route.name === 'dashboards' ? 'page' : undefined"><Icon name="layout" />{{ t('nav.dashboards') }}</RouterLink>
+    <RouterLink :to="{ name: 'system' }" :aria-current="route.name === 'system' || route.name === 'logs' ? 'page' : undefined"><Icon name="shield" />{{ t('title.system') }}</RouterLink>
   </nav>
 </template>

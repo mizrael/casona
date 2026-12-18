@@ -73,6 +73,11 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
       <span class="name">{{ t('title.backup') }}<small v-if="backup?.last_export">{{ day(backup.last_export.at) }}</small></span>
       <span class="chev"><Icon name="next" /></span>
     </RouterLink>
+    <RouterLink class="card row" :to="{ name: 'logs' }">
+      <span class="ico"><Icon name="log" /></span>
+      <span class="name">{{ t('title.logs') }}</span>
+      <span class="chev"><Icon name="next" /></span>
+    </RouterLink>
     <footer v-if="backup?.core_version">
       Casona v{{ backup.core_version }}<template v-if="backup.core_revision"> · {{ backup.core_revision }}</template>
     </footer>

@@ -781,6 +781,8 @@ async fn metrics_history_changes_require_admin_and_confirmation_and_leave_hub_da
     let admin = login(&router, "admin", "admin-password-1").await;
     let bob = login(&router, "bob", "bob-password-12").await;
     let entity = add_device(&t.state.hub).await;
+    let energy = json!({ "name": "Energy" });
+    call(&router, "POST", "/api/v1/dashboards", Some(&admin), Some(energy)).await;
     let storage = "/api/v1/system/metrics/storage";
     let purge = "/api/v1/system/metrics/purge";
     assert_eq!(
@@ -810,7 +812,7 @@ async fn metrics_history_changes_require_admin_and_confirmation_and_leave_hub_da
     assert!(t.state.hub.read(|s| s.entities.contains_key(&entity.id)));
     assert_eq!(
         call(&router, "GET", "/api/v1/dashboards", Some(&bob), None).await.1[0]["name"],
-        "Home"
+        "Energy"
     );
     let (_, data, _) = call(&router, "GET", "/api/v1/system/metrics?range=600", Some(&admin), None).await;
     assert_eq!(data["history"]["step_ms"], 30_000);
@@ -840,7 +842,9 @@ async fn system_metrics_and_widget_sources_are_private() {
     let (status, snapshot, _) = call(&t.router, "GET", metrics, Some(&admin), None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(snapshot["core"].is_object());
-    let widgets = "/api/v1/dashboards/1/widgets";
+    let board = json!({ "name": "System" });
+    let (_, board, _) = call(&t.router, "POST", "/api/v1/dashboards", Some(&admin), Some(board)).await;
+    let widgets = &format!("/api/v1/dashboards/{}/widgets", board["id"]);
     let source = json!({"plugin":"core","key":"cpu_cores"});
     for invalid in [
         json!({"type":"chart","metric":source}),
@@ -872,7 +876,7 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
     let entity = add_device(&t.state.hub).await;
 
     let (status, list, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&bob), None).await;
-    assert_eq!((status, list[0]["name"].clone()), (StatusCode::OK, json!("Home")));
+    assert_eq!((status, list), (StatusCode::OK, json!([])));
     assert_eq!(
         call(
             &t.router,
@@ -886,7 +890,7 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
         StatusCode::FORBIDDEN
     );
     let mut ids = Vec::new();
-    for i in 0..4 {
+    for i in 0..5 {
         let (status, d, _) = call(
             &t.router,
             "POST",
@@ -895,7 +899,7 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
             Some(json!({ "name": format!("D{i}") })),
         )
         .await;
-        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!((status, d["home"].clone()), (StatusCode::CREATED, json!(false)));
         ids.push(d["id"].as_i64().unwrap());
     }
     assert_eq!(
@@ -910,14 +914,77 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
         .0,
         StatusCode::CONFLICT
     );
+
+    let home = |id: Value| Some(json!({ "dashboard": id }));
     assert_eq!(
-        call(&t.router, "DELETE", "/api/v1/dashboards/1", Some(&admin), None)
+        call(&t.router, "PUT", "/api/v1/home", Some(&bob), home(json!(ids[0])))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), home(json!(999)))
             .await
             .0,
         StatusCode::BAD_REQUEST
     );
+    assert!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), Some(json!({})))
+            .await
+            .0
+            .is_client_error()
+    );
+    let revision = t.state.layout.revision();
+    let before = *revision.borrow();
+    assert_eq!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), home(json!(ids[0])))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let after = *revision.borrow();
+    assert!(after > before);
+    assert_eq!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), home(json!(ids[0])))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(*revision.borrow(), after);
+    let homes = |list: &Value| -> Vec<bool> { list.as_array().unwrap().iter().map(|d| d["home"] == true).collect() };
+    let (_, list, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&bob), None).await;
+    assert_eq!(homes(&list), [true, false, false, false, false]);
+    assert_eq!(
+        call(
+            &t.router,
+            "DELETE",
+            &format!("/api/v1/dashboards/{}", ids[0]),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, list, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&bob), None).await;
+    assert_eq!(homes(&list), [false; 4]);
+    assert_eq!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), home(json!(ids[1])))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&t.router, "PUT", "/api/v1/home", Some(&admin), home(Value::Null))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, list, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&bob), None).await;
+    assert_eq!(homes(&list), [false; 4]);
 
-    let widgets = "/api/v1/dashboards/1/widgets";
+    let board = format!("/api/v1/dashboards/{}", ids[1]);
+    let widgets = &format!("{board}/widgets");
     let value = json!({ "type": "value", "entities": [entity.id], "title": "Temp" });
     assert_eq!(
         call(&t.router, "POST", widgets, Some(&bob), Some(value.clone()))
@@ -955,7 +1022,7 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
         call(
             &t.router,
             "PUT",
-            "/api/v1/dashboards/1/order",
+            &format!("{board}/order"),
             Some(&admin),
             Some(json!({ "ids": created }))
         )
@@ -980,7 +1047,7 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
         StatusCode::NO_CONTENT
     );
 
-    let other = format!("/api/v1/dashboards/{}", ids[0]);
+    let other = format!("/api/v1/dashboards/{}", ids[2]);
     call(
         &t.router,
         "POST",
@@ -994,7 +1061,7 @@ async fn dashboards_are_admin_only_bounded_and_validated() {
         StatusCode::NO_CONTENT
     );
     let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM widgets WHERE dashboard = ?")
-        .bind(ids[0])
+        .bind(ids[2])
         .fetch_one(&t.state.pool)
         .await
         .unwrap();
@@ -2610,6 +2677,10 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     )
     .await;
     let secret = token["secret"].as_str().unwrap().to_owned();
+    let board = json!({"name": "Ground floor"});
+    let (_, board, _) = call(&t.router, "POST", "/api/v1/dashboards", Some(&admin), Some(board)).await;
+    let home = json!({"dashboard": board["id"]});
+    call(&t.router, "PUT", "/api/v1/home", Some(&admin), Some(home)).await;
 
     assert_eq!(export(&t.router, None, PASSPHRASE).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(export(&t.router, Some(&bob), PASSPHRASE).await.0, StatusCode::FORBIDDEN);
@@ -2641,6 +2712,8 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     )
     .await;
     t.entries.delete(&entry.id).await.unwrap();
+    let board_url = format!("/api/v1/dashboards/{}", board["id"]);
+    call(&t.router, "DELETE", &board_url, Some(&admin), None).await;
 
     let addr = serve(t.router.clone()).await;
     let mut req = format!("ws://{addr}/api/v1/ws").into_client_request().unwrap();
@@ -2714,6 +2787,8 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     assert_eq!(names, ["admin", "bob"]);
     let (_, rooms, _) = call(&t.router, "GET", "/api/v1/rooms", Some(&admin), None).await;
     assert_eq!(rooms[0]["name"], "Kitchen");
+    let (_, boards, _) = call(&t.router, "GET", "/api/v1/dashboards", Some(&admin), None).await;
+    assert_eq!((&boards[0]["id"], &boards[0]["home"]), (&board["id"], &json!(true)));
     assert_eq!(
         t.entries.data(&entry.id).await.unwrap(),
         json!({"refresh_token": "s3cret-token"})
