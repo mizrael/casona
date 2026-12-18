@@ -477,7 +477,7 @@ nav.tabs.solo { display: none; }
 @media (prefers-reduced-motion: reduce) { .checks .ico.run .i, .btn .i.spin, .pill .i.spin, .empty .i.spin, .live .i.spin { animation: none; } }
 .addr-big { font-size: 22px; font-weight: 800; overflow-wrap: anywhere; text-align: center; margin: 8px 0 20px; }
 .fix { margin-top: 16px; }
-a.card.row + a.card.row { margin-top: 12px; }
+a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .grid:has(> a.card.row) { container-type: inline-size; }
 @container (min-width: 656px) {
   .grid > a.card.row { align-self: stretch; }
