@@ -3343,8 +3343,15 @@ async fn notifications_are_filtered_by_role_and_only_admins_dismiss() {
     use casona::contract::{Audience, LogLevel};
     use casona::notifications::{self, Notice};
     let t = setup().await;
-    let admin = login(&t.router, "admin", "admin-password-1").await;
-    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let password = auth::random_secret();
+    auth::create_user(&t.state.pool, "ann", password.clone(), Role::Admin)
+        .await
+        .unwrap();
+    auth::create_user(&t.state.pool, "uma", password.clone(), Role::User)
+        .await
+        .unwrap();
+    let admin = login(&t.router, "ann", &password).await;
+    let bob = login(&t.router, "uma", &password).await;
     let mut shared = Notice::core("shared", LogLevel::Info, "x", json!({}), None);
     shared.audience = Audience::All;
     notifications::store(&t.state.pool, "tapo", &shared, 1).await.unwrap();
