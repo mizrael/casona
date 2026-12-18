@@ -80,7 +80,7 @@ await self.hub.notify("filter", {"en": "Filter change due", "it": "Cambiare il f
 await self.hub.notify_clear("filter")
 ```
 
-The title is plain text, up to 100 characters, in English with an optional Italian version. It can't contain links. With a `device` the notification opens that device; otherwise an admin one opens your integration's page. `audience="all"` shows it to every user. You can keep up to 5 at a time; more, or too many too fast, are dropped and logged.
+The title is plain text without links, up to 100 characters, in English with optional Italian. With a `device` it opens that device; otherwise admin notifications open your integration's page. `audience="all"` shows it to every user. Keep at most 5 at a time; extras and bursts are dropped and logged.
 
 ## Rules the SDK enforces
 
