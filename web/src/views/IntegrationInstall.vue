@@ -83,6 +83,7 @@ async function install() {
     return
   }
   flow.value = data
+  void loadJobs()
   await follow()
 }
 
@@ -94,6 +95,7 @@ async function anyway() {
     return
   }
   flow.value = data
+  void loadJobs()
   await follow()
 }
 
