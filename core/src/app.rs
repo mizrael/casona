@@ -92,6 +92,7 @@ pub struct Flow {
     pub schema: Arc<jsonschema::Validator>,
     pub found: Option<i64>,
     pub host: Option<serde_json::Value>,
+    pub entry: Option<String>,
     pub expires: Instant,
 }
 

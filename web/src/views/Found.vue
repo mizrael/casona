@@ -41,7 +41,7 @@ async function ignore(id: number) {
             <span class="name">{{ f.name }}<small>{{ f.address }}</small></span>
             <span class="pill add" aria-hidden="true"><Icon name="plus" /></span>
           </RouterLink>
-          <ConfirmButton :label="t('found.ignoreName', { name: f.name })" :confirm="t('found.ignore')" icon="eyeoff" @confirm="ignore(f.id)" />
+          <ConfirmButton :label="t('found.ignoreName', { name: f.name })" :title="t('confirm.ignore', { name: f.name })" :confirm="t('found.ignore')" icon="eyeoff" @confirm="ignore(f.id)"><p>{{ t('confirm.found') }}</p></ConfirmButton>
         </div>
       </section>
     </div>

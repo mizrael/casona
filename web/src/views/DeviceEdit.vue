@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type Device, type Room } from '../api/client'
 import Icon from '../components/Icon.vue'
+import RemoveConnection from '../components/RemoveConnection.vue'
 import RoomChips from '../components/RoomChips.vue'
 import RoomForm from '../components/RoomForm.vue'
 import Seg from '../components/Seg.vue'
@@ -11,6 +12,7 @@ import { t } from '../i18n'
 import { deviceEntities } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
+import { useInventory } from '../inventory'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,6 +34,8 @@ const streamModes = computed(() => [
 ])
 const autoType = computed(() => displayType({ ...device.value, display_type: null }, first.value))
 const appearance = computed(() => ({ ...device.value, ...draft.value }))
+const { entries } = useInventory()
+const entryTitle = computed(() => entries.value.find((e) => e.id === device.value?.entry)?.title ?? device.value?.name ?? '')
 const draft = ref<ReturnType<typeof deviceDraft>>()
 let initial: Device | undefined
 const adding = ref(false)
@@ -130,7 +134,10 @@ async function save() {
         </div>
       </div>
       <p class="error" role="alert">{{ error }}</p>
-      <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button></div>
+      <div class="actions">
+        <RemoveConnection :entry="device.entry" :title="entryTitle" @removed="router.replace({ name: 'devices' })" @failed="error = $event" />
+        <button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button>
+      </div>
     </form>
     <div v-else-if="live.ready" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
   </main>

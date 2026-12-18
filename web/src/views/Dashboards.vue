@@ -34,7 +34,9 @@ async function remove(id: number) {
           <span class="name">{{ d.name }}</span>
           <span class="pill" :aria-label="t(d.widgets.length === 1 ? 'dashboard.widgets.one' : 'dashboard.widgets.other', { n: d.widgets.length })"><Icon name="layout" />{{ d.widgets.length }}</span>
         </RouterLink>
-        <ConfirmButton :label="t('common.deleteName', { name: d.name })" :confirm="t('common.deleteName', { name: d.name })" @confirm="remove(d.id)" />
+        <ConfirmButton :label="t('common.deleteName', { name: d.name })" :title="t('confirm.delete', { name: d.name })" :confirm="t('common.delete')" @confirm="remove(d.id)">
+          <p v-if="d.widgets.length">{{ t(d.widgets.length === 1 ? 'confirm.dashboard.one' : 'confirm.dashboard.other', { n: d.widgets.length }) }}</p>
+        </ConfirmButton>
       </div>
     </section>
     <RouterLink v-if="layout.dashboards.length < MAX_DASHBOARDS" class="btn fab" :to="{ name: 'dashboard-new' }" :aria-label="t('title.newDashboard')"><Icon name="plus" size="lg" /></RouterLink>

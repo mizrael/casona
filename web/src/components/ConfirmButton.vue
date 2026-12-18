@@ -1,38 +1,49 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { ref, useId } from 'vue'
 import Icon from './Icon.vue'
+import { t } from '../i18n'
 import type { IconName } from '../icons'
 
-withDefaults(defineProps<{ label: string; confirm: string; big?: boolean; icon?: IconName }>(), { icon: 'trash' })
+defineOptions({ inheritAttrs: false })
+withDefaults(
+  defineProps<{ label: string; title: string; confirm: string; big?: boolean; icon?: IconName; disabled?: boolean }>(),
+  { icon: 'trash' },
+)
 const emit = defineEmits<{ confirm: [] }>()
-const armed = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
+const dialog = ref<HTMLDialogElement>()
+const id = useId()
 
-function click() {
-  if (armed.value) {
-    armed.value = false
-    clearTimeout(timer)
-    emit('confirm')
-    return
-  }
-  armed.value = true
-  timer = setTimeout(() => (armed.value = false), 4000)
+function outside(e: MouseEvent) {
+  if (e.target === dialog.value) dialog.value?.close()
 }
 
-onBeforeUnmount(() => clearTimeout(timer))
+function accept() {
+  dialog.value?.close()
+  emit('confirm')
+}
 </script>
 
 <template>
   <button
+    v-bind="$attrs"
     type="button"
     :class="big ? 'btn danger' : 'icon-btn'"
-    :data-armed="armed ? '' : undefined"
-    :aria-label="armed ? confirm : label"
-    @click="click"
-    @blur="armed = false"
+    :aria-label="big ? undefined : label"
+    aria-haspopup="dialog"
+    :disabled="disabled"
+    @click="dialog?.showModal()"
   >
     <Icon :name="icon" />
-    <template v-if="armed">{{ confirm }}</template>
-    <template v-else-if="big">{{ label }}</template>
+    <template v-if="big">{{ label }}</template>
   </button>
+  <dialog ref="dialog" class="confirm" :aria-labelledby="id" @click.stop="outside" @pointerdown.stop>
+    <div>
+      <h2 :id="id">{{ title }}</h2>
+      <slot />
+      <div class="actions">
+        <button class="btn secondary" type="button" autofocus @click="dialog?.close()">{{ t('common.cancel') }}</button>
+        <button class="btn danger" data-armed type="button" @click="accept"><Icon :name="icon" />{{ confirm }}</button>
+      </div>
+    </div>
+  </dialog>
 </template>

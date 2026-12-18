@@ -3,6 +3,7 @@ import logging
 import os
 import ssl
 import time
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from importlib.metadata import version
@@ -306,6 +307,7 @@ class ResideoPlugin(Plugin):
         self._transport = transport
         self._http: httpx.AsyncClient | None = None
         self.accounts: dict[str, Account] = {}
+        self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def _session(self) -> httpx.AsyncClient:
         if self._transport is not None:
@@ -362,6 +364,10 @@ class ResideoPlugin(Plugin):
     async def start(self, entry: str, data: dict[str, Any], request: str) -> None:
         if not isinstance(data.get("refresh_token"), str) or "key" in data:
             raise PluginError(SET_UP_AGAIN, reason="wrong_credentials", code="old_entry")
+        async with self.locks[entry]:
+            await self._start(entry, data, request)
+
+    async def _start(self, entry: str, data: dict[str, Any], request: str) -> None:
         account = self.accounts.get(entry)
         if account is None:
             account = Account(self.hub, entry, data, self.client())
@@ -377,12 +383,17 @@ class ResideoPlugin(Plugin):
             account.task = asyncio.create_task(account.run())
 
     async def stop(self, entry: str) -> None:
-        account = self.accounts.pop(entry, None)
-        if account is None:
-            return
-        for task in account.cancel():
-            with suppress(asyncio.CancelledError):
-                await task
+        async with self.locks[entry]:
+            account = self.accounts.pop(entry, None)
+            if account is None:
+                return
+            for task in account.cancel():
+                with suppress(asyncio.CancelledError):
+                    await task
+            async with account.writing:
+                if account.saving is not None:
+                    with suppress(asyncio.CancelledError):
+                        await account.saving
 
     async def command(
         self, entry: str, device: str, entity: str, name: str, data: dict[str, Any], request: str

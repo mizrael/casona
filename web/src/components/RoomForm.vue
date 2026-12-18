@@ -70,11 +70,8 @@ async function remove() {
     <div class="actions"><button class="btn block" :disabled="busy"><Icon name="check" />{{ t('common.save') }}</button></div>
   </form>
   <div v-if="room" class="center room-delete">
-    <ConfirmButton
-      big
-      :label="t('common.delete')"
-      :confirm="count ? t(count === 1 ? 'rooms.deleteMoving.one' : 'rooms.deleteMoving.other', { name: room.name, n: count }) : t('common.deleteName', { name: room.name })"
-      @confirm="remove"
-    />
+    <ConfirmButton big :label="t('common.delete')" :title="t('confirm.delete', { name: room.name })" :confirm="t('common.delete')" @confirm="remove">
+      <p v-if="count">{{ t(count === 1 ? 'confirm.room.one' : 'confirm.room.other', { n: count }) }}</p>
+    </ConfirmButton>
   </div>
 </template>

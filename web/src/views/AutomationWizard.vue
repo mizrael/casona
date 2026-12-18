@@ -307,7 +307,7 @@ const STEP_ICONS: IconName[] = ['zap', 'filter', 'play']
         <button class="btn block" :disabled="!doReady || busy"><Icon name="check" />{{ t('common.save') }}</button>
       </div>
       <div v-if="editId" class="center delete-row">
-        <ConfirmButton :label="t('common.delete')" :confirm="t('common.deleteForGood')" big @confirm="remove" />
+        <ConfirmButton :label="t('common.delete')" :title="t('confirm.delete', { name: editId ? nameFromId(editId) : '' })" :confirm="t('common.delete')" big @confirm="remove"><p>{{ t('confirm.automation') }}</p></ConfirmButton>
       </div>
     </form>
   </main>
