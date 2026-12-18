@@ -214,7 +214,7 @@ pub fn spawn(
                 ..Default::default()
             };
             if let Err(e) = pub_client
-                .publish_with_properties(o.topic, QoS::AtLeastOnce, false, o.payload, properties)
+                .publish_with_properties(o.topic, QoS::AtLeastOnce, o.retain, o.payload, properties)
                 .await
             {
                 tracing::error!(error = %e, "publish failed");

@@ -39,6 +39,7 @@ pub struct AppState {
     pub backup_limit: Arc<RateLimiter>,
     pub backup_slot: Arc<tokio::sync::Semaphore>,
     pub data: Option<PathBuf>,
+    pub installer: Option<Arc<crate::installer::Installer>>,
 }
 
 pub struct Layout {
@@ -122,6 +123,7 @@ impl AppState {
             backup_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
             backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             data: None,
+            installer: None,
         }
     }
 
@@ -132,6 +134,11 @@ impl AppState {
 
     pub fn with_plugins(mut self, plugins: Plugins, entries: Entries) -> Self {
         self.plugins = Some((plugins, entries));
+        self
+    }
+
+    pub fn with_installer(mut self, installer: crate::installer::Installer) -> Self {
+        self.installer = Some(Arc::new(installer));
         self
     }
 

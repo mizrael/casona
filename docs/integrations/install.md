@@ -4,6 +4,22 @@ The integrations in [the list](README.md) come with Casona. Any other integratio
 
 Only install integrations you trust. Each one runs with CPU and memory limits but can reach your network and the internet.
 
+## Add it in the app
+
+1. Open **Integrations** and tap **+**.
+2. Paste the link to the integration's Compose file and tap **Next**.
+3. Check the website and image, tap the website to see the full link, and tap **Compose file** to see exactly what Casona will run. Turn on **I trust this website** and **I trust this author** (the image's owner), then tap **Continue**.
+4. Casona downloads the image, scans it for known vulnerabilities and starts it, showing each stage. You can leave the page: a card on **Integrations** shows the stage, and the **Integrations** tab gets a badge when there is something to review. If the scan finds anything, or can't scan, it shows the list or the database date: tap **Install anyway** or **Cancel**. Each vulnerability links to its advisory. A clean scan installs without asking.
+5. The integration's page opens. Add connections from there.
+
+A check waits 10 minutes for your answer, even if you close the browser. After that it shows as expired for a day; tap **Check again** to start over.
+
+When the author publishes a new version at the same link, an **Update** button appears on the integration's page (checked at most once a day). Updates are scanned too.
+
+To remove it, open the integration and tap **Uninstall**. The confirmation shows how many connections and devices go with it, and the dashboards and automations that use them. Dashboards and automations stay; their widgets and steps for those devices stop working.
+
+The **+** button shows only when Casona can reach Docker (Docker Desktop, or Linux with Docker; see the [deploy notes](../notes/deploy.md)). The commands below always work.
+
 ## Add it from a link
 
 The author gives you a link to a Compose file. In the install folder (`~/.local/share/casona` for a release install, `deploy/` for a source checkout):
@@ -12,15 +28,16 @@ The author gives you a link to a Compose file. In the install folder (`~/.local/
 ./integration.sh add https://example.com/hello/compose.yml
 ```
 
-It needs `jq` (built into macOS 15; on Linux, `sudo apt install jq`). It accepts only `https://` links and refuses files that ask for more than one locked-down container on Casona's message network, such as host folders, extra privileges or host networking. Then it asks whether you trust the author:
+It needs `jq` (built into macOS 15; on Linux, `sudo apt install jq`). It accepts only `https://` links and refuses files that ask for more than one locked-down container on Casona's message network, such as host folders, extra privileges or host networking. It prints the Compose file it will run, then asks whether you trust where it came from and who published the image:
 
 ```text
 Source: https://example.com/hello/compose.yml
-Image: ghcr.io/example/hello@sha256:0123…
-Trust example.com and install hello? [y/N]
+Image: ghcr.io/acme/hello@sha256:0123…
+Trust this website: example.com? [y/N]
+Trust this author: acme? [y/N]
 ```
 
-The author is the account on GitHub, GitLab or Codeberg, otherwise the website. Casona doesn't verify who they are: answer `y` only if you trust them to run code on your network.
+The website is where the file came from. The author is the image's owner on its registry (with the registry, unless it's GitHub, Docker Hub, Quay, GitLab or Codeberg), because the image is the code that runs. Both answers must be yes. Casona doesn't verify who they are: answer `y` only if you trust them to run code on your network.
 
 It then downloads the image and scans it for known vulnerabilities. If it finds any, or can't scan, it asks again:
 

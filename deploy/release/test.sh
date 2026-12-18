@@ -14,7 +14,7 @@ deploy/release/package.sh v1.2.3 "$lock" "$tmp/bundle"
 docker compose -f "$tmp/bundle/docker-compose.yml" config --format json |
   jq -e --slurpfile lock "$lock" '
     .name == "casona" and
-    (.services | length == 9) and
+    (.services | length == 12) and
     (.services | to_entries | all(
       .value.image == $lock[0][.key] and
       .value.platform == "linux/amd64" and
@@ -24,9 +24,14 @@ docker compose -f "$tmp/bundle/docker-compose.yml" config --format json |
     .services.discovery.network_mode == "host" and
     .services.mosquitto.ports[0].host_ip == "127.0.0.1" and
     (.services.tapo.mem_limit | tonumber) == 402653184 and
-    (.services.core.tmpfs | any(startswith("/data/setup:")))
+    (.services.core.tmpfs | any(startswith("/data/setup:"))) and
+    .services.installer.network_mode == "none" and
+    .services.scanner.network_mode == "none" and
+    (.services["scanner-db"].networks | keys) == ["scan"] and
+    (.services.core.volumes | any(.source == "installer" and .read_only)) and
+    ([.services[] | .volumes[]? | select(.source == "installer")] | length) == 2
   ' >/dev/null
-for script in integration integration-check integration-scan installer-ops; do test -x "$tmp/bundle/$script.sh"; done
+for script in integration integration-check integration-scan integration-policy installer-ops; do test -x "$tmp/bundle/$script.sh"; done
 (cd "$tmp/bundle" && ./broker-image.sh) | grep -Fx "$(jq -r .mosquitto "$lock")"
 jq 'del(.core)' "$lock" > "$tmp/missing.json"
 if deploy/release/package.sh v1.2.3 "$tmp/missing.json" "$tmp/incomplete" 2>/dev/null; then

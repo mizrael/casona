@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from './Icon.vue'
 import { HOME, layout } from '../layout'
+import { attention } from '../installer'
 import { live } from '../live'
 import { t, type Key } from '../i18n'
 import { isAdmin } from '../session'
@@ -17,6 +18,7 @@ const ALL: { to: string; icon: IconName; label: Key; match: RegExp }[] = [
   { to: '/settings', icon: 'sliders', label: 'nav.settings', match: /^\/settings/ },
 ]
 const tabs = computed(() => (isAdmin() ? ALL : ALL.slice(0, 1)))
+const notices = computed(() => live.found + attention.value)
 const currentDashboard = computed(() => {
   if (route.name === 'home') return HOME
   return route.name === 'dashboard' ? Number(route.params.id) : null
@@ -30,9 +32,9 @@ const currentDashboard = computed(() => {
       <RouterLink
         :to="tab.to"
         :aria-current="tab.match.test(route.path) ? 'page' : undefined"
-        :aria-label="tab.to === '/integrations' && live.found ? t('nav.found', { label: t(tab.label), n: live.found }) : undefined"
+        :aria-label="tab.to === '/integrations' && notices ? t('nav.found', { label: t(tab.label), n: notices }) : undefined"
       >
-        <span class="tab-ico"><Icon :name="tab.icon" /><b v-if="tab.to === '/integrations' && live.found" class="badge" aria-hidden="true">{{ live.found }}</b></span>{{ t(tab.label) }}
+        <span class="tab-ico"><Icon :name="tab.icon" /><b v-if="tab.to === '/integrations' && notices" class="badge" aria-hidden="true">{{ notices }}</b></span>{{ t(tab.label) }}
       </RouterLink>
       <span v-if="tab.to === '/' && layout.dashboards.length" class="sub">
         <RouterLink

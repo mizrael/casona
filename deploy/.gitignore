@@ -4,3 +4,4 @@ mosquitto/passwd-discovery
 *.pem
 .env
 .env.*
+integrations/

@@ -27,9 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: shellcheck deploy/{broker-image,init,integration,integration-check,integration-scan,installer-ops,integration.test,mqtt-user}.sh deploy/release/*.sh
+      - run: shellcheck deploy/{broker-image,init,integration,integration-check,integration-scan,integration-policy,installer-ops,integration.test,installer.test,mqtt-user}.sh deploy/images/installer/*.sh deploy/images/scanner/casona-scan deploy/release/*.sh
       - run: deploy/release/test.sh
       - run: deploy/integration.test.sh
+      - run: deploy/installer.test.sh
 
   core:
     runs-on: ubuntu-latest
@@ -196,7 +197,7 @@ jobs:
       - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6
         with:
           image: casona-core
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           severity-cutoff: high
           only-fixed: true
           output-format: table
@@ -214,7 +215,7 @@ jobs:
       - id: grype
         uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         with:
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           cache-db: true
       - name: Pull public Docker Hub images anonymously
         run: docker logout
@@ -240,7 +241,7 @@ jobs:
       - id: grype
         uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         with:
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           cache-db: true
       - env:
           GRYPE: ${{ steps.grype.outputs.cmd }}

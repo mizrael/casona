@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import TabBar from './components/TabBar.vue'
 import { loadLayout, resetLayout } from './layout'
 import { live } from './live'
+import { loadJobs, stopJobs } from './installer'
 import { isAdmin, me } from './session'
 
 const route = useRoute()
@@ -18,6 +19,14 @@ watch(
 watch(me, (user) => {
   if (!user) resetLayout()
 })
+watch(
+  () => [isAdmin(), live.connected] as const,
+  ([admin, connected]) => {
+    if (admin && connected) void loadJobs()
+    else if (!admin) stopJobs()
+  },
+  { immediate: true },
+)
 </script>
 
 <template>

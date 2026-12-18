@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client'
 import DeviceTree from '../components/DeviceTree.vue'
@@ -9,6 +9,7 @@ import StatusDot from '../components/StatusDot.vue'
 import Toggle from '../components/Toggle.vue'
 import { deviceRows, deviceTree } from '../deviceTree'
 import { t } from '../i18n'
+import { installed, loadInstaller } from '../installer'
 import { groupIcon, pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 import { layout } from '../layout'
@@ -38,6 +39,16 @@ async function toggle() {
   busy.value = false
 }
 
+const removable = computed(() => installed.value?.has(id.value) ?? false)
+const update = ref<string | null>(null)
+
+onMounted(async () => {
+  await loadInstaller()
+  if (!removable.value) return
+  const { data } = await api.GET('/plugins/{id}/update', { params: { path: { id: id.value } } })
+  update.value = data?.flow ?? null
+})
+
 function icon(entry: string) {
   const devices = new Set(devicesOf(entry).map((d) => d.id))
   return groupIcon([...live.entities.values()].filter((e) => devices.has(e.device)))
@@ -52,6 +63,7 @@ function icon(entry: string) {
         <span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>{{ pluginTitle(id) }}
         <StatusDot v-if="plugin?.enabled" :health="pluginHealth(plugin)" />
       </h1>
+      <RouterLink v-if="update" class="pill upd" :to="{ name: 'integration-install', params: { flow: update } }"><Icon name="download" />{{ t('install.update') }}</RouterLink>
       <Toggle v-if="plugin" :on="plugin.enabled" :label="pluginTitle(id)" :disabled="busy" @toggle="toggle" />
     </header>
     <div class="device">
@@ -75,8 +87,9 @@ function icon(entry: string) {
           <DeviceTree v-else-if="tree.count" :branches="tree.branches" />
           <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
         </section>
-        <div class="actions">
+        <div class="actions stack">
           <RouterLink v-if="plugin?.online && plugin.enabled" class="btn block" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />{{ t('common.add') }}</RouterLink>
+          <RouterLink v-if="removable" class="btn danger block" :to="{ name: 'integration-uninstall', params: { id } }"><Icon name="trash" />{{ t('install.uninstall') }}</RouterLink>
         </div>
       </div>
       <section class="card" :aria-label="t('logs.log')">

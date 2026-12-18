@@ -46,7 +46,7 @@ jobs:
       - id: grype
         uses: anchore/scan-action/download-grype@11983a512817154c80a9db660c1a184be7513ed6
         with:
-          grype-version: v0.122.1
+          grype-version: v0.124.0
           cache-db: true
       - name: Check signing key before publishing
         env:

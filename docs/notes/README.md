@@ -5,8 +5,8 @@
 - [assistant](assistant.md): LAN connection to Whisper, direct commands, confirmation and privacy
 - [api](api.md): REST and WebSocket shapes, rooms and dashboards API, layout revision
 - [tls](tls.md): Secure address (DuckDNS + Let's Encrypt), SNI fallback and hot swap, renewal, reachability ping, Pebble test
-- [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, images, signed releases, notices and sources, backup, first admin and setup code
-- [plugins](plugins.md): MQTT contract, core plugin actor, turning integrations and devices off, entry encryption, approval, Neon Clock radio, esphome, mysa, resideo, tapo plugs and hubs, install from a URL
+- [deploy](deploy.md): TLS, trusted local cert (mkcert), HSTS, images, signed releases, notices and sources, backup, first admin and setup code, in-app installer, image scanner, upgrades
+- [plugins](plugins.md): MQTT contract, core plugin actor, turning integrations and devices off, entry encryption, approval, Neon Clock radio, esphome, mysa, resideo, tapo plugs and hubs, install from a URL, in-app install and uninstall
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
 - [web](web.md): Vue SPA serving, page titles, favicon, noindex, generated API types, live store, dashboards, device page, rooms, wizard limits, dev seed, UI language, profile
