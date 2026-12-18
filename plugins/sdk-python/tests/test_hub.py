@@ -369,3 +369,49 @@ async def test_problem_logs_changes_once_and_retries_failed_sends(setup):
         ("error", "Sign-in refused: set the node up again"),
         ("info", "Connected again"),
     ]
+
+
+async def test_notify_sends_changes_once_and_clears_only_what_it_sent(setup):
+    hub, _, recorder = setup
+    await hub.notify_clear("filter")
+    recorder.failing = True
+    await hub.notify("filter", "Filter change due", level="info")
+    recorder.failing = False
+    for _ in range(2):
+        await hub.notify(
+            "filter",
+            {"en": "Filter\nchange due", "it": "Cambiare il filtro"},
+            level="info",
+            audience="all",
+            entry="e1",
+            device="t1",
+        )
+    await hub.notify("filter", "x" * 150, entry="e1")
+    await hub.notify_clear("filter")
+    await hub.notify_clear("filter")
+    sent = [p for p, _ in recorder.on("notify")]
+    assert sent[0] == {
+        "key": "filter",
+        "level": "info",
+        "title": {"en": "Filter change due", "it": "Cambiare il filtro"},
+        "audience": "all",
+        "entry": "e1",
+        "device": "t1",
+    }
+    assert len(sent[1]["title"]["en"]) == 100
+    assert sent[2] == {"key": "filter", "clear": True}
+    assert len(sent) == 3
+
+
+async def test_notify_refuses_bad_input(setup):
+    hub, _, recorder = setup
+    for call in (
+        hub.notify("a b", "x"),
+        hub.notify("k", "x", level="debug"),
+        hub.notify("k", "x", device="d"),
+        hub.notify("k", {"de": "x"}),
+        hub.notify("k", "\u202e"),
+    ):
+        with pytest.raises(ValueError):
+            await call
+    assert recorder.on("notify") == []
