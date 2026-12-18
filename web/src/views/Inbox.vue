@@ -39,9 +39,6 @@ watch(() => live.noticesRevision, () => refresh.schedule())
 watch(pages, (n) => {
   if (page.value >= n) page.value = Math.max(0, n - 1)
 })
-watch([loaded, () => notifications.value.length], ([ready, count]) => {
-  if (ready && count === 0) leave()
-})
 </script>
 
 <template>
@@ -50,6 +47,7 @@ watch([loaded, () => notifications.value.length], ([ready, count]) => {
       <button class="icon-btn" type="button" :aria-label="t('common.back')" @click="leave"><Icon name="back" /></button>
       <h1>{{ t('title.inbox') }}</h1>
     </header>
+    <div v-if="loaded && notifications.length === 0" class="empty" role="img" :aria-label="t('inbox.empty')"><Icon name="inbox" /></div>
     <div class="inbox">
       <div v-for="n in shown" :key="n.id" class="card row notice">
         <span :class="['lvl', n.level]"><Icon :name="LEVEL_ICON[n.level]" /></span>

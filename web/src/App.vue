@@ -10,7 +10,7 @@ import { isAdmin, me } from './session'
 
 const route = useRoute()
 const nav = computed(() => me.value !== null && !route.meta.public)
-const inbox = computed(() => nav.value && live.notices > 0 && route.name !== 'inbox')
+const inbox = computed(() => nav.value && route.name !== 'inbox')
 
 watch(
   () => [live.connected, live.layoutRevision] as const,

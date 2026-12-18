@@ -535,6 +535,7 @@ export const en = {
   'confirm.restoreEffect': 'Every user, room, dashboard, automation, connection and API token here is replaced, and you sign in again.',
   'nav.inbox': 'Inbox, {n}',
   'title.inbox': 'Inbox',
+  'inbox.empty': 'No notifications',
   'inbox.dismiss': 'Dismiss',
   'inbox.minutes': '{n} min',
   'inbox.hours': '{n} h',

@@ -5,7 +5,7 @@ import { live } from '../live'
 </script>
 
 <template>
-  <RouterLink class="icon-btn inbox-btn" :to="{ name: 'inbox' }" :aria-label="t('nav.inbox', { n: live.notices })">
-    <Icon name="inbox" /><b class="badge" aria-hidden="true">{{ live.notices > 9 ? '9+' : live.notices }}</b>
+  <RouterLink class="icon-btn inbox-btn" :to="{ name: 'inbox' }" :aria-label="live.notices ? t('nav.inbox', { n: live.notices }) : t('title.inbox')">
+    <Icon name="inbox" /><b v-if="live.notices" class="badge" aria-hidden="true">{{ live.notices > 9 ? '9+' : live.notices }}</b>
   </RouterLink>
 </template>

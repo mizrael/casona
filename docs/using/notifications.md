@@ -2,7 +2,7 @@
 
 ![Inbox with four notifications: a sign-in error, an integration to review, a low battery and a filter reminder](../images/inbox.webp)
 
-When something needs attention, an inbox icon with a count appears at the top right of every page. Tap it to see the list, most urgent first.
+The inbox icon sits at the top right of every page. When something needs attention it shows a count. Tap it to see the list, most urgent first.
 
 - Tap a notification to open the page where you deal with it. It goes away by itself once that's done.
 - Admins can tap ✕ to dismiss one. It's hidden for everyone until its source reports something new.

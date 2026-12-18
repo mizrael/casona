@@ -537,6 +537,7 @@ export const it: Record<keyof typeof en, string> = {
   'confirm.restoreEffect': 'Ogni utente, stanza, dashboard, automazione, connessione e token API qui viene sostituito, e dovrai accedere di nuovo.',
   'nav.inbox': 'Notifiche, {n}',
   'title.inbox': 'Notifiche',
+  'inbox.empty': 'Nessuna notifica',
   'inbox.dismiss': 'Ignora',
   'inbox.minutes': '{n} min',
   'inbox.hours': '{n} h',
