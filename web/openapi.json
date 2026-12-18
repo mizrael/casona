@@ -760,9 +760,6 @@
         ],
         "responses": {
           "204": {},
-          "400": {
-            "description": "Home can't be deleted"
-          },
           "403": {},
           "404": {}
         }
@@ -1304,6 +1301,31 @@
         "responses": {
           "204": {},
           "404": {}
+        }
+      }
+    },
+    "/home": {
+      "put": {
+        "tags": [
+          "dashboards"
+        ],
+        "operationId": "set_home",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Home"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "Unknown dashboard"
+          },
+          "403": {}
         }
       }
     },
@@ -2683,9 +2705,13 @@
         "required": [
           "id",
           "name",
+          "home",
           "widgets"
         ],
         "properties": {
+          "home": {
+            "type": "boolean"
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -3438,6 +3464,22 @@
             }
           }
         }
+      },
+      "Home": {
+        "type": "object",
+        "required": [
+          "dashboard"
+        ],
+        "properties": {
+          "dashboard": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "If": {
         "type": "object",

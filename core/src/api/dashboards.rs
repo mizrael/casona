@@ -14,7 +14,6 @@ use crate::error::{ApiError, ApiResult};
 use crate::model::Kind;
 use crate::state::Snapshot;
 
-pub const HOME: i64 = 1;
 pub const MAX_DASHBOARDS: i64 = 5;
 pub const MAX_WIDGETS: i64 = 24;
 pub const MAX_NAME: usize = 40;
@@ -24,6 +23,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_dashboards, create_dashboard))
         .routes(routes!(delete_dashboard))
+        .routes(routes!(set_home))
         .routes(routes!(add_widget))
         .routes(routes!(order_widgets))
         .routes(routes!(delete_widget))
@@ -82,7 +82,16 @@ pub struct Widget {
 pub struct Dashboard {
     pub id: i64,
     pub name: String,
+    pub home: bool,
     pub widgets: Vec<Widget>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Home {
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true)]
+    pub dashboard: Option<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -169,18 +178,20 @@ pub fn check_sources(kind: WidgetType, sources: &Sources, hub: &Snapshot) -> Res
 
 #[utoipa::path(get, path = "/dashboards", tag = "dashboards", responses((status = 200, body = Vec<Dashboard>)))]
 async fn list_dashboards(user: AuthUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Dashboard>>> {
-    let dashboards: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dashboards ORDER BY id")
-        .fetch_all(&state.pool)
-        .await?;
+    let dashboards: Vec<(i64, String, bool)> =
+        sqlx::query_as("SELECT id, name, id IS (SELECT dashboard FROM home) FROM dashboards ORDER BY id")
+            .fetch_all(&state.pool)
+            .await?;
     let rows: Vec<(i64, i64, WidgetType, String, Option<String>)> =
         sqlx::query_as("SELECT id, dashboard, type, sources, title FROM widgets ORDER BY dashboard, position, id")
             .fetch_all(&state.pool)
             .await?;
     let mut out: Vec<Dashboard> = dashboards
         .into_iter()
-        .map(|(id, name)| Dashboard {
+        .map(|(id, name, home)| Dashboard {
             id,
             name,
+            home,
             widgets: Vec::new(),
         })
         .collect();
@@ -230,17 +241,15 @@ async fn create_dashboard(
         Json(Dashboard {
             id,
             name,
+            home: false,
             widgets: Vec::new(),
         }),
     ))
 }
 
 #[utoipa::path(delete, path = "/dashboards/{id}", tag = "dashboards",
-    responses((status = 204), (status = 400, description = "Home can't be deleted"), (status = 403), (status = 404)))]
+    responses((status = 204), (status = 403), (status = 404)))]
 async fn delete_dashboard(_: Admin, State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    if id == HOME {
-        return Err(ApiError::BadRequest("Home can't be deleted".into()));
-    }
     let _serial = state.layout.lock().await;
     let done = sqlx::query("DELETE FROM dashboards WHERE id = ?")
         .bind(id)
@@ -248,6 +257,30 @@ async fn delete_dashboard(_: Admin, State(state): State<AppState>, Path(id): Pat
         .await?;
     if done.rows_affected() == 0 {
         return Err(ApiError::NotFound);
+    }
+    state.layout.changed();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(put, path = "/home", tag = "dashboards", request_body = Home,
+    responses((status = 204), (status = 400, description = "Unknown dashboard"), (status = 403)))]
+async fn set_home(_: Admin, State(state): State<AppState>, Json(body): Json<Home>) -> ApiResult<StatusCode> {
+    let _serial = state.layout.lock().await;
+    let current: Option<i64> = sqlx::query_scalar("SELECT dashboard FROM home")
+        .fetch_one(&state.pool)
+        .await?;
+    if current == body.dashboard {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let done =
+        sqlx::query("UPDATE home SET dashboard = ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM dashboards WHERE id = ?)")
+            .bind(body.dashboard)
+            .bind(body.dashboard)
+            .bind(body.dashboard)
+            .execute(&state.pool)
+            .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::BadRequest("dashboard: unknown".into()));
     }
     state.layout.changed();
     Ok(StatusCode::NO_CONTENT)

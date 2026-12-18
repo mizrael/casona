@@ -70,7 +70,7 @@ From any method, `self.hub` publishes for you:
 - `publish_devices(entry, devices, request)`: the full device list of the entry. Entities start unavailable with no state.
 - `publish_state(entry, device, entity, state, available, request=None)`: one entity's state. Use keys, not ids.
 - `fire(entry, name, data, device=None, entity=None)`: event `<plugin>.<name>`, usable as an automation trigger. Declare it in the manifest.
-- `log(level, message, entry)` or `Problem(hub, entry)`: log lines shown in **Settings > Logs**. `Problem` logs only when the message changes.
+- `log(level, message, entry)` or `Problem(hub, entry)`: log lines shown in **Settings > System > Logs**. `Problem` logs only when the message changes.
 - `update_entry(entry, data)`: save new entry data, for example a rotated token.
 
 ## Rules the SDK enforces
