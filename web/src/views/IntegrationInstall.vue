@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
 import TrustRow from '../components/TrustRow.vue'
 import { locale, t } from '../i18n'
-import { ageDays, installError, pollFlow, SEVERITY, shortDigest, sourceHost, type FlowView, type Scan } from '../installer'
+import { ageDays, installError, loadJobs, pollFlow, running as isRunning, SEVERITY, shortDigest, sourceHost, stages, type FlowView, type Scan } from '../installer'
 import { pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 
@@ -25,7 +25,10 @@ const { load } = useInventory()
 
 const host = computed(() => sourceHost(flow.value?.source))
 const update = computed(() => flow.value?.kind === 'update')
-const running = computed(() => flow.value?.status === 'preparing' || flow.value?.status === 'installing')
+const running = computed(() => (flow.value ? isRunning(flow.value) : false))
+const ended = computed(() => flow.value?.status === 'failed' || flow.value?.status === 'expired')
+const MARK_ICON = { wait: 'clock', run: 'auto', ok: 'check' } as const
+const STAGE_ICON = { 'install.download': 'download', 'install.scan': 'shield', 'install.start': 'play' } as const
 const scan = ref<Scan | null>(null)
 const scanned = computed(() => (scan.value?.result === 'scanned' ? scan.value : null))
 const database = computed(() => scan.value?.db ?? null)
@@ -45,8 +48,11 @@ const tiles = computed(() =>
 )
 
 async function follow() {
-  const result = await pollFlow(flowId.value, () => gone)
+  const result = await pollFlow(flowId.value, () => gone, (view) => {
+    flow.value = view
+  })
   if (gone) return
+  void loadJobs()
   if (!result) {
     missing.value = true
     return
@@ -93,15 +99,60 @@ async function anyway() {
 
 async function cancel() {
   await api.DELETE('/plugins/install/{flow}', { params: { path: { flow: flowId.value } } })
+  void loadJobs()
   await router.replace({ name: 'integrations' })
+}
+
+async function again() {
+  const source = flow.value?.source
+  if (!source) return
+  error.value = ''
+  const { data, error: failed } = await api.POST('/plugins/install', { body: { url: source } })
+  if (!data) {
+    error.value = installError(failed)
+    return
+  }
+  await api.DELETE('/plugins/install/{flow}', { params: { path: { flow: flowId.value } } })
+  scan.value = null
+  await router.replace({ name: 'integration-install', params: { flow: data.flow } })
+  flow.value = data
+  void loadJobs()
 }
 </script>
 
 <template>
   <main class="app narrow">
-    <template v-if="scan">
+    <template v-if="flow && running">
       <header class="top">
-        <button class="icon-btn" type="button" :aria-label="t('common.back')" @click="cancel"><Icon name="back" /></button>
+        <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
+        <h1><span :class="['mono', flow.id]" aria-hidden="true">{{ pluginTitle(flow.id).charAt(0) }}</span>{{ t('install.checking') }}</h1>
+      </header>
+      <section class="card">
+        <ul class="events checks" role="status">
+          <li v-for="s in stages(flow)" :key="s.key">
+            <span :class="['ico', s.mark]"><Icon :name="MARK_ICON[s.mark]" /></span>
+            <span class="muted"><Icon :name="STAGE_ICON[s.key]" /></span>
+            <span class="grow">{{ t(s.key) }}<span v-if="s.percent !== null" class="stage-bar"><i :style="{ width: `${s.percent}%` }"></i></span></span>
+            <span v-if="s.percent !== null" class="pct">{{ s.percent }}%</span>
+          </li>
+        </ul>
+      </section>
+    </template>
+    <template v-else-if="flow && ended">
+      <header class="top">
+        <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
+        <h1><span :class="['mono', flow.id]" aria-hidden="true">{{ pluginTitle(flow.id).charAt(0) }}</span>{{ pluginTitle(flow.id) }}</h1>
+      </header>
+      <div class="empty small warnbig" role="img" :aria-label="t('install.expiredShort')"><Icon name="warn" /></div>
+      <p class="error" role="alert">{{ flow.status === 'failed' ? installError(flow.code) : t('install.expired') }}</p>
+      <div class="actions two">
+        <button class="btn secondary" type="button" @click="cancel">{{ t('common.close') }}</button>
+        <button v-if="flow.source" class="btn" type="button" @click="again"><Icon name="shield" />{{ t('install.checkAgain') }}</button>
+      </div>
+    </template>
+    <template v-else-if="scan">
+      <header class="top">
+        <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
         <h1>
           <span :class="['mono', flow?.id]" aria-hidden="true">{{ pluginTitle(flow?.id ?? '').charAt(0) }}</span>{{ t(scanned ? 'install.findings' : 'install.notScanned') }}
         </h1>
@@ -183,7 +234,7 @@ async function cancel() {
       <div class="actions">
         <button class="btn block" type="button" :disabled="(!update && !(trustSite && trustAuthor)) || flow.status !== 'confirm'" @click="install">
           <template v-if="running"><Icon name="auto" class="spin" />{{ t('common.working') }}</template>
-          <template v-else><Icon name="download" />{{ t(update ? 'install.update' : 'install.install') }}</template>
+          <template v-else><Icon name="shield" />{{ t('install.check') }}</template>
         </button>
       </div>
     </template>

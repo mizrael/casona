@@ -114,6 +114,20 @@ pub struct InstallerState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Download,
+    Scan,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Progress {
+    pub stage: Stage,
+    pub percent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum DatabaseState {
     Fresh,
     Stale,
@@ -386,10 +400,14 @@ impl Installer {
         Ok(c)
     }
 
-    pub async fn prepare(&self, update: bool, file: &[u8]) -> Result<Prepared, CallError> {
+    pub async fn prepare(&self, update: bool, id: &str, file: &[u8]) -> Result<Prepared, CallError> {
+        if !valid_id(id) {
+            return Err(CallError::Code("internal".into()));
+        }
         let op = if update { "upgrade" } else { "add" };
-        let p: Prepared = Self::typed(self.call("prepare", op, file, Duration::from_secs(660)).await?)?;
-        if !valid_receipt(&p.receipt) || !valid_id(&p.id) || !valid_digest(&p.digest) {
+        let arg = format!("{op}:{id}");
+        let p: Prepared = Self::typed(self.call("prepare", &arg, file, Duration::from_secs(660)).await?)?;
+        if !valid_receipt(&p.receipt) || p.id != id || !valid_digest(&p.digest) {
             return Err(CallError::Code("internal".into()));
         }
         Ok(p)
@@ -424,6 +442,22 @@ impl Installer {
 
     pub async fn remove(&self, id: &str) -> Result<(), CallError> {
         self.call("remove", id, &[], Duration::from_secs(300)).await.map(|_| ())
+    }
+
+    pub fn progress(&self, id: &str) -> Option<Progress> {
+        if !valid_id(id) {
+            return None;
+        }
+        let path = self.socket.parent()?.join("progress").join(format!("{id}.json"));
+        let mut text = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::fs::File::open(path).ok()?, 256),
+            &mut text,
+        )
+        .ok()?;
+        serde_json::from_slice::<Progress>(&text)
+            .ok()
+            .filter(|p| p.percent.is_none_or(|n| n <= 100))
     }
 
     pub async fn state(&self) -> Result<InstallerState, CallError> {
@@ -774,6 +808,33 @@ mod tests {
         for ip in ["192.0.2.10", "10.0.0.2", "2001:db8::1", "fd00::1"] {
             assert!(allowed(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn progress_is_read_strictly_from_the_installer_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("progress")).unwrap();
+        let installer = Installer::new(dir.path().join("sock"));
+        let write = |text: &str| std::fs::write(dir.path().join("progress/demo.json"), text).unwrap();
+        write(r#"{"stage":"download","percent":43}"#);
+        assert_eq!(
+            installer.progress("demo"),
+            Some(Progress {
+                stage: Stage::Download,
+                percent: Some(43)
+            })
+        );
+        write(r#"{"stage":"scan","percent":null}"#);
+        assert_eq!(installer.progress("demo").map(|p| p.stage), Some(Stage::Scan));
+        for bad in [
+            r#"{"stage":"download","percent":101}"#,
+            r#"{"stage":"x"}"#,
+            r#"{"stage":"scan","percent":null,"x":1}"#,
+        ] {
+            write(bad);
+            assert_eq!(installer.progress("demo"), None, "{bad}");
+        }
+        assert_eq!(installer.progress("../demo"), None);
     }
 
     #[test]

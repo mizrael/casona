@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api, type Schemas } from './api/client'
 import { t, type Key } from './i18n'
 
@@ -61,11 +61,52 @@ export async function loadInstaller(): Promise<void> {
   installed.value = data ? new Set(data.installed.map((i) => i.id)) : null
 }
 
-export async function pollFlow(flow: string, stop: () => boolean): Promise<FlowView | null> {
+const RUNNING: FlowView['status'][] = ['preparing', 'installing', 'removing']
+const ATTENTION: FlowView['status'][] = ['findings', 'failed', 'expired']
+
+export const running = (view: FlowView) => RUNNING.includes(view.status)
+
+export async function pollFlow(flow: string, stop: () => boolean, tick?: (view: FlowView) => void): Promise<FlowView | null> {
   for (;;) {
     const { data } = await api.GET('/plugins/install/{flow}', { params: { path: { flow } } })
     if (!data || stop()) return data ?? null
-    if (!['preparing', 'installing', 'removing'].includes(data.status)) return data
+    if (!running(data)) return data
+    tick?.(data)
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
+}
+
+export const jobs = ref<FlowView[]>([])
+export const visibleJobs = computed(() => jobs.value.filter((j) => j.kind !== 'uninstall' && (running(j) || ATTENTION.includes(j.status))))
+export const attention = computed(() => visibleJobs.value.filter((j) => ATTENTION.includes(j.status)).length)
+let timer: ReturnType<typeof setTimeout> | undefined
+
+export async function loadJobs(): Promise<void> {
+  clearTimeout(timer)
+  const { data } = await api.GET('/plugins/install')
+  jobs.value = data ?? []
+  if (jobs.value.some(running)) timer = setTimeout(() => void loadJobs(), 2000)
+}
+
+export function stopJobs(): void {
+  clearTimeout(timer)
+  jobs.value = []
+}
+
+export type Mark = 'wait' | 'run' | 'ok'
+export type StageKey = 'install.download' | 'install.scan' | 'install.start'
+
+export function stageKey(view: FlowView): StageKey {
+  if (view.status === 'installing') return 'install.start'
+  return view.status === 'preparing' && view.stage === 'scan' ? 'install.scan' : 'install.download'
+}
+
+export function stages(view: FlowView): { key: StageKey; mark: Mark; percent: number | null }[] {
+  const order: StageKey[] = ['install.download', 'install.scan', 'install.start']
+  const current = order.indexOf(stageKey(view))
+  return order.map((key, i) => ({
+    key,
+    mark: i < current ? 'ok' : i === current ? 'run' : 'wait',
+    percent: key === 'install.download' && i === current && view.status === 'preparing' ? (view.percent ?? null) : null,
+  }))
 }

@@ -15,19 +15,21 @@ use crate::auth::{Admin, random_secret};
 use crate::automations::model::{Condition, Step, Trigger};
 use crate::contract::LogLevel;
 use crate::error::{ApiError, ApiResult};
-use crate::installer::{self, CallError, Checked, Installer, InstallerState, Scan};
+use crate::installer::{self, CallError, Checked, Installer, InstallerState, Scan, Stage};
 use crate::logs::{CORE, Log};
 use crate::model::now_ms;
 
 const FLOW_TTL: Duration = Duration::from_secs(600);
+const KEEP: Duration = Duration::from_secs(24 * 3600);
 const MAX_FLOWS: usize = 8;
+const MAX_KEPT: usize = 32;
 const UPDATE_EVERY_MS: i64 = 24 * 3600 * 1000;
 const ONLINE_WAIT: Duration = Duration::from_secs(60);
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(installer_state))
-        .routes(routes!(start_install))
+        .routes(routes!(list_flows, start_install))
         .routes(routes!(get_flow, confirm, cancel))
         .routes(routes!(accept))
         .routes(routes!(check_update))
@@ -47,17 +49,37 @@ pub enum FlowKind {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum FlowStatus {
     Confirm,
-    Preparing,
+    Preparing { stage: Stage, percent: Option<u8> },
     Findings { scan: Scan },
     Installing,
     Removing,
     Done,
     Failed { code: String },
+    Expired,
+}
+
+impl FlowStatus {
+    fn preparing() -> Self {
+        FlowStatus::Preparing {
+            stage: Stage::Download,
+            percent: None,
+        }
+    }
+
+    fn running(&self) -> bool {
+        matches!(
+            self,
+            FlowStatus::Preparing { .. } | FlowStatus::Installing | FlowStatus::Removing
+        )
+    }
+
+    fn finished(&self) -> bool {
+        matches!(self, FlowStatus::Done | FlowStatus::Failed { .. } | FlowStatus::Expired)
+    }
 }
 
 pub struct Flow {
     user: i64,
-    credential: String,
     expires: Instant,
     view: FlowView,
     file: Vec<u8>,
@@ -137,15 +159,14 @@ fn code(error: CallError) -> String {
 fn store(installer: &Installer, admin: &Admin, view: FlowView, file: Vec<u8>) -> ApiResult<FlowView> {
     let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    flows.retain(|_, f| f.expires > now);
-    if flows.len() >= MAX_FLOWS {
+    sweep(&mut flows, now);
+    if flows.values().filter(|f| !f.view.status.finished()).count() >= MAX_FLOWS || flows.len() >= MAX_KEPT {
         return Err(ApiError::Unavailable("too many install flows".into()));
     }
     flows.insert(
         view.flow.clone(),
         Flow {
             user: admin.0.user.id,
-            credential: admin.0.credential_digest(),
             expires: now + FLOW_TTL,
             view: view.clone(),
             file,
@@ -162,16 +183,34 @@ fn with_flow<T>(
     f: impl FnOnce(&mut Flow) -> ApiResult<T>,
 ) -> ApiResult<T> {
     let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+    sweep(&mut flows, Instant::now());
     match flows.get_mut(flow) {
-        Some(f2)
-            if f2.user == admin.0.user.id
-                && f2.credential == admin.0.credential_digest()
-                && f2.expires > Instant::now() =>
-        {
-            f(f2)
-        }
+        Some(found) if found.user == admin.0.user.id => f(found),
         _ => Err(ApiError::NotFound),
     }
+}
+
+fn sweep(flows: &mut std::collections::HashMap<String, Flow>, now: Instant) {
+    flows.retain(|_, f| f.expires > now || !f.view.status.finished());
+    for f in flows.values_mut().filter(|f| f.expires <= now) {
+        f.view.status = match f.view.status {
+            FlowStatus::Confirm | FlowStatus::Findings { .. } => FlowStatus::Expired,
+            _ => FlowStatus::Failed { code: "timeout".into() },
+        };
+        f.receipt = None;
+        f.file = Vec::new();
+        f.expires = now + KEEP;
+    }
+}
+
+fn with_progress(installer: &Installer, mut view: FlowView) -> FlowView {
+    if let FlowStatus::Preparing { stage, percent } = &mut view.status
+        && let Some(progress) = installer.progress(&view.id)
+    {
+        *stage = progress.stage;
+        *percent = progress.percent;
+    }
+    view
 }
 
 fn busy_with(installer: &Installer, id: &str) -> bool {
@@ -180,21 +219,16 @@ fn busy_with(installer: &Installer, id: &str) -> bool {
     flows.values().any(|f| {
         f.expires > now
             && f.view.id == id
-            && matches!(
-                f.view.status,
-                FlowStatus::Preparing | FlowStatus::Installing | FlowStatus::Removing | FlowStatus::Findings { .. }
-            )
+            && (f.view.status.running() || matches!(f.view.status, FlowStatus::Findings { .. }))
     })
 }
 
 fn reuse(installer: &Installer, admin: &Admin, id: &str, digest: &str) -> Option<FlowView> {
     let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    let credential = admin.0.credential_digest();
     let flow = flows.values_mut().find(|f| {
         f.expires > now
             && f.user == admin.0.user.id
-            && f.credential == credential
             && f.view.kind == FlowKind::Update
             && f.view.id == id
             && f.view.digest.as_deref() == Some(digest)
@@ -207,9 +241,12 @@ fn reuse(installer: &Installer, admin: &Admin, id: &str, digest: &str) -> Option
 fn set_status(installer: &Installer, flow: &str, status: FlowStatus, receipt: Option<String>) {
     let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(f) = flows.get_mut(flow) {
+        f.expires = Instant::now() + if status.finished() { KEEP } else { FLOW_TTL };
+        if status.finished() {
+            f.file = Vec::new();
+        }
         f.view.status = status;
         f.receipt = receipt;
-        f.expires = Instant::now() + FLOW_TTL;
     }
 }
 
@@ -294,11 +331,31 @@ async fn start_install(
     )?))
 }
 
+#[utoipa::path(get, path = "/plugins/install", tag = "plugins",
+    responses((status = 200, body = Vec<FlowView>, description = "This admin's flows, newest first; finished ones stay a day")))]
+async fn list_flows(admin: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<FlowView>>> {
+    let installer = enabled(&state)?;
+    let mut views: Vec<(Instant, FlowView)> = {
+        let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+        sweep(&mut flows, Instant::now());
+        flows
+            .values()
+            .filter(|f| f.user == admin.0.user.id)
+            .map(|f| (f.expires, f.view.clone()))
+            .collect()
+    };
+    views.sort_by_key(|(expires, _)| std::cmp::Reverse(*expires));
+    Ok(Json(
+        views.into_iter().map(|(_, v)| with_progress(installer, v)).collect(),
+    ))
+}
+
 #[utoipa::path(get, path = "/plugins/install/{flow}", tag = "plugins",
     responses((status = 200, body = FlowView), (status = 404)))]
 async fn get_flow(admin: Admin, State(state): State<AppState>, Path(flow): Path<String>) -> ApiResult<Json<FlowView>> {
     let installer = enabled(&state)?;
-    with_flow(installer, &admin, &flow, |f| Ok(Json(f.view.clone())))
+    let view = with_flow(installer, &admin, &flow, |f| Ok(f.view.clone()))?;
+    Ok(Json(with_progress(installer, view)))
 }
 
 #[utoipa::path(post, path = "/plugins/install/{flow}", tag = "plugins", request_body = ConfirmRequest,
@@ -321,7 +378,7 @@ async fn confirm(
         if f.view.kind == FlowKind::Install && !(input.trust_site && input.trust_author) {
             return Err(ApiError::BadRequest("trust_required".into()));
         }
-        f.view.status = FlowStatus::Preparing;
+        f.view.status = FlowStatus::preparing();
         f.expires = Instant::now() + FLOW_TTL + Duration::from_secs(660);
         Ok((f.view.clone(), f.file.clone()))
     })?;
@@ -356,9 +413,11 @@ async fn accept(
 async fn cancel(admin: Admin, State(state): State<AppState>, Path(flow): Path<String>) -> ApiResult<StatusCode> {
     let installer = enabled(&state)?;
     let receipt = with_flow(installer, &admin, &flow, |f| match f.view.status {
-        FlowStatus::Confirm | FlowStatus::Findings { .. } | FlowStatus::Done | FlowStatus::Failed { .. } => {
-            Ok(f.receipt.take())
-        }
+        FlowStatus::Confirm
+        | FlowStatus::Findings { .. }
+        | FlowStatus::Done
+        | FlowStatus::Failed { .. }
+        | FlowStatus::Expired => Ok(f.receipt.take()),
         _ => Err(ApiError::Conflict("flow is running".into())),
     })?;
     installer.flows.lock().unwrap_or_else(|e| e.into_inner()).remove(&flow);
@@ -376,7 +435,7 @@ async fn prepare(state: AppState, view: FlowView, file: Vec<u8>, user: i64) {
         return;
     };
     let update = view.kind == FlowKind::Update;
-    let prepared = match installer.prepare(update, &file).await {
+    let prepared = match installer.prepare(update, &view.id, &file).await {
         Ok(p) if p.id == view.id && Some(&p.digest) == view.digest.as_ref() => p,
         Ok(p) => {
             let _ = installer.discard(&p.receipt).await;
@@ -731,4 +790,53 @@ async fn forget(state: &AppState, id: &str) -> anyhow::Result<()> {
         format!("Uninstalled {id}: {} connections, {devices} devices", removed.len()),
     ));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flow(status: FlowStatus, expires: Instant) -> Flow {
+        Flow {
+            user: 1,
+            expires,
+            view: FlowView {
+                flow: "f".into(),
+                id: "demo".into(),
+                kind: FlowKind::Install,
+                source: None,
+                author: None,
+                publisher: None,
+                image: None,
+                digest: None,
+                current_digest: None,
+                compose: None,
+                status,
+            },
+            file: b"file".to_vec(),
+            receipt: Some("r".into()),
+        }
+    }
+
+    #[test]
+    fn expired_waiting_flows_stay_a_day_as_expired_and_finished_ones_then_go() {
+        let now = Instant::now();
+        let past = now - Duration::from_secs(1);
+        let mut flows = std::collections::HashMap::from([
+            ("confirm".to_owned(), flow(FlowStatus::Confirm, past)),
+            ("stuck".to_owned(), flow(FlowStatus::Installing, past)),
+            ("old".to_owned(), flow(FlowStatus::Done, past)),
+            ("live".to_owned(), flow(FlowStatus::preparing(), now + FLOW_TTL)),
+        ]);
+        sweep(&mut flows, now);
+        assert!(!flows.contains_key("old"));
+        let expired = &flows["confirm"];
+        assert_eq!(expired.view.status, FlowStatus::Expired);
+        assert!(expired.receipt.is_none() && expired.file.is_empty() && expired.expires > now + FLOW_TTL);
+        assert_eq!(
+            flows["stuck"].view.status,
+            FlowStatus::Failed { code: "timeout".into() }
+        );
+        assert!(flows["live"].view.status.running());
+    }
 }

@@ -29,6 +29,32 @@ receipts=integrations/.receipts
 mkdir -p "$receipts"
 now=$(date +%s)
 built_ins=$(docker compose -f docker-compose.yml config --services)
+progress() {
+  [ -n "${CASONA_PROGRESS:-}" ] || return 0
+  jq -nc --arg stage "$1" --argjson percent "$2" '{$stage, $percent}' > "$CASONA_PROGRESS.tmp"
+  chmod 644 "$CASONA_PROGRESS.tmp"
+  mv -f "$CASONA_PROGRESS.tmp" "$CASONA_PROGRESS"
+}
+pull() {
+  if [ -z "${CASONA_PROGRESS:-}" ]; then
+    docker pull -q "$image" >/dev/null 2>&1
+    return
+  fi
+  progress download 0
+  { docker pull "$image" 2>/dev/null || : > "$tmp/pull-failed"; } | {
+    total=0 got=0
+    while IFS= read -r line; do
+      case "$line" in
+        *": Pulling fs layer") total=$((total + 1)) ;;
+        *": Download complete"|*": Already exists") got=$((got + 1)) ;;
+        *) continue ;;
+      esac
+      [ "$got" -le "$total" ] || got=$total
+      [ "$total" -eq 0 ] || progress download $((got * 100 / total))
+    done
+  }
+  [ ! -e "$tmp/pull-failed" ]
+}
 hash_of() { openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1; }
 compose() { docker compose -f docker-compose.yml -f "$tmp/compose.yml" --profile "$id" "$@"; }
 drop() {
@@ -69,10 +95,11 @@ case "$action" in
     hash=$(hash_of "$file")
     pulled=false
     if ! docker image inspect "$image" >/dev/null 2>&1; then
-      docker pull -q "$image" >/dev/null 2>&1 || fail pull_failed
+      pull || fail pull_failed
       pulled=true
     fi
     image_id=$(docker image inspect --format '{{.Id}}' "$image")
+    progress scan null
     scan=$(./integration-scan.sh "$image_id")
     receipt=$(openssl rand -hex 16)
     jq -n --arg op "$op" --arg id "$id" --arg hash "$hash" --arg image "$image" \

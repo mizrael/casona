@@ -3,7 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { afterEach, describe, expect, it } from 'vitest'
 import TrustRow from './components/TrustRow.vue'
 import { setLang, t } from './i18n'
-import { ageDays, installError, shortDigest, sourceHost } from './installer'
+import { ageDays, installError, shortDigest, sourceHost, stages, type FlowView } from './installer'
 
 describe('installer helpers', () => {
   it('shows only the host of the effective source', () => {
@@ -45,5 +45,15 @@ describe('trust rows', () => {
     setLang('it')
     expect(await text('install.trustSite', 'httpbin.org')).toBe('Mi fido di questo sito: httpbin.org')
     expect(await text('install.trustAuthor', 'mizrael')).toBe('Mi fido di questo autore: mizrael')
+  })
+})
+
+describe('stages', () => {
+  const at = (status: Partial<FlowView>) => stages({ flow: 'f', id: 'demo', kind: 'install', ...status } as FlowView).map((s) => [s.mark, s.percent])
+
+  it('marks finished, running and waiting stages and shows the download percentage only while downloading', () => {
+    expect(at({ status: 'preparing', stage: 'download', percent: 43 })).toEqual([['run', 43], ['wait', null], ['wait', null]])
+    expect(at({ status: 'preparing', stage: 'scan', percent: null })).toEqual([['ok', null], ['run', null], ['wait', null]])
+    expect(at({ status: 'installing' })).toEqual([['ok', null], ['ok', null], ['run', null]])
   })
 })

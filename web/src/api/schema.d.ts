@@ -603,7 +603,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["list_flows"];
         put?: never;
         post: operations["start_install"];
         delete?: never;
@@ -1127,6 +1127,9 @@ export interface components {
             /** @enum {string} */
             status: "confirm";
         } | {
+            /** Format: int32 */
+            percent?: number | null;
+            stage: components["schemas"]["Stage"];
             /** @enum {string} */
             status: "preparing";
         } | {
@@ -1146,6 +1149,9 @@ export interface components {
             code: string;
             /** @enum {string} */
             status: "failed";
+        } | {
+            /** @enum {string} */
+            status: "expired";
         };
         FlowView: components["schemas"]["FlowStatus"] & {
             author?: string | null;
@@ -1468,6 +1474,8 @@ export interface components {
             /** Format: int64 */
             room?: number | null;
         };
+        /** @enum {string} */
+        Stage: "download" | "scan";
         StartSetup: {
             address?: string | null;
             data: Record<string, unknown>;
@@ -3085,6 +3093,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginInfo"][];
+                };
+            };
+        };
+    };
+    list_flows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This admin's flows, newest first; finished ones stay a day */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"][];
                 };
             };
         };

@@ -103,7 +103,8 @@ expect remove ../etc '' '{"ok":false,"code":"not_installed"}'
 expect remove other '' '{"ok":false,"code":"not_installed"}'
 expect launch - '' '{"ok":false,"code":"internal"}'
 expect add 0123456789abcdef0123456789abcdef ok '{"ok":false,"code":"not_prepared"}'
-expect prepare add ok '{"ok":true,"receipt":"0123456789abcdef0123456789abcdef","id":"demo","digest":"sha256:1","scan":"{\"v\":1}"}'
+expect prepare add:other ok '{"ok":false,"code":"internal"}'
+expect prepare add:demo ok '{"ok":true,"receipt":"0123456789abcdef0123456789abcdef","id":"demo","digest":"sha256:1","scan":"{\"v\":1}"}'
 expect state - '' '{"ok":true,"installed":[{"id":"demo","digest":"sha256:'"$(printf 'a%.0s' {1..64})"'"}],"scanner":""}'
 [ "$(printf 'check - 70000\n' | CASONA_DIR=$tmp/dir INSTALLER_RUN=$tmp/run sh images/installer/handler.sh)" = '{"ok":false,"code":"invalid_file"}' ] ||
   fail "oversized body accepted"

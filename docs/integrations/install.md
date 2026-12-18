@@ -8,9 +8,11 @@ Only install integrations you trust. Each one runs with CPU and memory limits bu
 
 1. Open **Integrations** and tap **+**.
 2. Paste the link to the integration's Compose file and tap **Next**.
-3. Check the website and image, tap the website to see the full link, and tap **Compose file** to see exactly what Casona will run. Turn on **I trust this website** and **I trust this author** (the image's owner), then tap **Install**.
-4. Casona downloads the image and scans it for known vulnerabilities. If it finds any, or can't scan, it shows the list or the database date: tap **Install anyway** or **Cancel**. Each vulnerability links to its advisory.
+3. Check the website and image, tap the website to see the full link, and tap **Compose file** to see exactly what Casona will run. Turn on **I trust this website** and **I trust this author** (the image's owner), then tap **Check**.
+4. Casona downloads the image, scans it for known vulnerabilities and starts it, showing each stage. You can leave the page: a card on **Integrations** shows the stage, and the **Integrations** tab gets a badge when there is something to review. If the scan finds anything, or can't scan, it shows the list or the database date: tap **Install anyway** or **Cancel**. Each vulnerability links to its advisory. A clean scan installs without asking.
 5. The integration's page opens. Add connections from there.
+
+A check waits 10 minutes for your answer, even if you close the browser. After that it shows as expired for a day; tap **Check again** to start over.
 
 When the author publishes a new version at the same link, an **Update** button appears on the integration's page (checked at most once a day). Updates are scanned too.
 

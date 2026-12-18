@@ -17,7 +17,7 @@ receipt_pattern='[a-f0-9]{32}'
 matches() { printf '%s\n' "$1" | grep -Eqx "$2"; }
 case "$op:$arg" in
   check:-|state:-) ;;
-  prepare:add|prepare:upgrade) ;;
+  prepare:add:*|prepare:upgrade:*) matches "${arg#*:}" "$id_pattern" || fail internal ;;
   add:*|upgrade:*|discard:*) matches "$arg" "$receipt_pattern" || fail not_prepared ;;
   rollback:*|remove:*) matches "$arg" "$id_pattern" || fail not_installed ;;
   *) fail internal ;;
@@ -93,13 +93,18 @@ case "$op" in
     ;;
   prepare)
     lock
-    if [ "$arg" = add ]; then
+    if [ "${arg%%:*}" = add ]; then
       count=$(find integrations -maxdepth 1 -name '[a-z0-9_]*.yml' 2> /dev/null | wc -l)
       [ "$count" -lt 32 ] || fail limit
     fi
+    mkdir -p "$run/progress" && chmod 755 "$run/progress"
+    progress=$run/progress/${arg#*:}.json
+    trap 'rm -rf "$tmp" "$progress" "$progress.tmp"' EXIT
+    echo '{"stage":"download","percent":0}' > "$progress" && chmod 644 "$progress"
     fresh_database
-    timeout 660 ./installer-ops.sh prepare "$arg" "$file" > "$tmp/out" 2> "$tmp/err" || fail "$(code)"
-    r=$(jq -ce 'select((.receipt | type == "string") and (.scan | type == "string"))
+    CASONA_PROGRESS=$progress timeout 660 ./installer-ops.sh prepare "${arg%%:*}" "$file" > "$tmp/out" 2> "$tmp/err" ||
+      fail "$(code)"
+    r=$(jq -ce --arg id "${arg#*:}" 'select((.receipt | type == "string") and (.scan | type == "string") and .id == $id)
       | {receipt, id, digest, scan: (.scan | .[:8192])}' "$tmp/out" 2> /dev/null) || fail internal
     ok "$r"
     ;;

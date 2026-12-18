@@ -1435,6 +1435,27 @@
       }
     },
     "/plugins/install": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "list_flows",
+        "responses": {
+          "200": {
+            "description": "This admin's flows, newest first; finished ones stay a day",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FlowView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "plugins"
@@ -3193,9 +3214,21 @@
           {
             "type": "object",
             "required": [
+              "stage",
               "status"
             ],
             "properties": {
+              "percent": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "stage": {
+                "$ref": "#/components/schemas/Stage"
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -3278,6 +3311,20 @@
                 "type": "string",
                 "enum": [
                   "failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "expired"
                 ]
               }
             }
@@ -4670,6 +4717,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "Stage": {
+        "type": "string",
+        "enum": [
+          "download",
+          "scan"
+        ]
       },
       "StartSetup": {
         "type": "object",
