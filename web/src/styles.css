@@ -576,3 +576,19 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
   nav.tabs a.inbox-tab { flex: 0 0 48px; justify-content: center; }
   nav.tabs a.inbox-tab .tab-label { display: none; }
 }
+.report h2 .pill { margin-left: auto; }
+.report h2 .i.ok { color: var(--ok); }
+.report h2 .i.warning { color: #7a4d00; }
+.report h2 .i.error { color: #a3251a; }
+.card.report + .card.report { margin-top: 12px; }
+.counts div { position: relative; }
+.counts .miss { position: absolute; top: 6px; right: 6px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 99px; background: #a3251a; color: #fff; font-size: 13px; font-weight: 800; display: grid; place-items: center; }
+@media (min-width: 600px) { .counts { grid-template-columns: repeat(4, 1fr); } }
+.issues { list-style: none; margin: 0; padding: 0; }
+.issues .row { min-height: 56px; padding: 6px 0; }
+.issues .name { overflow-wrap: anywhere; }
+.mono-key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
+.pill.warn { background: #fbeccc; color: #7a4d00; }
+.pill.err { background: #f6d9d5; color: #a3251a; }
+.chips { display: flex; gap: 8px; margin-top: 12px; }
+.report-more { text-align: right; margin: 12px 0 0; }

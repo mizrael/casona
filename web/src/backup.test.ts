@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { base64, exportName, fileName, size, strength, word } from './backup'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { Schemas } from './api/client'
+import { TILES, base64, errorsIn, exportName, fileName, issueView, size, strength, word } from './backup'
+import { setLang } from './i18n'
 
 describe('strength', () => {
   it('matches the server minimum, then grows with length', () => {
@@ -34,5 +36,35 @@ describe('formatting', () => {
     const bytes = new Uint8Array(70000).map((_, i) => i % 256)
     const encoded = await base64(new Blob([bytes]))
     expect(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))).toEqual(bytes)
+  })
+})
+
+describe('import report', () => {
+  afterEach(() => setLang('en'))
+  const counts = { users: 1, tokens: 0, rooms: 2, dashboards: 1, automations: 0, connections: 0, settings: 3 }
+  const issues: Schemas['BackupIssue'][] = [
+    { level: 'warning', section: 'file', reason: 'newer', name: null },
+    { level: 'warning', section: 'devices', reason: 'unknown_fields', name: 'always_on, snapshot_minutes' },
+    { level: 'error', section: 'rooms', reason: 'invalid', name: null },
+    { level: 'error', section: 'devices', reason: 'duplicate', name: 'Lamp' },
+    { level: 'warning', section: 'settings', reason: 'home_auto', name: null },
+  ]
+  const file = { created: 0, version: '0.1.4', format: 9, supported: 7, counts, issues, more: 0 }
+
+  it('names each issue with icons and short text', () => {
+    expect(issues.map((i) => issueView(i, file))).toEqual([
+      { icon: 'file', title: 'Newer backup', detail: 'v0.1.4 · format 9 · this reads up to 7', mono: false },
+      { icon: 'devices', title: 'always_on, snapshot_minutes', detail: 'Fields skipped', mono: true },
+      { icon: 'house', title: 'rooms', detail: 'Skipped · not valid', mono: false },
+      { icon: 'devices', title: 'Lamp', detail: 'Skipped · duplicate', mono: false },
+      { icon: 'sliders', title: 'Home', detail: 'Home → Auto', mono: false },
+    ])
+    setLang('it')
+    expect(issueView(issues[0], file).detail).toBe('v0.1.4 · formato 9 · questa legge fino al 7')
+  })
+
+  it('counts errors on the tile that holds their section', () => {
+    const missing = Object.fromEntries(TILES.map((tile) => [tile.count, errorsIn(issues, tile.sections)]))
+    expect(missing).toEqual({ users: 0, rooms: 1, dashboards: 0, automations: 0, connections: 0, tokens: 0, settings: 1 })
   })
 })

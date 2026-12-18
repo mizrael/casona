@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use aes_gcm::Aes256Gcm;
@@ -7,8 +7,10 @@ use argon2::password_hash::phc::PasswordHash;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
 
@@ -40,26 +42,126 @@ pub const MIN_PASSPHRASE: usize = 16;
 const MIN_DISTINCT: usize = 6;
 const MAX_PASSPHRASE: usize = 1024;
 pub const MAX_DISABLED_PLUGINS: usize = 64;
+const MAX_ISSUES: usize = 100;
+const MAX_ISSUE_NAME: usize = 64;
+const MAX_UNKNOWN_FIELDS: usize = 8;
+const SECTIONS: [&str; 10] = [
+    "users",
+    "rooms",
+    "devices",
+    "dashboards",
+    "automations",
+    "entries",
+    "address",
+    "assistant",
+    "disabled_plugins",
+    "home",
+];
 
 #[derive(Debug, PartialEq)]
 pub enum OpenError {
     Passphrase,
     Newer(String),
     Damaged,
+    NoAdmin,
 }
 
 impl OpenError {
     pub fn message(&self) -> String {
         match self {
             OpenError::Passphrase => "Wrong passphrase".into(),
-            OpenError::Newer(made_by) => format!("Made by Casona v{made_by} · this is v{CORE_VERSION}"),
+            OpenError::Newer(made_by) => {
+                format!("Made by a newer Casona (v{made_by}) · update this one (v{CORE_VERSION})")
+            }
             OpenError::Damaged => "File damaged or not a Casona backup".into(),
+            OpenError::NoAdmin => "No valid admin in this backup".into(),
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = BackupLevel)]
+pub enum Level {
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = BackupSection)]
+pub enum Section {
+    File,
+    Users,
+    Tokens,
+    Rooms,
+    Devices,
+    Dashboards,
+    Automations,
+    Connections,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = BackupReason)]
+pub enum Reason {
+    Newer,
+    UnknownSection,
+    UnknownFields,
+    Missing,
+    Invalid,
+    Duplicate,
+    TooMany,
+    RoomCleared,
+    WidgetsDropped,
+    HomeAuto,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+#[schema(as = BackupIssue)]
+pub struct Issue {
+    pub level: Level,
+    pub section: Section,
+    pub reason: Reason,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Report {
+    pub issues: Vec<Issue>,
+    pub more: usize,
+}
+
+fn display(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).take(MAX_ISSUE_NAME).collect()
+}
+
+impl Report {
+    pub fn add(&mut self, level: Level, section: Section, reason: Reason, name: Option<&str>) {
+        if self.issues.len() >= MAX_ISSUES {
+            self.more += 1;
+            return;
+        }
+        self.issues.push(Issue {
+            level,
+            section,
+            reason,
+            name: name.map(display),
+        });
+    }
+
+    pub fn warn(&mut self, section: Section, reason: Reason, name: Option<&str>) {
+        self.add(Level::Warning, section, reason, name);
+    }
+
+    pub fn error(&mut self, section: Section, reason: Reason, name: Option<&str>) {
+        self.add(Level::Error, section, reason, name);
+    }
+}
+
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Header {
     format: u32,
     casona: String,
@@ -69,7 +171,6 @@ struct Header {
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 struct Kdf {
     alg: String,
     m: u32,
@@ -79,7 +180,6 @@ struct Kdf {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Payload {
     pub users: Vec<User>,
     pub rooms: Vec<Room>,
@@ -89,6 +189,8 @@ pub struct Payload {
     pub entries: Vec<StoredEntry>,
     #[serde(default)]
     pub address: Option<crate::address::Saved>,
+    #[serde(skip)]
+    pub keep_address: bool,
     #[serde(default)]
     pub assistant: crate::assistant::Recognition,
     #[serde(default)]
@@ -98,7 +200,6 @@ pub struct Payload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Home {
     pub dashboard: Option<i64>,
 }
@@ -106,7 +207,6 @@ pub struct Home {
 const OLD_HOME: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct User {
     pub name: String,
     pub password_hash: String,
@@ -114,11 +214,11 @@ pub struct User {
     pub created_at: i64,
     #[serde(default)]
     pub lang: Option<Lang>,
+    #[serde(default, skip_deserializing)]
     pub tokens: Vec<Token>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Token {
     pub name: String,
     pub hash: String,
@@ -126,7 +226,6 @@ pub struct Token {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Room {
     pub id: i64,
     pub name: String,
@@ -135,7 +234,6 @@ pub struct Room {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceLabel {
     pub id: String,
     pub name: Option<String>,
@@ -155,15 +253,14 @@ fn on() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Dashboard {
     pub id: i64,
     pub name: String,
+    #[serde(default, skip_deserializing)]
     pub widgets: Vec<Widget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Widget {
     #[serde(rename = "type")]
     pub kind: WidgetType,
@@ -172,14 +269,12 @@ pub struct Widget {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StoredAutomation {
     pub id: String,
     pub body: AutomationBody,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StoredEntry {
     pub id: String,
     pub plugin: String,
@@ -191,8 +286,10 @@ pub struct StoredEntry {
 pub struct Opened {
     pub created: i64,
     pub version: String,
+    pub format: u32,
     pub payload: Payload,
     pub automations: Vec<(String, AutomationBody, Arc<Automation>)>,
+    pub report: Report,
 }
 
 pub fn valid_passphrase(passphrase: &str) -> bool {
@@ -265,17 +362,24 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
     let (aad, cipher) = body.split_at(prefix + len);
     let raw: Value = serde_json::from_slice(&aad[prefix..]).map_err(|_| OpenError::Damaged)?;
     let format = raw.get("format").and_then(Value::as_u64).ok_or(OpenError::Damaged)?;
-    if format > FORMAT as u64 {
+    let newer = || {
         let made_by = raw.get("casona").and_then(Value::as_str).filter(|v| safe_version(v));
-        return Err(made_by.map_or(OpenError::Damaged, |v| OpenError::Newer(v.into())));
-    }
-    let header: Header = serde_json::from_value(raw).map_err(|_| OpenError::Damaged)?;
-    if !(1..=FORMAT).contains(&header.format)
-        || !safe_version(&header.casona)
-        || header.kdf.alg != "argon2id"
-        || (header.kdf.m, header.kdf.t, header.kdf.p) != (KDF_M, KDF_T, KDF_P)
-    {
+        made_by.map_or(OpenError::Damaged, |v| OpenError::Newer(v.into()))
+    };
+    let header: Header = match serde_json::from_value(raw.clone()) {
+        Ok(header) => header,
+        Err(_) if format > FORMAT as u64 => return Err(newer()),
+        Err(_) => return Err(OpenError::Damaged),
+    };
+    if header.format == 0 || !safe_version(&header.casona) {
         return Err(OpenError::Damaged);
+    }
+    if header.kdf.alg != "argon2id" || (header.kdf.m, header.kdf.t, header.kdf.p) != (KDF_M, KDF_T, KDF_P) {
+        return Err(if header.format > FORMAT {
+            newer()
+        } else {
+            OpenError::Damaged
+        });
     }
     let salt = STANDARD.decode(&header.kdf.salt).map_err(|_| OpenError::Damaged)?;
     let nonce: [u8; 12] = STANDARD
@@ -290,23 +394,21 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
         .map_err(|_| OpenError::Damaged)?
         .decrypt(&Nonce::<Aes256Gcm>::from(nonce), AeadPayload { msg: cipher, aad })
         .map_err(|_| OpenError::Passphrase)?;
-    let mut payload: Payload = serde_json::from_slice(&plain).map_err(|_| OpenError::Damaged)?;
-    if header.format >= 7 && payload.disabled_plugins.is_none() {
+    let Ok(sections) = serde_json::from_slice::<Fields>(&plain) else {
         return Err(OpenError::Damaged);
+    };
+    let mut report = Report::default();
+    if header.format > FORMAT {
+        report.warn(Section::File, Reason::Newer, None);
     }
-    if header.format >= 9 {
-        if payload.home.is_none() {
-            return Err(OpenError::Damaged);
-        }
-    } else if payload.home.is_some() || !payload.upgrade_home() {
-        return Err(OpenError::Damaged);
-    }
-    let automations = payload.validate().ok_or(OpenError::Damaged)?;
+    let (payload, automations) = Payload::salvage(sections, header.format, &mut report)?;
     Ok(Opened {
         created: header.created,
         version: header.casona,
+        format: header.format,
         payload,
         automations,
+        report,
     })
 }
 
@@ -334,9 +436,369 @@ fn usable_hash(hash: &str) -> bool {
         && params.p_cost() <= 4
 }
 
-fn unique<T: Eq + std::hash::Hash>(items: impl IntoIterator<Item = T>) -> bool {
-    let mut seen = HashSet::new();
-    items.into_iter().all(|i| seen.insert(i))
+type Compiled = Vec<(String, AutomationBody, Arc<Automation>)>;
+type Fields<'a> = BTreeMap<String, &'a RawValue>;
+
+fn text(raw: Option<&RawValue>) -> Option<String> {
+    serde_json::from_str::<String>(raw?.get())
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(|v| display(&v))
+}
+
+fn label(fields: &Fields, key: &str) -> Option<String> {
+    text(fields.get(key).copied())
+}
+
+fn list<'a>(sections: &mut Fields<'a>, key: &str, section: Section, report: &mut Report) -> Vec<&'a RawValue> {
+    let Some(raw) = sections.remove(key) else {
+        report.warn(section, Reason::Missing, Some(key));
+        return Vec::new();
+    };
+    serde_json::from_str(raw.get()).unwrap_or_else(|_| {
+        report.error(section, Reason::Invalid, Some(key));
+        Vec::new()
+    })
+}
+
+#[derive(Default)]
+struct Rows {
+    known: Option<HashSet<String>>,
+    unknown: BTreeSet<String>,
+}
+
+impl Rows {
+    fn parse<'a, T: DeserializeOwned + Serialize>(&mut self, item: &'a RawValue) -> (Option<T>, Fields<'a>) {
+        let Ok(fields) = serde_json::from_str::<Fields<'a>>(item.get()) else {
+            return (None, Fields::new());
+        };
+        let Ok(row) = serde_json::from_str::<T>(item.get()) else {
+            return (None, fields);
+        };
+        if self.known.is_none()
+            && let Ok(Value::Object(out)) = serde_json::to_value(&row)
+        {
+            self.known = Some(out.into_iter().map(|(k, _)| k).collect());
+        }
+        if let Some(known) = &self.known {
+            for key in fields.keys().filter(|k| !known.contains(*k)) {
+                if self.unknown.len() < MAX_UNKNOWN_FIELDS {
+                    self.unknown.insert(display(key));
+                }
+            }
+        }
+        (Some(row), fields)
+    }
+
+    fn finish(self, section: Section, report: &mut Report) {
+        if !self.unknown.is_empty() {
+            let names = self.unknown.into_iter().collect::<Vec<_>>().join(", ");
+            report.warn(section, Reason::UnknownFields, Some(&names));
+        }
+    }
+}
+
+fn nested<'a>(fields: &Fields<'a>, key: &str) -> Option<Vec<&'a RawValue>> {
+    match fields.get(key) {
+        None => Some(Vec::new()),
+        Some(raw) => serde_json::from_str(raw.get()).ok(),
+    }
+}
+
+fn salvage_users(items: Vec<&RawValue>, report: &mut Report) -> Vec<User> {
+    let (mut rows, mut token_rows) = (Rows::default(), Rows::default());
+    let (mut names, mut hashes) = (HashSet::new(), HashSet::new());
+    let mut users = Vec::new();
+    for item in items {
+        let (user, fields) = rows.parse::<User>(item);
+        let Some(mut user) =
+            user.filter(|u| !u.name.is_empty() && u.name.len() <= MAX_NAME && usable_hash(&u.password_hash))
+        else {
+            report.error(Section::Users, Reason::Invalid, label(&fields, "name").as_deref());
+            continue;
+        };
+        if !names.insert(user.name.clone()) {
+            report.error(Section::Users, Reason::Duplicate, Some(&user.name));
+            continue;
+        }
+        let Some(tokens) = nested(&fields, "tokens") else {
+            report.error(Section::Tokens, Reason::Invalid, Some(&user.name));
+            users.push(user);
+            continue;
+        };
+        for item in tokens {
+            let (token, fields) = token_rows.parse::<Token>(item);
+            let Some(token) = token.filter(|t| name(&t.name, MAX_NAME) && lower_hex(&t.hash, 64)) else {
+                report.error(Section::Tokens, Reason::Invalid, label(&fields, "name").as_deref());
+                continue;
+            };
+            if !hashes.insert(token.hash.clone()) {
+                report.error(Section::Tokens, Reason::Duplicate, Some(&token.name));
+                continue;
+            }
+            user.tokens.push(token);
+        }
+        users.push(user);
+    }
+    rows.finish(Section::Users, report);
+    token_rows.finish(Section::Tokens, report);
+    users
+}
+
+fn salvage_rooms(items: Vec<&RawValue>, report: &mut Report) -> Vec<Room> {
+    let mut rows = Rows::default();
+    let (mut ids, mut names) = (HashSet::new(), HashSet::new());
+    let mut rooms = Vec::new();
+    for item in items {
+        let (room, fields) = rows.parse::<Room>(item);
+        let Some(room) = room.filter(|r| name(&r.name, MAX_NAME)) else {
+            report.error(Section::Rooms, Reason::Invalid, label(&fields, "name").as_deref());
+            continue;
+        };
+        let lower = room.name.to_ascii_lowercase();
+        if ids.contains(&room.id) || names.contains(&lower) {
+            report.error(Section::Rooms, Reason::Duplicate, Some(&room.name));
+            continue;
+        }
+        ids.insert(room.id);
+        names.insert(lower);
+        rooms.push(room);
+    }
+    rows.finish(Section::Rooms, report);
+    rooms
+}
+
+fn salvage_devices(items: Vec<&RawValue>, rooms: &[Room], report: &mut Report) -> Vec<DeviceLabel> {
+    let rooms: HashSet<i64> = rooms.iter().map(|r| r.id).collect();
+    let mut rows = Rows::default();
+    let mut ids = HashSet::new();
+    let mut devices = Vec::new();
+    for item in items {
+        let (device, fields) = rows.parse::<DeviceLabel>(item);
+        let tag = label(&fields, "name").or_else(|| label(&fields, "id"));
+        let Some(mut device) = device.filter(|d| {
+            lower_hex(&d.id, 16)
+                && d.name.as_deref().is_none_or(|n| name(n, MAX_NAME))
+                && d.snapshot_minutes
+                    .is_none_or(|m| crate::model::SNAPSHOT_MINUTES.contains(&m))
+        }) else {
+            report.error(Section::Devices, Reason::Invalid, tag.as_deref());
+            continue;
+        };
+        if !ids.insert(device.id.clone()) {
+            report.error(Section::Devices, Reason::Duplicate, tag.as_deref());
+            continue;
+        }
+        if device.room.is_some_and(|id| !rooms.contains(&id)) {
+            device.room = None;
+            report.warn(Section::Devices, Reason::RoomCleared, tag.as_deref());
+        }
+        devices.push(device);
+    }
+    rows.finish(Section::Devices, report);
+    devices
+}
+
+fn salvage_dashboards(items: Vec<&RawValue>, report: &mut Report) -> Vec<Dashboard> {
+    let (mut rows, mut widget_rows) = (Rows::default(), Rows::default());
+    let mut ids = HashSet::new();
+    let mut dashboards = Vec::new();
+    for item in items {
+        let (dashboard, fields) = rows.parse::<Dashboard>(item);
+        let Some(mut dashboard) = dashboard.filter(|d| name(&d.name, MAX_DASHBOARD_NAME)) else {
+            report.error(Section::Dashboards, Reason::Invalid, label(&fields, "name").as_deref());
+            continue;
+        };
+        if ids.contains(&dashboard.id) {
+            report.error(Section::Dashboards, Reason::Duplicate, Some(&dashboard.name));
+            continue;
+        }
+        if dashboards.len() >= MAX_DASHBOARDS as usize {
+            report.error(Section::Dashboards, Reason::TooMany, Some(&dashboard.name));
+            continue;
+        }
+        ids.insert(dashboard.id);
+        let widgets = nested(&fields, "widgets");
+        let mut dropped = widgets.is_none();
+        for item in widgets.unwrap_or_default() {
+            let widget = widget_rows.parse::<Widget>(item).0.filter(|w| {
+                check_shape(w.kind, &w.sources).is_ok() && w.title.as_deref().is_none_or(|t| name(t, MAX_TITLE))
+            });
+            match widget {
+                Some(widget) if dashboard.widgets.len() < MAX_WIDGETS as usize => dashboard.widgets.push(widget),
+                _ => dropped = true,
+            }
+        }
+        if dropped {
+            report.warn(Section::Dashboards, Reason::WidgetsDropped, Some(&dashboard.name));
+        }
+        dashboards.push(dashboard);
+    }
+    rows.finish(Section::Dashboards, report);
+    widget_rows.finish(Section::Dashboards, report);
+    dashboards
+}
+
+fn salvage_home(raw: Option<&RawValue>, format: u32, dashboards: &mut Vec<Dashboard>, report: &mut Report) -> Home {
+    const AUTO: Home = Home { dashboard: None };
+    let wanted = match raw {
+        Some(raw) => match serde_json::from_str::<Home>(raw.get()) {
+            Ok(home) => home.dashboard,
+            Err(_) => {
+                report.error(Section::Settings, Reason::Invalid, Some("home"));
+                return AUTO;
+            }
+        },
+        None if format >= 9 => {
+            report.warn(Section::Settings, Reason::Missing, Some("home"));
+            return AUTO;
+        }
+        None => match dashboards.iter().position(|d| d.id == OLD_HOME) {
+            Some(at) if dashboards[at].widgets.is_empty() => {
+                dashboards.remove(at);
+                None
+            }
+            Some(_) => Some(OLD_HOME),
+            None => {
+                report.warn(Section::Settings, Reason::HomeAuto, None);
+                return AUTO;
+            }
+        },
+    };
+    if wanted.is_some_and(|id| !dashboards.iter().any(|d| d.id == id)) {
+        report.warn(Section::Settings, Reason::HomeAuto, None);
+        return AUTO;
+    }
+    Home { dashboard: wanted }
+}
+
+fn salvage_automations(items: Vec<&RawValue>, report: &mut Report) -> (Vec<StoredAutomation>, Compiled) {
+    let mut rows = Rows::default();
+    let mut ids = HashSet::new();
+    let (mut stored, mut compiled) = (Vec::new(), Vec::new());
+    for item in items {
+        let (automation, fields) = rows.parse::<StoredAutomation>(item);
+        let tag = label(&fields, "id");
+        let Some(automation) = automation else {
+            report.error(Section::Automations, Reason::Invalid, tag.as_deref());
+            continue;
+        };
+        if ids.contains(&automation.id) {
+            report.error(Section::Automations, Reason::Duplicate, tag.as_deref());
+            continue;
+        }
+        if stored.len() >= MAX_AUTOMATIONS {
+            report.error(Section::Automations, Reason::TooMany, tag.as_deref());
+            continue;
+        }
+        let Ok(automation_compiled) = automation.body.compile(&automation.id) else {
+            report.error(Section::Automations, Reason::Invalid, tag.as_deref());
+            continue;
+        };
+        ids.insert(automation.id.clone());
+        compiled.push((
+            automation.id.clone(),
+            automation.body.clone(),
+            Arc::new(automation_compiled),
+        ));
+        stored.push(automation);
+    }
+    rows.finish(Section::Automations, report);
+    (stored, compiled)
+}
+
+fn salvage_entries(items: Vec<&RawValue>, report: &mut Report) -> Vec<StoredEntry> {
+    let mut rows = Rows::default();
+    let mut ids = HashSet::new();
+    let mut entries = Vec::new();
+    for item in items {
+        let (entry, fields) = rows.parse::<StoredEntry>(item);
+        let tag = label(&fields, "title").or_else(|| label(&fields, "plugin"));
+        let Some(entry) = entry.filter(|e| {
+            lower_hex(&e.id, 32)
+                && valid_plugin_id(&e.plugin)
+                && e.title.len() <= MAX_ENTRY_TITLE
+                && e.data.is_object()
+                && serde_json::to_vec(&e.data).is_ok_and(|d| d.len() <= MAX_ENTRY_DATA)
+        }) else {
+            report.error(Section::Connections, Reason::Invalid, tag.as_deref());
+            continue;
+        };
+        if !ids.insert(entry.id.clone()) {
+            report.error(Section::Connections, Reason::Duplicate, tag.as_deref());
+            continue;
+        }
+        entries.push(entry);
+    }
+    rows.finish(Section::Connections, report);
+    entries
+}
+
+fn salvage_address(raw: Option<&RawValue>, format: u32, report: &mut Report) -> Option<Option<crate::address::Saved>> {
+    let Some(raw) = raw else {
+        if format < 2 {
+            return Some(None);
+        }
+        report.warn(Section::Settings, Reason::Missing, Some("address"));
+        return None;
+    };
+    match serde_json::from_str::<Option<crate::address::Saved>>(raw.get()) {
+        Ok(address) if address.as_ref().is_none_or(crate::address::Saved::valid) => Some(address),
+        _ => {
+            report.error(Section::Settings, Reason::Invalid, Some("address"));
+            None
+        }
+    }
+}
+
+fn salvage_assistant(raw: Option<&RawValue>, format: u32, report: &mut Report) -> crate::assistant::Recognition {
+    let Some(raw) = raw else {
+        if format >= 4 {
+            report.warn(Section::Settings, Reason::Missing, Some("assistant"));
+        }
+        return Default::default();
+    };
+    match serde_json::from_str::<crate::assistant::Recognition>(raw.get()) {
+        Ok(recognition) if recognition.valid() => recognition,
+        _ => {
+            report.error(Section::Settings, Reason::Invalid, Some("assistant"));
+            Default::default()
+        }
+    }
+}
+
+fn salvage_disabled(raw: Option<&RawValue>, format: u32, report: &mut Report) -> Option<Vec<String>> {
+    let items: Vec<&RawValue> = match raw {
+        None if format < 7 => return Some(Vec::new()),
+        None => {
+            report.warn(Section::Settings, Reason::Missing, Some("disabled_plugins"));
+            return None;
+        }
+        Some(raw) => match serde_json::from_str(raw.get()) {
+            Ok(items) => items,
+            Err(_) => {
+                report.error(Section::Settings, Reason::Invalid, Some("disabled_plugins"));
+                return None;
+            }
+        },
+    };
+    let mut disabled: Vec<String> = Vec::new();
+    for item in items {
+        match serde_json::from_str::<String>(item.get()) {
+            Ok(plugin) if valid_plugin_id(&plugin) => {
+                if disabled.contains(&plugin) {
+                    continue;
+                }
+                if disabled.len() >= MAX_DISABLED_PLUGINS {
+                    report.error(Section::Settings, Reason::TooMany, Some(&plugin));
+                    continue;
+                }
+                disabled.push(plugin);
+            }
+            other => report.error(Section::Settings, Reason::Invalid, other.ok().as_deref()),
+        }
+    }
+    Some(disabled)
 }
 
 impl Payload {
@@ -348,91 +810,44 @@ impl Payload {
             dashboards: self.dashboards.len(),
             automations: self.automations.len(),
             connections: self.entries.len(),
+            settings: self.devices.len()
+                + self.disabled_plugins.as_ref().map_or(0, Vec::len)
+                + usize::from(self.address.is_some())
+                + usize::from(self.home.as_ref().is_some_and(|h| h.dashboard.is_some()))
+                + usize::from(self.assistant != crate::assistant::Recognition::default()),
         }
     }
 
-    fn upgrade_home(&mut self) -> bool {
-        let Some(at) = self.dashboards.iter().position(|d| d.id == OLD_HOME) else {
-            return false;
-        };
-        let dashboard = if self.dashboards[at].widgets.is_empty() {
-            self.dashboards.remove(at);
-            None
-        } else {
-            Some(OLD_HOME)
-        };
-        self.home = Some(Home { dashboard });
-        true
-    }
-
-    fn validate(&self) -> Option<Vec<(String, AutomationBody, Arc<Automation>)>> {
-        let users_ok = self.users.iter().all(|u| {
-            u.name.len() <= MAX_NAME
-                && !u.name.is_empty()
-                && usable_hash(&u.password_hash)
-                && u.tokens
-                    .iter()
-                    .all(|t| name(&t.name, MAX_NAME) && lower_hex(&t.hash, 64))
-        }) && unique(self.users.iter().map(|u| &u.name))
-            && unique(self.users.iter().flat_map(|u| &u.tokens).map(|t| &t.hash))
-            && self.users.iter().any(|u| u.role == Role::Admin);
-        let rooms: HashSet<i64> = self.rooms.iter().map(|r| r.id).collect();
-        let rooms_ok = self.rooms.iter().all(|r| name(&r.name, MAX_NAME))
-            && rooms.len() == self.rooms.len()
-            && unique(self.rooms.iter().map(|r| r.name.to_ascii_lowercase()));
-        let labels_ok = self.devices.iter().all(|d| {
-            lower_hex(&d.id, 16)
-                && d.name.as_deref().is_none_or(|n| name(n, MAX_NAME))
-                && d.room.is_none_or(|r| rooms.contains(&r))
-                && d.snapshot_minutes
-                    .is_none_or(|m| crate::model::SNAPSHOT_MINUTES.contains(&m))
-        }) && unique(self.devices.iter().map(|d| &d.id));
-        let dashboards_ok = self.dashboards.len() <= MAX_DASHBOARDS as usize
-            && self
-                .home
-                .as_ref()
-                .is_some_and(|h| h.dashboard.is_none_or(|id| self.dashboards.iter().any(|d| d.id == id)))
-            && unique(self.dashboards.iter().map(|d| d.id))
-            && self.dashboards.iter().all(|d| {
-                name(&d.name, MAX_DASHBOARD_NAME)
-                    && d.widgets.len() <= MAX_WIDGETS as usize
-                    && d.widgets.iter().all(|w| {
-                        check_shape(w.kind, &w.sources).is_ok() && w.title.as_deref().is_none_or(|t| name(t, MAX_TITLE))
-                    })
-            });
-        let entries_ok = self.entries.iter().all(|e| {
-            lower_hex(&e.id, 32)
-                && valid_plugin_id(&e.plugin)
-                && e.title.len() <= MAX_ENTRY_TITLE
-                && e.data.is_object()
-                && serde_json::to_vec(&e.data).is_ok_and(|d| d.len() <= MAX_ENTRY_DATA)
-        }) && unique(self.entries.iter().map(|e| &e.id));
-        let address_ok = self.address.as_ref().is_none_or(crate::address::Saved::valid);
-        let disabled_ok = self.disabled_plugins.as_ref().is_none_or(|d| {
-            d.len() <= MAX_DISABLED_PLUGINS && d.iter().all(|p| valid_plugin_id(p)) && unique(d.iter())
-        });
-        if !(users_ok
-            && rooms_ok
-            && labels_ok
-            && dashboards_ok
-            && entries_ok
-            && address_ok
-            && disabled_ok
-            && self.assistant.valid())
-            || self.automations.len() > MAX_AUTOMATIONS
-            || !unique(self.automations.iter().map(|a| &a.id))
-        {
-            return None;
+    fn salvage(mut sections: Fields, format: u32, report: &mut Report) -> Result<(Payload, Compiled), OpenError> {
+        for key in sections.keys().filter(|k| !SECTIONS.contains(&k.as_str())) {
+            report.warn(Section::File, Reason::UnknownSection, Some(key));
         }
-        self.automations
-            .iter()
-            .map(|a| {
-                a.body
-                    .compile(&a.id)
-                    .ok()
-                    .map(|c| (a.id.clone(), a.body.clone(), Arc::new(c)))
-            })
-            .collect()
+        let users = salvage_users(list(&mut sections, "users", Section::Users, report), report);
+        if !users.iter().any(|u| u.role == Role::Admin) {
+            return Err(OpenError::NoAdmin);
+        }
+        let rooms = salvage_rooms(list(&mut sections, "rooms", Section::Rooms, report), report);
+        let devices = salvage_devices(list(&mut sections, "devices", Section::Devices, report), &rooms, report);
+        let mut dashboards = salvage_dashboards(list(&mut sections, "dashboards", Section::Dashboards, report), report);
+        let home = salvage_home(sections.remove("home"), format, &mut dashboards, report);
+        let (automations, compiled) =
+            salvage_automations(list(&mut sections, "automations", Section::Automations, report), report);
+        let entries = salvage_entries(list(&mut sections, "entries", Section::Connections, report), report);
+        let address = salvage_address(sections.remove("address"), format, report);
+        let payload = Payload {
+            users,
+            rooms,
+            devices,
+            dashboards,
+            automations,
+            entries,
+            keep_address: address.is_none(),
+            address: address.flatten(),
+            assistant: salvage_assistant(sections.remove("assistant"), format, report),
+            disabled_plugins: salvage_disabled(sections.remove("disabled_plugins"), format, report),
+            home: Some(home),
+        };
+        Ok((payload, compiled))
     }
 
     pub async fn read(conn: &mut SqliteConnection, entries: Option<&Entries>) -> anyhow::Result<Payload> {
@@ -551,6 +966,7 @@ impl Payload {
             automations,
             entries,
             address: None,
+            keep_address: false,
             assistant: crate::assistant::Recognition::read(conn).await?,
             disabled_plugins: Some(disabled_plugins),
             home: Some(home),
@@ -568,7 +984,6 @@ impl Payload {
             "DELETE FROM entries",
             "DELETE FROM entry_requests",
             "DELETE FROM address",
-            "DELETE FROM disabled_plugins",
         ] {
             sqlx::query(table).execute(&mut *conn).await?;
         }
@@ -637,11 +1052,14 @@ impl Payload {
             .execute(&mut *conn)
             .await?;
         }
-        for plugin in self.disabled() {
-            sqlx::query("INSERT INTO disabled_plugins (plugin) VALUES (?)")
-                .bind(&plugin)
-                .execute(&mut *conn)
-                .await?;
+        if let Some(disabled) = &self.disabled_plugins {
+            sqlx::query("DELETE FROM disabled_plugins").execute(&mut *conn).await?;
+            for plugin in disabled {
+                sqlx::query("INSERT INTO disabled_plugins (plugin) VALUES (?)")
+                    .bind(plugin)
+                    .execute(&mut *conn)
+                    .await?;
+            }
         }
         for dashboard in &self.dashboards {
             sqlx::query("INSERT INTO dashboards (id, name) VALUES (?, ?)")
@@ -707,8 +1125,8 @@ impl Payload {
             .collect()
     }
 
-    pub fn disabled(&self) -> HashSet<String> {
-        self.disabled_plugins.iter().flatten().cloned().collect()
+    pub fn disabled(&self) -> Option<HashSet<String>> {
+        self.disabled_plugins.as_ref().map(|d| d.iter().cloned().collect())
     }
 
     pub fn entry_list(&self) -> Vec<Entry> {
@@ -732,6 +1150,7 @@ pub struct Counts {
     pub dashboards: usize,
     pub automations: usize,
     pub connections: usize,
+    pub settings: usize,
 }
 
 #[cfg(test)]
@@ -803,6 +1222,7 @@ mod tests {
             assistant: crate::assistant::Recognition::default(),
             disabled_plugins: Some(vec!["tapo".into()]),
             home: Some(Home { dashboard: Some(2) }),
+            keep_address: false,
             address: Some(crate::address::Saved {
                 name: "demo".into(),
                 ip: "192.168.1.20".into(),
@@ -843,6 +1263,7 @@ mod tests {
         assert_eq!(opened.created, 42);
         assert_eq!(opened.version, CORE_VERSION);
         assert_eq!(opened.payload.counts().tokens, 1);
+        assert_eq!(opened.report, Report::default());
     }
 
     #[test]
@@ -863,54 +1284,157 @@ mod tests {
         assert_eq!(open(b"not a backup", PASS).err(), Some(OpenError::Damaged));
     }
 
+    fn seal_header(raw: &Value, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+        seal_bytes(&serde_json::to_vec(raw).unwrap(), edit)
+    }
+
+    fn seal_bytes(plain: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+        let (salt, nonce) = ([7u8; 16], [9u8; 12]);
+        let mut header = json!({
+            "format": FORMAT,
+            "casona": CORE_VERSION,
+            "created": 0,
+            "kdf": {"alg": "argon2id", "m": KDF_M, "t": KDF_T, "p": KDF_P, "salt": STANDARD.encode(salt)},
+            "nonce": STANDARD.encode(nonce),
+        });
+        edit(&mut header);
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut out = MAGIC.to_vec();
+        out.extend((header.len() as u16).to_be_bytes());
+        out.extend(&header);
+        let cipher = derive(PASS, &salt)
+            .unwrap()
+            .encrypt(&Nonce::<Aes256Gcm>::from(nonce), AeadPayload { msg: plain, aad: &out })
+            .unwrap();
+        out.extend(cipher);
+        let sum = Sha256::digest(&out);
+        out.extend(sum);
+        out
+    }
+
+    fn sealed(raw: &Value, format: u32) -> Vec<u8> {
+        seal_raw(&serde_json::to_vec(raw).unwrap(), PASS, 0, format).unwrap()
+    }
+
+    fn issues(opened: &Opened) -> Vec<(Level, Section, Reason, Option<&str>)> {
+        opened
+            .report
+            .issues
+            .iter()
+            .map(|i| (i.level, i.section, i.reason, i.name.as_deref()))
+            .collect()
+    }
+
+    use Level::{Error as E, Warning as W};
+
     #[test]
-    fn newer_format_names_its_version_and_odd_kdf_is_damaged() {
-        let file = seal(&sample(), PASS, 0).unwrap();
-        let newer = reheader(&file, |h| {
+    fn newer_formats_open_with_a_warning_and_skip_what_they_do_not_know() {
+        let expected = sample();
+        let mut raw = serde_json::to_value(&expected).unwrap();
+        raw["scenes"] = json!([{"id": 1}]);
+        raw["rooms"][0]["floor"] = json!(2);
+        raw["devices"][0]["color"] = json!("red");
+        raw["devices"][0]["zone"] = json!(1);
+        let file = seal_header(&raw, |h| {
             h["format"] = json!(FORMAT + 1);
             h["casona"] = json!("0.3.0");
+            h["signed"] = json!(true);
         });
-        assert_eq!(open(&newer, PASS).err(), Some(OpenError::Newer("0.3.0".into())));
+        let opened = open(&file, PASS).unwrap();
+        assert_eq!((opened.version.as_str(), opened.format), ("0.3.0", FORMAT + 1));
+        assert_eq!(opened.payload, expected);
+        assert_eq!(
+            issues(&opened),
+            [
+                (W, Section::File, Reason::Newer, None),
+                (W, Section::File, Reason::UnknownSection, Some("scenes")),
+                (W, Section::Rooms, Reason::UnknownFields, Some("floor")),
+                (W, Section::Devices, Reason::UnknownFields, Some("color, zone")),
+            ]
+        );
+    }
+
+    #[test]
+    fn newer_files_with_another_key_name_their_version_and_odd_kdf_is_damaged() {
+        let file = seal(&sample(), PASS, 0).unwrap();
+        let other_key = reheader(&file, |h| {
+            h["format"] = json!(FORMAT + 1);
+            h["casona"] = json!("0.3.0");
+            h["kdf"]["m"] = json!(128 * 1024);
+        });
+        assert_eq!(open(&other_key, PASS).err(), Some(OpenError::Newer("0.3.0".into())));
         assert_eq!(
             OpenError::Newer("0.3.0".into()).message(),
-            format!("Made by Casona v0.3.0 · this is v{CORE_VERSION}")
+            format!("Made by a newer Casona (v0.3.0) · update this one (v{CORE_VERSION})")
         );
+        let other_header = reheader(&file, |h| {
+            h["format"] = json!(FORMAT + 1);
+            h["casona"] = json!("0.3.0");
+            h.as_object_mut().unwrap().remove("nonce");
+        });
+        assert_eq!(open(&other_header, PASS).err(), Some(OpenError::Newer("0.3.0".into())));
         let hostile = reheader(&file, |h| {
             h["format"] = json!(FORMAT + 1);
             h["casona"] = json!("<b>x</b>");
+            h["kdf"]["m"] = json!(128 * 1024);
         });
         assert_eq!(open(&hostile, PASS).err(), Some(OpenError::Damaged));
         let heavy = reheader(&file, |h| h["kdf"]["m"] = json!(4 * 1024 * 1024));
         assert_eq!(open(&heavy, PASS).err(), Some(OpenError::Damaged));
+        let zero = reheader(&file, |h| h["format"] = json!(0));
+        assert_eq!(open(&zero, PASS).err(), Some(OpenError::Damaged));
     }
 
     #[test]
-    fn format_1_files_open_without_an_address_and_bad_addresses_are_damaged() {
+    fn older_formats_open_cleanly_and_missing_sections_default_with_a_warning() {
         let mut raw = serde_json::to_value(sample()).unwrap();
-        raw.as_object_mut().unwrap().remove("address");
-        raw.as_object_mut().unwrap().remove("assistant");
+        for key in ["address", "assistant", "disabled_plugins", "home"] {
+            raw.as_object_mut().unwrap().remove(key);
+        }
         raw["users"][0].as_object_mut().unwrap().remove("lang");
-        raw["devices"][0].as_object_mut().unwrap().remove("display_type");
-        raw["devices"][0].as_object_mut().unwrap().remove("icon");
-        raw["devices"][0].as_object_mut().unwrap().remove("enabled");
-        raw["devices"][0].as_object_mut().unwrap().remove("always_on");
-        raw["devices"][0].as_object_mut().unwrap().remove("snapshot_minutes");
-        raw.as_object_mut().unwrap().remove("disabled_plugins");
-        raw.as_object_mut().unwrap().remove("home");
+        for key in ["display_type", "icon", "enabled", "always_on", "snapshot_minutes"] {
+            raw["devices"][0].as_object_mut().unwrap().remove(key);
+        }
         raw["dashboards"][0]["id"] = json!(1);
-        let current = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
-        assert_eq!(open(&current, PASS).err(), Some(OpenError::Damaged));
-        let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
-        let opened = open(&old, PASS).unwrap().payload;
-        assert!(opened.devices[0].enabled && !opened.devices[0].always_on && opened.disabled().is_empty());
-        assert_eq!((opened.address, opened.users[0].lang), (None, None));
-        assert_eq!(opened.assistant, crate::assistant::Recognition::default());
-        assert_eq!((opened.devices[0].display_type, opened.devices[0].icon), (None, None));
+        let old = open(&sealed(&raw, 1), PASS).unwrap();
+        assert_eq!(issues(&old), []);
+        let payload = &old.payload;
+        assert!(
+            payload.devices[0].enabled && !payload.devices[0].always_on && payload.disabled() == Some(HashSet::new())
+        );
+        assert_eq!((&payload.address, payload.users[0].lang), (&None, None));
+        assert_eq!(payload.assistant, crate::assistant::Recognition::default());
+        assert_eq!((payload.devices[0].display_type, payload.devices[0].icon), (None, None));
+        assert_eq!(payload.home, Some(Home { dashboard: Some(1) }));
+
+        let current = open(&sealed(&raw, FORMAT), PASS).unwrap();
+        assert_eq!(
+            issues(&current),
+            [
+                (W, Section::Settings, Reason::Missing, Some("home")),
+                (W, Section::Settings, Reason::Missing, Some("address")),
+                (W, Section::Settings, Reason::Missing, Some("assistant")),
+                (W, Section::Settings, Reason::Missing, Some("disabled_plugins")),
+            ]
+        );
+        assert_eq!(current.payload.home, Some(Home { dashboard: None }));
+        assert_eq!(current.payload.disabled_plugins, None);
+        assert!(current.payload.keep_address && !old.payload.keep_address);
+        assert_eq!(current.payload.dashboards.len(), 1);
+
         for (field, value) in [("ip", "8.8.8.8"), ("name", "Bad Name"), ("token", "nope")] {
             let mut raw = serde_json::to_value(sample()).unwrap();
             raw["address"][field] = json!(value);
-            let file = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
-            assert_eq!(open(&file, PASS).err(), Some(OpenError::Damaged), "{field}");
+            let opened = open(&sealed(&raw, FORMAT), PASS).unwrap();
+            assert_eq!(
+                issues(&opened),
+                [(E, Section::Settings, Reason::Invalid, Some("address"))]
+            );
+            assert_eq!(
+                (opened.payload.address, opened.payload.rooms.len()),
+                (None, 1),
+                "{field}"
+            );
         }
     }
 
@@ -921,15 +1445,11 @@ mod tests {
             raw.as_object_mut().unwrap().remove("home");
             raw["dashboards"][0]["id"] = json!(1);
             edit(&mut raw);
-            open(
-                &seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT - 1).unwrap(),
-                PASS,
-            )
-            .map(|o| o.payload)
+            open(&sealed(&raw, FORMAT - 1), PASS).unwrap()
         };
-        let filled = older(|_| {}).unwrap();
+        let filled = older(|_| {});
         assert_eq!(
-            (filled.home, filled.dashboards[0].id),
+            (filled.payload.home, filled.payload.dashboards[0].id),
             (Some(Home { dashboard: Some(1) }), 1)
         );
         let empty = older(|raw| {
@@ -938,18 +1458,13 @@ mod tests {
                 .as_array_mut()
                 .unwrap()
                 .push(json!({"id": 4, "name": "Energy", "widgets": []}));
-        })
-        .unwrap();
-        assert_eq!(empty.home, Some(Home { dashboard: None }));
-        assert_eq!(empty.dashboards.iter().map(|d| d.id).collect::<Vec<_>>(), [4]);
-        assert_eq!(
-            older(|raw| raw["dashboards"][0]["id"] = json!(2)).err(),
-            Some(OpenError::Damaged)
-        );
-        assert_eq!(
-            older(|raw| raw["home"] = json!({"dashboard": null})).err(),
-            Some(OpenError::Damaged)
-        );
+        });
+        assert_eq!(empty.payload.home, Some(Home { dashboard: None }));
+        assert_eq!(empty.payload.dashboards.iter().map(|d| d.id).collect::<Vec<_>>(), [4]);
+        assert_eq!(issues(&empty), []);
+        let without = older(|raw| raw["dashboards"][0]["id"] = json!(2));
+        assert_eq!(without.payload.home, Some(Home { dashboard: None }));
+        assert_eq!(issues(&without), [(W, Section::Settings, Reason::HomeAuto, None)]);
     }
 
     #[test]
@@ -964,42 +1479,120 @@ mod tests {
     }
 
     #[test]
-    fn invalid_payloads_are_damaged() {
-        let cases: Vec<fn(&mut Payload)> = vec![
-            |p| p.users[0].role = Role::User,
-            |p| p.users[0].password_hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".into(),
-            |p| p.users[0].password_hash = hash().replace("m=19456", "m=4194304"),
-            |p| {
-                let t = p.users[0].tokens[0].clone();
-                p.users[0].tokens.push(t);
-            },
-            |p| p.home = None,
-            |p| p.home = Some(Home { dashboard: Some(9) }),
-            |p| p.devices[0].room = Some(99),
-            |p| p.devices[0].snapshot_minutes = Some(5),
-            |p| p.entries[0].plugin = "core".into(),
-            |p| p.disabled_plugins = Some(vec!["core".into()]),
-            |p| p.disabled_plugins = Some(vec!["tapo".into(), "tapo".into()]),
-            |p| p.disabled_plugins = Some((0..65).map(|i| format!("p{i}")).collect()),
-            |p| {
-                p.rooms.push(Room {
-                    id: 4,
-                    name: "kitchen".into(),
-                    icon: RoomIcon::Other,
-                    position: 1,
-                })
-            },
-        ];
-        for (i, case) in cases.iter().enumerate() {
-            let mut payload = sample();
-            case(&mut payload);
-            let file = seal(&payload, PASS, 0).unwrap();
-            assert_eq!(open(&file, PASS).err(), Some(OpenError::Damaged), "case {i}");
-        }
+    fn invalid_rows_are_skipped_one_by_one_and_the_rest_is_kept() {
         let mut raw = serde_json::to_value(sample()).unwrap();
-        raw["extra"] = json!([]);
-        let file = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
-        assert_eq!(open(&file, PASS).err(), Some(OpenError::Damaged));
+        let admin = raw["users"][0].clone();
+        let mut guest = admin.clone();
+        guest["name"] = json!("guest");
+        guest["password_hash"] = json!("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA");
+        let mut copy = admin.clone();
+        copy["tokens"] = json!([]);
+        raw["users"].as_array_mut().unwrap().extend([guest, copy]);
+        raw["users"][0]["tokens"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "again", "hash": "a".repeat(64), "created_at": 0}));
+        raw["rooms"].as_array_mut().unwrap().extend([
+            json!({"id": 4, "name": "kitchen", "icon": "other", "position": 1}),
+            json!({"id": 5}),
+        ]);
+        raw["devices"][0]["room"] = json!(99);
+        let mut slow = raw["devices"][0].clone();
+        slow["id"] = json!("1123456789abcdef");
+        slow["snapshot_minutes"] = json!(5);
+        raw["devices"].as_array_mut().unwrap().push(slow);
+        raw["dashboards"][0]["widgets"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type": "hologram", "sources": {}, "title": null}));
+        raw["home"] = json!({"dashboard": 9});
+        raw["automations"] = json!([{"id": "night-lights", "body": {"when": "never"}}]);
+        raw["entries"][0]["plugin"] = json!("core");
+        raw["disabled_plugins"] = json!(["tapo", "tapo", "core", 7]);
+        let opened = open(&sealed(&raw, FORMAT), PASS).unwrap();
+        assert_eq!(
+            issues(&opened),
+            [
+                (E, Section::Tokens, Reason::Duplicate, Some("again")),
+                (E, Section::Users, Reason::Invalid, Some("guest")),
+                (E, Section::Users, Reason::Duplicate, Some("admin")),
+                (E, Section::Rooms, Reason::Duplicate, Some("kitchen")),
+                (E, Section::Rooms, Reason::Invalid, None),
+                (W, Section::Devices, Reason::RoomCleared, Some("Lamp")),
+                (E, Section::Devices, Reason::Invalid, Some("Lamp")),
+                (W, Section::Dashboards, Reason::WidgetsDropped, Some("Ground floor")),
+                (W, Section::Settings, Reason::HomeAuto, None),
+                (E, Section::Automations, Reason::Invalid, Some("night-lights")),
+                (E, Section::Connections, Reason::Invalid, Some("Home")),
+                (E, Section::Settings, Reason::Invalid, Some("core")),
+                (E, Section::Settings, Reason::Invalid, None),
+            ]
+        );
+        let p = &opened.payload;
+        assert_eq!(p.users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["admin"]);
+        assert_eq!(p.users[0].tokens.len(), 1);
+        assert_eq!((p.rooms.len(), p.devices.len(), p.devices[0].room), (1, 1, None));
+        assert_eq!(p.dashboards[0].widgets.len(), 1);
+        assert_eq!(p.home, Some(Home { dashboard: None }));
+        assert_eq!((p.automations.len(), p.entries.len()), (0, 0));
+        assert_eq!(p.disabled_plugins, Some(vec!["tapo".into()]));
+        assert_eq!(
+            p.counts(),
+            Counts {
+                users: 1,
+                tokens: 1,
+                rooms: 1,
+                dashboards: 1,
+                automations: 0,
+                connections: 0,
+                settings: 3,
+            }
+        );
+    }
+
+    #[test]
+    fn rows_with_repeated_fields_are_skipped() {
+        let mut raw = serde_json::to_value(sample()).unwrap();
+        let mut eve = raw["users"][0].clone();
+        eve["name"] = json!("eve");
+        eve["role"] = json!("user");
+        eve["tokens"] = json!([]);
+        raw["users"].as_array_mut().unwrap().push(eve);
+        let plain = serde_json::to_string(&raw)
+            .unwrap()
+            .replace(r#"{"name":"eve""#, r#"{"role":"admin","name":"eve""#);
+        let opened = open(&seal_bytes(plain.as_bytes(), |_| {}), PASS).unwrap();
+        assert_eq!(issues(&opened), [(E, Section::Users, Reason::Invalid, Some("eve"))]);
+        assert_eq!(opened.payload.users.len(), 1);
+    }
+
+    #[test]
+    fn a_backup_without_a_valid_admin_is_refused() {
+        let mut raw = serde_json::to_value(sample()).unwrap();
+        raw["users"][0]["role"] = json!("user");
+        assert_eq!(open(&sealed(&raw, FORMAT), PASS).err(), Some(OpenError::NoAdmin));
+        raw["users"][0]["role"] = json!("admin");
+        raw["users"][0]["password_hash"] = json!("plain");
+        assert_eq!(open(&sealed(&raw, FORMAT), PASS).err(), Some(OpenError::NoAdmin));
+        raw.as_object_mut().unwrap().remove("users");
+        assert_eq!(open(&sealed(&raw, FORMAT), PASS).err(), Some(OpenError::NoAdmin));
+        assert_eq!(OpenError::NoAdmin.message(), "No valid admin in this backup");
+    }
+
+    #[test]
+    fn hostile_rows_produce_a_bounded_report() {
+        let mut raw = serde_json::to_value(sample()).unwrap();
+        let long = format!("\u{7}{}", "x".repeat(200));
+        let rooms = raw["rooms"].as_array_mut().unwrap();
+        rooms.extend((0..150).map(|i| json!({"id": 100 + i, "name": long, "icon": "other", "position": 0})));
+        for i in 0..20 {
+            raw["devices"][0][format!("extra{i:02}")] = json!(i);
+        }
+        let opened = open(&sealed(&raw, FORMAT), PASS).unwrap();
+        assert_eq!((opened.report.issues.len(), opened.report.more), (MAX_ISSUES, 51));
+        let name = opened.report.issues[0].name.as_deref().unwrap();
+        assert_eq!(name, "x".repeat(MAX_ISSUE_NAME));
+        assert_eq!(opened.payload.rooms.len(), 1);
     }
 
     #[test]
