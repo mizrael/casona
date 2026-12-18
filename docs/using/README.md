@@ -7,3 +7,4 @@ On a computer, the menu on the left lists **Home** and each dashboard, then **De
 - [Dashboards](dashboards.md)
 - [Automations](automations.md)
 - [Voice](voice.md)
+- [Notifications](notifications.md)

@@ -565,7 +565,7 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .card.row.notice { margin: 0; padding: 10px 10px 10px 12px; min-height: 72px; }
 .notice .lvl { width: 44px; height: 44px; border-radius: 14px; }
 .notice .lvl.info { background: var(--accent-soft); color: var(--accent-ink); }
-.notice .name { flex: 1; min-width: 0; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.notice .name { display: block; flex: 1; min-width: 0; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
 .notice .name small { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .notice .mono.brand { background: var(--accent); }
 .notice .mono.xs .i { width: 14px; height: 14px; }
