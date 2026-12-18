@@ -69,7 +69,7 @@ async function remove(id: string) {
             </span>
           </span>
         </component>
-        <ConfirmButton v-if="!fromBody(a.id, a)" :label="t('common.deleteName', { name: nameFromId(a.id) })" :confirm="t('common.delete')" @confirm="remove(a.id)" />
+        <ConfirmButton v-if="!fromBody(a.id, a)" :label="t('common.deleteName', { name: nameFromId(a.id) })" :title="t('confirm.delete', { name: nameFromId(a.id) })" :confirm="t('common.delete')" @confirm="remove(a.id)"><p>{{ t('confirm.automation') }}</p></ConfirmButton>
         <Toggle :on="a.enabled ?? true" :label="nameFromId(a.id)" @toggle="toggle(a)" />
       </div>
     </div>

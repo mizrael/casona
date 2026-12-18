@@ -33,7 +33,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
       <div v-for="tok in tokens" :key="tok.id" class="row">
         <span class="ico"><Icon name="key" /></span>
         <span class="name">{{ tok.name }}<small>{{ day(tok.created_at) }}</small></span>
-        <ConfirmButton :label="t('tokens.revokeName', { name: tok.name })" :confirm="t('tokens.revoke')" @confirm="revoke(tok.id)" />
+        <ConfirmButton :label="t('tokens.revokeName', { name: tok.name })" :title="t('confirm.revoke', { name: tok.name })" :confirm="t('tokens.revoke')" @confirm="revoke(tok.id)"><p>{{ t('confirm.token') }}</p></ConfirmButton>
       </div>
     </section>
     <RouterLink class="btn fab" :to="{ name: 'token-new' }" :aria-label="t('tokens.new')"><Icon name="plus" size="lg" /></RouterLink>

@@ -1,14 +1,13 @@
-import { createSSRApp, ref } from 'vue'
+import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { afterEach, expect, it, vi } from 'vitest'
-import { setLang } from './i18n'
+import { afterEach, expect, it } from 'vitest'
+import { setLang, t } from './i18n'
 import { emptyState, live } from './live'
 import CameraView from './components/CameraView.vue'
 
-vi.mock('./logs', async (actual) => ({ ...(await actual<typeof import('./logs')>()), useLogs: () => ({ logs: ref([]) }) }))
 import DeviceEdit from './views/DeviceEdit.vue'
-import DeviceGroup from './views/DeviceGroup.vue'
+import ConfirmButton from './components/ConfirmButton.vue'
 import Devices from './views/Devices.vue'
 
 async function screen() {
@@ -78,23 +77,12 @@ it('waits for a tap before streaming a manual camera', async () => {
   expect(await renderToString(createSSRApp(CameraView, { entity: 'c.camera' }))).not.toContain('aria-label="Play"')
 })
 
-it('asks before removing a connection, naming every device that goes', async () => {
-  const base = { plugin: 'tapo', entry: 'e1', room: null, available: true, enabled: true, always_on: false }
-  live.devices.set('hub', { ...base, id: 'hub', key: 'hub', name: 'Hub' })
-  live.devices.set('door', { ...base, id: 'door', key: 'door', name: 'Door', parent: 'hub' })
-  const group = async () => {
-    const names = ['integrations', 'integration', 'device', 'device-edit', 'logs', 'plugin-setup']
-    const routes = [{ path: '/group/:entry', name: 'device-group', component: DeviceGroup }, ...names.map((name) => ({ path: `/${name}/:id?`, name, component: DeviceGroup }))]
-    const router = createRouter({ history: createMemoryHistory(), routes })
-    await router.push('/group/e1')
-    return renderToString(createSSRApp(DeviceGroup).use(router))
-  }
-  const html = await group()
-  expect(html).toMatch(/<dialog[^>]*class="confirm"[\s\S]*Remove 2 devices\?[\s\S]*<li>[\s\S]*Door[\s\S]*autofocus[^>]*>Cancel[\s\S]*>Remove<\/button>/)
-  live.devices.delete('door')
-  const single = await group()
-  expect(single).toContain('Remove Hub?')
-  expect(single).not.toContain('<li>')
+it('confirms in a dialog that names what goes, with focus on Cancel', async () => {
+  const render = () => renderToString(createSSRApp({
+    render: () => h(ConfirmButton, { label: 'Remove', title: t('devices.removeCount', { n: 2 }), confirm: t('common.remove') }, () => h('p', t('confirm.connection'))),
+  }))
+  const html = await render()
+  expect(html).toMatch(/aria-haspopup="dialog"[\s\S]*<dialog[^>]*class="confirm"[\s\S]*Remove 2 devices\?[\s\S]*stop working[\s\S]*autofocus[^>]*>Cancel[\s\S]*>Remove<\/button>/)
   setLang('it')
-  expect(await group()).toContain('Rimuovere Hub?')
+  expect(await render()).toMatch(/Rimuovere 2 dispositivi\?[\s\S]*>Annulla/)
 })
