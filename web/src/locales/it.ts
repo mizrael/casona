@@ -479,7 +479,7 @@ export const it: Record<keyof typeof en, string> = {
   'install.trustSite': 'Mi fido di questo sito:',
   'install.trustAuthor': 'Mi fido di questo autore:',
   'install.view': 'File Compose',
-  'install.check': 'Verifica',
+  'install.continue': 'Continua',
   'install.checking': 'Verifica',
   'install.checkAgain': 'Verifica di nuovo',
   'install.download': 'Scarica',

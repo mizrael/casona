@@ -477,7 +477,7 @@ export const en = {
   'install.trustSite': 'I trust this website:',
   'install.trustAuthor': 'I trust this author:',
   'install.view': 'Compose file',
-  'install.check': 'Check',
+  'install.continue': 'Continue',
   'install.checking': 'Checking',
   'install.checkAgain': 'Check again',
   'install.download': 'Download',

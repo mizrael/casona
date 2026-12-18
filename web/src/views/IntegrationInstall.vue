@@ -234,7 +234,7 @@ async function again() {
       <div class="actions">
         <button class="btn block" type="button" :disabled="(!update && !(trustSite && trustAuthor)) || flow.status !== 'confirm'" @click="install">
           <template v-if="running"><Icon name="auto" class="spin" />{{ t('common.working') }}</template>
-          <template v-else><Icon name="shield" />{{ t('install.check') }}</template>
+          <template v-else>{{ t('install.continue') }}<Icon name="next" /></template>
         </button>
       </div>
     </template>
