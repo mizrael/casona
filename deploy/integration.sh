@@ -83,9 +83,6 @@ if [ -n "$url" ]; then
     ghcr.io:*|docker.io:*|quay.io:*|registry.gitlab.com:*|codeberg.org:*) publisher=$owner ;;
     *) publisher=$registry/$owner ;;
   esac
-  names="$author and $publisher"
-  lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
-  if [ "$(lower "$author")" = "$(lower "$publisher")" ]; then names=$author; fi
   record=integrations/$id.trust
   jq . "$tmp/compose.yml"
   printf 'Source: %s\nImage: %s\n' "$source" "$image"
@@ -102,9 +99,10 @@ if [ -n "$url" ]; then
     fi
     op=add
     if [ -t 0 ]; then
-      ask "Trust $names and install $id?" || fail "Cancelled"
+      ask "Trust this website: $host?" || fail "Cancelled"
+      ask "Trust this author: $publisher?" || fail "Cancelled"
     elif [ -z "$trust" ]; then
-      fail "Not a terminal: pass --trust to trust $names and install $id"
+      fail "Not a terminal: pass --trust to trust $host and $publisher and install $id"
     fi
   fi
   echo "Pulling and scanning the image..."
@@ -139,8 +137,8 @@ if [ -n "$url" ]; then
   fi
   ./installer-ops.sh commit "$receipt" "$tmp/fetched.yml" >/dev/null
   if [ ! -f "$record" ]; then
-    jq -n --arg url "$source" --arg repository "$repository" --arg author "$author" --arg publisher "$publisher" \
-      --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{$url, $repository, $author, $publisher, $time}' > "$record"
+    jq -n --arg url "$source" --arg repository "$repository" --arg author "$author" --arg host "$host" --arg publisher "$publisher" \
+      --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{$url, $repository, $author, $host, $publisher, $time}' > "$record"
   fi
   echo "$id started; it shows under Integrations"
   exit 0

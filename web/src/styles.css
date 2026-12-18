@@ -518,6 +518,7 @@ a.card.row + a.card.row { margin-top: 12px; }
 .warnbig { color: #7a4d00; }
 .trust { margin-top: 16px; }
 .trust b { color: var(--accent-ink); }
+.trust .name { min-width: 0; overflow-wrap: anywhere; }
 .btn.danger.fill { background: #a3251a; color: #fff; }
 .btn[disabled] { opacity: .4; cursor: default; }
 .app.narrow .actions { margin-top: 20px; }

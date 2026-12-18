@@ -91,7 +91,9 @@ pub struct InstallRequest {
 #[serde(deny_unknown_fields)]
 pub struct ConfirmRequest {
     #[serde(default)]
-    pub trust: bool,
+    pub trust_site: bool,
+    #[serde(default)]
+    pub trust_author: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -240,7 +242,7 @@ fn view(checked: &Checked, kind: FlowKind, source: &url::Url) -> FlowView {
         id: checked.id.clone(),
         kind,
         source: Some(source.to_string()),
-        publisher: Some(publisher).filter(|p| !p.eq_ignore_ascii_case(&author)),
+        publisher: Some(publisher),
         author: Some(author),
         image: Some(checked.image.clone()),
         digest: Some(checked.digest.clone()),
@@ -316,7 +318,7 @@ async fn confirm(
         if f.view.status != FlowStatus::Confirm {
             return Err(ApiError::Conflict("flow already started".into()));
         }
-        if f.view.kind == FlowKind::Install && !input.trust {
+        if f.view.kind == FlowKind::Install && !(input.trust_site && input.trust_author) {
             return Err(ApiError::BadRequest("trust_required".into()));
         }
         f.view.status = FlowStatus::Preparing;

@@ -2593,7 +2593,10 @@
       "ConfirmRequest": {
         "type": "object",
         "properties": {
-          "trust": {
+          "trust_author": {
+            "type": "boolean"
+          },
+          "trust_site": {
             "type": "boolean"
           }
         },

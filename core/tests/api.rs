@@ -3082,7 +3082,7 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
         "POST",
         "/api/v1/plugins/install/unknown",
         Some(&admin),
-        Some(json!({"trust": true})),
+        Some(json!({"trust_site": true, "trust_author": true})),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);

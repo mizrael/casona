@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
-import Toggle from '../components/Toggle.vue'
+import TrustRow from '../components/TrustRow.vue'
 import { locale, t } from '../i18n'
 import { ageDays, installError, pollFlow, SEVERITY, shortDigest, sourceHost, type FlowView, type Scan } from '../installer'
 import { pluginTitle } from '../integrations'
@@ -13,7 +13,8 @@ const route = useRoute()
 const router = useRouter()
 const flowId = computed(() => String(route.params.flow))
 const flow = ref<FlowView | null>(null)
-const trusted = ref(false)
+const trustSite = ref(false)
+const trustAuthor = ref(false)
 const showSource = ref(false)
 const viewer = ref<HTMLDialogElement>()
 const composeText = computed(() => (flow.value?.compose ? JSON.stringify(flow.value.compose, null, 2) : ''))
@@ -23,9 +24,6 @@ let gone = false
 const { load } = useInventory()
 
 const host = computed(() => sourceHost(flow.value?.source))
-const trustLabel = computed(() =>
-  [t('install.trust'), flow.value?.author, ...(flow.value?.publisher ? [t('install.and'), flow.value.publisher] : [])].join(' '),
-)
 const update = computed(() => flow.value?.kind === 'update')
 const running = computed(() => flow.value?.status === 'preparing' || flow.value?.status === 'installing')
 const scan = ref<Scan | null>(null)
@@ -72,7 +70,7 @@ async function install() {
   error.value = ''
   const { data, error: failed } = await api.POST('/plugins/install/{flow}', {
     params: { path: { flow: flowId.value } },
-    body: { trust: trusted.value },
+    body: { trust_site: trustSite.value, trust_author: trustAuthor.value },
   })
   if (!data) {
     error.value = installError(failed)
@@ -177,14 +175,13 @@ async function cancel() {
         <pre>{{ composeText }}</pre>
         <button class="btn secondary block" type="button" autofocus @click="viewer?.close()">{{ t('common.close') }}</button>
       </dialog>
-      <div v-if="!update" class="card row trust">
-        <span class="ico"><Icon name="user" /></span>
-        <span class="name">{{ t('install.trust') }} <b>{{ flow.author }}</b><template v-if="flow.publisher"> {{ t('install.and') }} <b>{{ flow.publisher }}</b></template></span>
-        <Toggle :on="trusted" :label="trustLabel" :disabled="flow.status !== 'confirm'" @toggle="trusted = !trusted" />
-      </div>
+      <template v-if="!update">
+        <TrustRow icon="globe" :label="t('install.trustSite')" :value="host" :on="trustSite" :disabled="flow.status !== 'confirm'" @toggle="trustSite = !trustSite" />
+        <TrustRow icon="user" :label="t('install.trustAuthor')" :value="flow.publisher ?? ''" :on="trustAuthor" :disabled="flow.status !== 'confirm'" @toggle="trustAuthor = !trustAuthor" />
+      </template>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="actions">
-        <button class="btn block" type="button" :disabled="(!update && !trusted) || flow.status !== 'confirm'" @click="install">
+        <button class="btn block" type="button" :disabled="(!update && !(trustSite && trustAuthor)) || flow.status !== 'confirm'" @click="install">
           <template v-if="running"><Icon name="auto" class="spin" />{{ t('common.working') }}</template>
           <template v-else><Icon name="download" />{{ t(update ? 'install.update' : 'install.install') }}</template>
         </button>

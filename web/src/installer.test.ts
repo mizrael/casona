@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { createSSRApp, h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { afterEach, describe, expect, it } from 'vitest'
+import TrustRow from './components/TrustRow.vue'
+import { setLang, t } from './i18n'
 import { ageDays, installError, shortDigest, sourceHost } from './installer'
 
 describe('installer helpers', () => {
@@ -24,5 +28,22 @@ describe('installer helpers', () => {
     expect(installError('not_pinned')).toBe('The image must be pinned by digest')
     expect(installError({ error: '<script>' })).toBe('Error')
     expect(installError(undefined)).toBe('Error')
+  })
+})
+
+describe('trust rows', () => {
+  afterEach(() => setLang('en'))
+
+  const text = async (key: 'install.trustSite' | 'install.trustAuthor', value: string) =>
+    (await renderToString(createSSRApp({ render: () => h(TrustRow, { icon: 'globe', label: t(key), value, on: false }) })))
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+
+  it('keeps a space between the question and the name in both languages', async () => {
+    expect(await text('install.trustSite', 'httpbin.org')).toBe('I trust this website: httpbin.org')
+    expect(await text('install.trustAuthor', 'mizrael')).toBe('I trust this author: mizrael')
+    setLang('it')
+    expect(await text('install.trustSite', 'httpbin.org')).toBe('Mi fido di questo sito: httpbin.org')
+    expect(await text('install.trustAuthor', 'mizrael')).toBe('Mi fido di questo autore: mizrael')
   })
 })

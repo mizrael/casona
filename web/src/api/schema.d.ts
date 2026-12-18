@@ -990,7 +990,8 @@ export interface components {
             last_export?: components["schemas"]["LastExport"] | null;
         };
         ConfirmRequest: {
-            trust?: boolean;
+            trust_author?: boolean;
+            trust_site?: boolean;
         };
         Counts: {
             automations: number;
