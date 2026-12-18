@@ -8,7 +8,7 @@ import Seg from '../components/Seg.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { WIDGET_KINDS, formatState, tileIcon } from '../kinds'
 import { t } from '../i18n'
-import { HOME, layout, loadLayout } from '../layout'
+import { homeId, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { pluginTitle } from '../integrations'
 import { metricValue, reading, useMetrics, type Metric } from '../metrics'
@@ -122,7 +122,7 @@ function toggle(key: string) {
 }
 
 function close() {
-  router.replace(dashboard.value === HOME ? { name: 'home', query: { edit: '1' } } : { name: 'dashboard', params: { id: dashboard.value }, query: { edit: '1' } })
+  router.replace(dashboard.value === homeId() ? { name: 'home', query: { edit: '1' } } : { name: 'dashboard', params: { id: dashboard.value }, query: { edit: '1' } })
 }
 
 async function save() {
