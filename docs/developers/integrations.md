@@ -1,6 +1,6 @@
 # Write your own integration
 
-An integration (plugin) is a separate process that talks to Casona over MQTT 5. Casona asks it to set up connections, start and stop them and run commands; the plugin reports devices, states, events and logs. The [Python SDK](../../plugins/sdk-python/) handles the wire format, so a plugin is one class.
+An integration (plugin) is a separate process that talks to Casona over MQTT 5. Casona asks it to set up connections, start and stop them and run commands; the plugin reports devices, states, events, logs and notifications. The [Python SDK](../../plugins/sdk-python/) handles the wire format, so a plugin is one class.
 
 Start from the [Hello World example](../../plugins/examples/hello/): one virtual switch, about 60 lines.
 
@@ -11,7 +11,7 @@ flowchart LR
   UI[Web app] -- REST --> Core
   Core -- setup / start / stop / command --> MQTT[(Mosquitto)]
   MQTT --> Plugin
-  Plugin -- manifest / devices / state / event / log --> MQTT
+  Plugin -- manifest / devices / state / event / log / notify --> MQTT
   MQTT --> Core
 ```
 
@@ -72,6 +72,15 @@ From any method, `self.hub` publishes for you:
 - `fire(entry, name, data, device=None, entity=None)`: event `<plugin>.<name>`, usable as an automation trigger. Declare it in the manifest.
 - `log(level, message, entry)` or `Problem(hub, entry)`: log lines shown in **Settings > System > Logs**. `Problem` logs only when the message changes.
 - `update_entry(entry, data)`: save new entry data, for example a rotated token.
+- `notify(key, title, level="warning", audience="admin", entry=None, device=None)` and `notify_clear(key)`: a notification in the [inbox](../using/notifications.md). Node: `notify(key, title, {level, audience, entry, device})` and `notifyClear(key)`. Call them when something changes, not on every poll.
+
+```python
+await self.hub.notify("filter", {"en": "Filter change due", "it": "Cambiare il filtro"},
+                      level="info", audience="all", entry=entry, device="t1")
+await self.hub.notify_clear("filter")
+```
+
+The title is plain text without links, up to 100 characters, in English with optional Italian. With a `device` it opens that device; otherwise admin notifications open your integration's page. `audience="all"` shows it to every user. Keep at most 5 at a time; extras and bursts are dropped and logged.
 
 ## Rules the SDK enforces
 
@@ -79,6 +88,7 @@ From any method, `self.hub` publishes for you:
 - At most 256 queued publications or 4 MiB; beyond that publishing raises `PublishError`.
 - A state equal to the last one sent is skipped, unless it answers a request.
 - Log lines lose control characters and stop at 256 characters; secret-looking keys in `details` are dropped.
+- A notification equal to the last one sent for its key is skipped.
 - Every 30 s the SDK reports its own CPU, memory and traffic, shown under **Settings > System > Performance**.
 
 For polling, use `polls(interval, retry_max=...)`: it staggers, backs off failures and logs counters. Never write your own sleep loop or MQTT client.

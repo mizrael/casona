@@ -1480,6 +1480,54 @@
         }
       }
     },
+    "/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "operationId": "list_notifications",
+        "responses": {
+          "200": {
+            "description": "Not dismissed, errors first, then newest; users get only rows for everyone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notifications/{id}/dismiss": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "operationId": "dismiss_notification",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Hidden for everyone until its source changes it"
+          },
+          "404": {}
+        }
+      }
+    },
     "/plugins": {
       "get": {
         "tags": [
@@ -2618,6 +2666,13 @@
             ]
           }
         }
+      },
+      "Audience": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "all"
+        ]
       },
       "AutomationBody": {
         "type": "object",
@@ -4254,6 +4309,63 @@
         },
         "additionalProperties": false
       },
+      "Notification": {
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "level",
+          "audience",
+          "changed"
+        ],
+        "properties": {
+          "args": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "audience": {
+            "$ref": "#/components/schemas/Audience"
+          },
+          "changed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "$ref": "#/components/schemas/LogLevel"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Title"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Order": {
         "type": "object",
         "required": [
@@ -4881,6 +4993,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "Title": {
+        "type": "object",
+        "required": [
+          "en"
+        ],
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "it": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Token": {
         "type": "object",

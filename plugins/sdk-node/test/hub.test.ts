@@ -346,4 +346,41 @@ describe('hub', () => {
       ['Cannot reach X', 'Other', 'Connected again'],
     )
   })
+
+  it('notifies changes once and clears only what it sent', async () => {
+    const { hub, recorder, warnings } = make()
+    await hub.notifyClear('filter')
+    recorder.failing = true
+    await hub.notify('filter', 'Filter change due', { level: 'info' })
+    recorder.failing = false
+    for (let i = 0; i < 2; i++) {
+      await hub.notify('filter', { en: 'Filter\nchange due', it: 'Cambiare il filtro' }, { level: 'info', audience: 'all', entry: 'e1', device: 't1' })
+    }
+    await hub.notify('filter', 'x'.repeat(150), { entry: 'e1' })
+    await hub.notifyClear('filter')
+    await hub.notifyClear('filter')
+    const sent = recorder.on('notify').map((m) => m.payload as JsonObject)
+    assert.deepEqual(sent[0], {
+      key: 'filter',
+      level: 'info',
+      title: { en: 'Filter change due', it: 'Cambiare il filtro' },
+      audience: 'all',
+      entry: 'e1',
+      device: 't1',
+    })
+    assert.equal(((sent[1]?.title as JsonObject).en as string).length, 100)
+    assert.deepEqual(sent[2], { key: 'filter', clear: true })
+    assert.equal(sent.length, 3)
+    assert.deepEqual(warnings, ['notification filter not sent (PublishError)'])
+  })
+
+  it('refuses bad notifications', async () => {
+    const { hub, recorder } = make()
+    await assert.rejects(hub.notify('a b', 'x'))
+    await assert.rejects(hub.notify('k', 'x', { level: 'debug' as never }))
+    await assert.rejects(hub.notify('k', 'x', { device: 'd' }))
+    await assert.rejects(hub.notify('k', { de: 'x' } as never))
+    await assert.rejects(hub.notify('k', '\u202e'))
+    assert.deepEqual(recorder.on('notify'), [])
+  })
 })

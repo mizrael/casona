@@ -14,6 +14,7 @@ use crate::entries::Entries;
 use crate::found::Found;
 use crate::logs::Logs;
 use crate::metric_history::MetricStore;
+use crate::notifications::Notifications;
 use crate::plugins::Plugins;
 use crate::state::Hub;
 
@@ -24,6 +25,7 @@ pub struct AppState {
     pub hub: Hub,
     pub automations: Automations,
     pub logs: Logs,
+    pub notifications: Notifications,
     pub metric_store: Option<MetricStore>,
     pub login_limit: Arc<RateLimiter>,
     pub token_limit: Arc<RateLimiter>,
@@ -103,11 +105,13 @@ pub enum Redirect {
 
 impl AppState {
     pub fn new(pool: SqlitePool, hub: Hub, automations: Automations, logs: Logs) -> Self {
+        let notifications = Notifications::spawn(pool.clone(), logs.clone(), None, tokio::sync::mpsc::channel(1).1);
         AppState {
             assistant: Arc::default(),
             pool,
             hub,
             automations,
+            notifications,
             logs,
             metric_store: None,
             login_limit: Arc::new(RateLimiter::new(5, Duration::from_secs(60))),
@@ -140,6 +144,11 @@ impl AppState {
 
     pub fn with_installer(mut self, installer: crate::installer::Installer) -> Self {
         self.installer = Some(Arc::new(installer));
+        self
+    }
+
+    pub fn with_notifications(mut self, notifications: Notifications) -> Self {
+        self.notifications = notifications;
         self
     }
 

@@ -10,6 +10,7 @@ use crate::auth::{self, AuthUser, Credential, Role};
 use crate::error::{ApiError, ApiResult};
 use crate::found::Count;
 use crate::model::{Device, Entity, Event};
+use crate::notifications::Counts;
 use crate::state::{Envelope, Snapshot};
 
 const REVALIDATE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -75,6 +76,10 @@ enum ServerMessage<'a> {
     Logs {
         revision: u64,
     },
+    Notifications {
+        count: usize,
+        revision: u64,
+    },
     Layout {
         revision: u64,
     },
@@ -133,8 +138,27 @@ async fn revised(logs: &mut Option<tokio::sync::watch::Receiver<u64>>) -> u64 {
     std::future::pending().await
 }
 
+fn notice_count(counts: &Counts, admin: bool) -> Count {
+    if admin { counts.admin } else { counts.all }
+}
+
+async fn noticed(rx: &mut tokio::sync::watch::Receiver<Counts>, admin: bool, last: Count) -> Count {
+    loop {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        let next = notice_count(&rx.borrow_and_update(), admin);
+        if next != last {
+            return next;
+        }
+    }
+}
+
 async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
     let credential: Credential = user.credential;
+    let admin = user.user.role == Role::Admin;
+    let mut notices = state.notifications.counts();
+    let mut notice = notice_count(&notices.borrow_and_update(), admin);
     let mut logs = (user.user.role == Role::Admin).then(|| state.logs.revision());
     let mut layout = Some(state.layout.revision());
     let mut found = match (&state.found, user.user.role) {
@@ -148,6 +172,17 @@ async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
     let (mut rx, snapshot) = hub.subscribe();
     let mut floor = snapshot.revision;
     if !send_snapshot(&mut socket, &snapshot, &filter).await {
+        return;
+    }
+    if !send(
+        &mut socket,
+        &ServerMessage::Notifications {
+            count: notice.count,
+            revision: notice.revision,
+        },
+    )
+    .await
+    {
         return;
     }
     if let Some(rx) = found.as_mut() {
@@ -179,6 +214,12 @@ async fn session(mut socket: WebSocket, state: AppState, user: AuthUser) {
             },
             Count { count, revision } = changed(&mut found) => {
                 if !send(&mut socket, &ServerMessage::Found { count, revision }).await {
+                    return;
+                }
+            },
+            next = noticed(&mut notices, admin, notice) => {
+                notice = next;
+                if !send(&mut socket, &ServerMessage::Notifications { count: notice.count, revision: notice.revision }).await {
                     return;
                 }
             },

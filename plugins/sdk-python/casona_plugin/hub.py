@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import time
 import traceback
 import unicodedata
@@ -21,6 +22,9 @@ MAX_HANDLERS = 64
 UPDATE_DEADLINE = 600.0
 LOG_LEVELS = ("info", "warning", "error")
 LOG_LENGTH = 256
+TITLE_LENGTH = 100
+AUDIENCES = ("admin", "all")
+MAX_NOTICES = 64
 REASONS = (
     "normal_stop",
     "crash",
@@ -222,6 +226,7 @@ class Hub:
         self._handlers = 0
         self._peak = 0
         self._sent_bytes = 0
+        self._notices: dict[str, bytes] = {}
         plugin.hub = self
 
     @property
@@ -369,6 +374,46 @@ class Hub:
         payload.update(_failure(reason, code, details))
         await self._publish(self._prefix + "log", encode(_without_none(payload)))
 
+    async def notify(
+        self,
+        key: str,
+        title: str | dict[str, str],
+        *,
+        level: str = "warning",
+        audience: str = "admin",
+        entry: str | None = None,
+        device: str | None = None,
+    ) -> None:
+        if not NOTICE_KEY.fullmatch(key):
+            raise ValueError(f"invalid notification key {key!r}")
+        if level not in LOG_LEVELS or audience not in AUDIENCES:
+            raise ValueError("unknown notification level or audience")
+        if device is not None and entry is None:
+            raise ValueError("a device needs its entry")
+        if isinstance(title, str):
+            title = {"en": title}
+        if set(title) - {"en", "it"} or "en" not in title:
+            raise ValueError("title needs en and may add it")
+        texts = {lang: _title(text) for lang, text in title.items()}
+        message = {"key": key, "level": level, "title": texts, "audience": audience, "entry": entry, "device": device}
+        payload = encode(_without_none(message))
+        if self._notices.get(key) == payload:
+            return
+        if await self._notify(key, payload) and (key in self._notices or len(self._notices) < MAX_NOTICES):
+            self._notices[key] = payload
+
+    async def notify_clear(self, key: str) -> None:
+        if key in self._notices and await self._notify(key, encode({"key": key, "clear": True})):
+            del self._notices[key]
+
+    async def _notify(self, key: str, payload: bytes) -> bool:
+        try:
+            await self._publish(self._prefix + "notify", payload)
+        except PublishError as error:
+            log.warning("notification %s not sent (%s)", key, type(error).__name__)
+            return False
+        return True
+
     async def update_entry(self, entry: str, data: dict[str, Any]) -> None:
         request_id = uuid.uuid4().hex
         deadline = now_ms() + int(self.update_deadline * 1000)
@@ -474,6 +519,16 @@ class Hub:
                 "".join(traceback.format_tb(error.__traceback__)),
             )
             return {"type": "error", "message": "Internal error"}
+
+
+NOTICE_KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def _title(text: str) -> str:
+    cleaned = " ".join("".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in text).split())
+    if not cleaned:
+        raise ValueError("empty notification title")
+    return cleaned[:TITLE_LENGTH]
 
 
 class Problem:

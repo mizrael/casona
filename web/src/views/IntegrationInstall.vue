@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
 import TrustRow from '../components/TrustRow.vue'
 import { locale, t } from '../i18n'
-import { ageDays, installError, loadJobs, pollFlow, running as isRunning, SEVERITY, shortDigest, sourceHost, stages, type FlowView, type Scan } from '../installer'
+import { ageDays, installError, pollFlow, running as isRunning, SEVERITY, shortDigest, sourceHost, stages, type FlowView, type Scan } from '../installer'
 import { pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 
@@ -52,7 +52,6 @@ async function follow() {
     flow.value = view
   })
   if (gone) return
-  void loadJobs()
   if (!result) {
     missing.value = true
     return
@@ -83,7 +82,6 @@ async function install() {
     return
   }
   flow.value = data
-  void loadJobs()
   await follow()
 }
 
@@ -95,13 +93,11 @@ async function anyway() {
     return
   }
   flow.value = data
-  void loadJobs()
   await follow()
 }
 
 async function cancel() {
   await api.DELETE('/plugins/install/{flow}', { params: { path: { flow: flowId.value } } })
-  void loadJobs()
   await router.replace({ name: 'integrations' })
 }
 
@@ -118,7 +114,6 @@ async function again() {
   scan.value = null
   await router.replace({ name: 'integration-install', params: { flow: data.flow } })
   flow.value = data
-  void loadJobs()
 }
 </script>
 

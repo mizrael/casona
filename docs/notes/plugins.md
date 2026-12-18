@@ -19,6 +19,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 | `state` | p→c | `{entry, device, entity, state, available, request?}` (`device`, `entity` are keys) |
 | `event` | p→c | `{entry, device?, entity?, name, data}` (keys); fired as `<plugin>.<name>`, core adds `device`/`entity` ids to `data` |
 | `log` | p→c | `{level: info\|warning\|error, entry?, device?, message, reason?, code?, details?}`; at most 6 KiB, `entry` must be the plugin's, `device` is a key (see logs.md) |
+| `notify` | p→c | Not retained, ≤ 1 KiB: `{key, level, title, audience?, entry?, device?}` or `{key, clear: true}`; see [notifications](notifications.md) |
 | `metrics` | p→c | Optional QoS 0, not retained, 30 s expiry, ≤1 KiB: `{interval_ms, sent_bytes, suppressed, peak, cpu_cores?, cpu_limit?, memory_bytes?, memory_limit?}`. No device or identity fields. |
 | `reply/<request id>` | both | `{type: "ok"}`, `{type: "error", message, reason?, code?, details?}`, or the setup replies above |
 

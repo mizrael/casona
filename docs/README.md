@@ -1,7 +1,7 @@
 # Casona documentation
 
 - [Getting started](getting-started.md): install, first run, first device
-- [Using Casona](using/README.md): rooms, devices, dashboards, automations, voice
+- [Using Casona](using/README.md): rooms, devices, dashboards, automations, voice, notifications
 - [Integrations](integrations/README.md): ESPHome, Tapo and Kasa, Mysa, Resideo, Neon Clock, [speech](integrations/speech.md), [installing others](integrations/install.md)
 - [Settings](settings/README.md): Secure address, backup, performance, updates
 - [Troubleshooting](troubleshooting.md)

@@ -222,6 +222,62 @@ pub struct LogMessage {
     pub details: Option<Value>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    #[default]
+    Admin,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NotifyTitle {
+    Text(#[schemars(length(min = 1, max = 100))] String),
+    Languages(Languages),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Languages {
+    #[schemars(length(min = 1, max = 100))]
+    pub en: String,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 100))]
+    pub it: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NotifyMessage {
+    Clear(NotifyClear),
+    Post(NotifyPost),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotifyClear {
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9_.-]+$"))]
+    pub key: String,
+    #[schemars(extend("const" = true))]
+    pub clear: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotifyPost {
+    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[A-Za-z0-9_.-]+$"))]
+    pub key: String,
+    pub level: LogLevel,
+    pub title: NotifyTitle,
+    #[serde(default)]
+    pub audience: Audience,
+    #[serde(default)]
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub device: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThermostatMode {
@@ -481,6 +537,7 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("state", schema_for!(StateMessage).to_value()),
         ("event", schema_for!(EventMessage).to_value()),
         ("log", schema_for!(LogMessage).to_value()),
+        ("notify", schema_for!(NotifyMessage).to_value()),
         ("kinds", kinds()),
     ]
 }

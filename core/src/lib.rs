@@ -20,6 +20,7 @@ pub mod metric_history;
 pub mod metrics;
 pub mod model;
 pub mod mqtt;
+pub mod notifications;
 pub mod plugins;
 pub mod state;
 pub mod tls;

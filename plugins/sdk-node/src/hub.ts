@@ -31,6 +31,17 @@ export type SetupResult =
 
 export type LogLevel = 'info' | 'warning' | 'error'
 
+export type Audience = 'admin' | 'all'
+
+export type Title = string | { en: string; it?: string }
+
+export interface NotifyOptions {
+  level?: LogLevel
+  audience?: Audience
+  entry?: string
+  device?: string
+}
+
 export type Reason =
   | 'normal_stop'
   | 'crash'
@@ -82,6 +93,9 @@ type RequestKind = (typeof REQUESTS)[number]
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
 const LOG_LEVELS: readonly string[] = ['info', 'warning', 'error']
 const LOG_LENGTH = 256
+const TITLE_LENGTH = 100
+const MAX_NOTICES = 64
+const NOTICE_KEY = /^[A-Za-z0-9_.-]{1,64}$/
 const SECRET_KEYS = [
   'password',
   'passwd',
@@ -125,6 +139,12 @@ function cleanLog(message: string): string {
   return Array.from(message.replace(/\p{Cc}/gu, ' ')).slice(0, LOG_LENGTH).join('')
 }
 
+function cleanTitle(text: string): string {
+  const cleaned = text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').split(/\s+/).filter(Boolean).join(' ')
+  if (!cleaned) throw new Error('empty notification title')
+  return Array.from(cleaned).slice(0, TITLE_LENGTH).join('')
+}
+
 interface Pending {
   resolve: (reply: Reply) => void
 }
@@ -160,6 +180,7 @@ export class Hub {
   private peak = 0
   private sentBytes = 0
   private commandMs = 0
+  private readonly notices = new Map<string, string>()
 
   constructor(pluginId: string, plugin: Plugin, publish: Publish, options: HubOptions = {}) {
     this.pluginId = pluginId
@@ -312,6 +333,33 @@ export class Hub {
       'log',
       withoutUndefined({ level, entry, device: failure.device, message: cleanLog(message), ...safeFailure(failure) }),
     )
+  }
+
+  async notify(key: string, title: Title, options: NotifyOptions = {}): Promise<void> {
+    const { level = 'warning', audience = 'admin', entry, device } = options
+    if (!NOTICE_KEY.test(key)) throw new Error(`invalid notification key ${key}`)
+    if (!LOG_LEVELS.includes(level) || !['admin', 'all'].includes(audience)) throw new Error('unknown notification level or audience')
+    if (device !== undefined && entry === undefined) throw new Error('a device needs its entry')
+    const texts = typeof title === 'string' ? { en: title } : title
+    if (typeof texts.en !== 'string' || Object.keys(texts).some((k) => k !== 'en' && k !== 'it')) throw new Error('title needs en and may add it')
+    const cleaned = Object.fromEntries(Object.entries(texts).map(([lang, text]) => [lang, cleanTitle(String(text))]))
+    const payload = JSON.stringify(withoutUndefined({ key, level, title: cleaned, audience, entry, device }))
+    if (this.notices.get(key) === payload) return
+    if ((await this.sendNotice(key, payload)) && (this.notices.has(key) || this.notices.size < MAX_NOTICES)) this.notices.set(key, payload)
+  }
+
+  async notifyClear(key: string): Promise<void> {
+    if (this.notices.has(key) && (await this.sendNotice(key, JSON.stringify({ key, clear: true })))) this.notices.delete(key)
+  }
+
+  private async sendNotice(key: string, payload: string): Promise<boolean> {
+    try {
+      await this.publishRaw(this.prefix + 'notify', Buffer.from(payload))
+      return true
+    } catch (error) {
+      this.warn(`notification ${key} not sent (${errorName(error)})`)
+      return false
+    }
   }
 
   async updateEntry(entry: string, data: JsonObject): Promise<void> {

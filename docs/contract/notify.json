@@ -1,0 +1,125 @@
+{
+  "anyOf": [
+    {
+      "$ref": "#/$defs/NotifyClear"
+    },
+    {
+      "$ref": "#/$defs/NotifyPost"
+    }
+  ],
+  "title": "NotifyMessage",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "NotifyClear": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "clear": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "key",
+        "clear"
+      ]
+    },
+    "NotifyPost": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "level": {
+          "$ref": "#/$defs/LogLevel"
+        },
+        "title": {
+          "$ref": "#/$defs/NotifyTitle"
+        },
+        "audience": {
+          "$ref": "#/$defs/Audience",
+          "default": "admin"
+        },
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "key",
+        "level",
+        "title"
+      ]
+    },
+    "LogLevel": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warning",
+        "error"
+      ]
+    },
+    "NotifyTitle": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        {
+          "$ref": "#/$defs/Languages"
+        }
+      ]
+    },
+    "Languages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "it": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 100,
+          "default": null
+        }
+      },
+      "required": [
+        "en"
+      ]
+    },
+    "Audience": {
+      "type": "string",
+      "enum": [
+        "admin",
+        "all"
+      ]
+    }
+  }
+}

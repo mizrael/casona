@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { api, type Schemas } from './api/client'
 import { t, type Key } from './i18n'
 
@@ -62,7 +62,6 @@ export async function loadInstaller(): Promise<void> {
 }
 
 const RUNNING: FlowView['status'][] = ['preparing', 'installing', 'removing']
-const ATTENTION: FlowView['status'][] = ['findings', 'failed', 'expired']
 
 export const running = (view: FlowView) => RUNNING.includes(view.status)
 
@@ -74,23 +73,6 @@ export async function pollFlow(flow: string, stop: () => boolean, tick?: (view: 
     tick?.(data)
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
-}
-
-export const jobs = ref<FlowView[]>([])
-export const visibleJobs = computed(() => jobs.value.filter((j) => j.kind !== 'uninstall' && (running(j) || ATTENTION.includes(j.status))))
-export const attention = computed(() => visibleJobs.value.filter((j) => ATTENTION.includes(j.status)).length)
-let timer: ReturnType<typeof setTimeout> | undefined
-
-export async function loadJobs(): Promise<void> {
-  clearTimeout(timer)
-  const { data } = await api.GET('/plugins/install')
-  jobs.value = data ?? []
-  if (jobs.value.some(running)) timer = setTimeout(() => void loadJobs(), 2000)
-}
-
-export function stopJobs(): void {
-  clearTimeout(timer)
-  jobs.value = []
 }
 
 export type Mark = 'wait' | 'run' | 'ok'
