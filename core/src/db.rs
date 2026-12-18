@@ -131,11 +131,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 4);
-        let (home,): (String,) = sqlx::query_as("SELECT name FROM dashboards WHERE id = 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(home, "Home");
+    }
+
+    #[tokio::test]
+    async fn home_keeps_a_filled_dashboard_and_drops_an_empty_one_for_auto() {
+        for filled in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let pool = before_migration(dir.path(), 19).await;
+            if filled {
+                sqlx::query(
+                    "INSERT INTO widgets (dashboard, position, type, sources) VALUES (1, 0, 'group', '{\"room\":1}')",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+            let home: Option<i64> = sqlx::query_scalar("SELECT dashboard FROM home")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            let boards: Vec<i64> = sqlx::query_scalar("SELECT id FROM dashboards")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            if filled {
+                assert_eq!((home, boards), (Some(1), vec![1]));
+                sqlx::query("DELETE FROM dashboards WHERE id = 1")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                let home: Option<i64> = sqlx::query_scalar("SELECT dashboard FROM home")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                assert_eq!(home, None);
+            } else {
+                assert_eq!((home, boards), (None, vec![]));
+            }
+        }
     }
 
     #[tokio::test]

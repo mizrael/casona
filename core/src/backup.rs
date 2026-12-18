@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
 
 use crate::api::dashboards::{
-    HOME, MAX_DASHBOARDS, MAX_NAME as MAX_DASHBOARD_NAME, MAX_TITLE, MAX_WIDGETS, Sources, WidgetType, check_shape,
+    MAX_DASHBOARDS, MAX_NAME as MAX_DASHBOARD_NAME, MAX_TITLE, MAX_WIDGETS, Sources, WidgetType, check_shape,
 };
 use crate::api::rooms::RoomIcon;
 use crate::auth::{Lang, Role};
@@ -26,7 +26,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 8;
+pub const FORMAT: u32 = 9;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -93,7 +93,17 @@ pub struct Payload {
     pub assistant: crate::assistant::Recognition,
     #[serde(default)]
     pub disabled_plugins: Option<Vec<String>>,
+    #[serde(default)]
+    pub home: Option<Home>,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Home {
+    pub dashboard: Option<i64>,
+}
+
+const OLD_HOME: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -280,8 +290,15 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
         .map_err(|_| OpenError::Damaged)?
         .decrypt(&Nonce::<Aes256Gcm>::from(nonce), AeadPayload { msg: cipher, aad })
         .map_err(|_| OpenError::Passphrase)?;
-    let payload: Payload = serde_json::from_slice(&plain).map_err(|_| OpenError::Damaged)?;
+    let mut payload: Payload = serde_json::from_slice(&plain).map_err(|_| OpenError::Damaged)?;
     if header.format >= 7 && payload.disabled_plugins.is_none() {
+        return Err(OpenError::Damaged);
+    }
+    if header.format >= 9 {
+        if payload.home.is_none() {
+            return Err(OpenError::Damaged);
+        }
+    } else if payload.home.is_some() || !payload.upgrade_home() {
         return Err(OpenError::Damaged);
     }
     let automations = payload.validate().ok_or(OpenError::Damaged)?;
@@ -334,6 +351,20 @@ impl Payload {
         }
     }
 
+    fn upgrade_home(&mut self) -> bool {
+        let Some(at) = self.dashboards.iter().position(|d| d.id == OLD_HOME) else {
+            return false;
+        };
+        let dashboard = if self.dashboards[at].widgets.is_empty() {
+            self.dashboards.remove(at);
+            None
+        } else {
+            Some(OLD_HOME)
+        };
+        self.home = Some(Home { dashboard });
+        true
+    }
+
     fn validate(&self) -> Option<Vec<(String, AutomationBody, Arc<Automation>)>> {
         let users_ok = self.users.iter().all(|u| {
             u.name.len() <= MAX_NAME
@@ -357,7 +388,10 @@ impl Payload {
                     .is_none_or(|m| crate::model::SNAPSHOT_MINUTES.contains(&m))
         }) && unique(self.devices.iter().map(|d| &d.id));
         let dashboards_ok = self.dashboards.len() <= MAX_DASHBOARDS as usize
-            && self.dashboards.iter().any(|d| d.id == HOME)
+            && self
+                .home
+                .as_ref()
+                .is_some_and(|h| h.dashboard.is_none_or(|id| self.dashboards.iter().any(|d| d.id == id)))
             && unique(self.dashboards.iter().map(|d| d.id))
             && self.dashboards.iter().all(|d| {
                 name(&d.name, MAX_DASHBOARD_NAME)
@@ -457,6 +491,11 @@ impl Payload {
             sqlx::query_as("SELECT dashboard, type, sources, title FROM widgets ORDER BY dashboard, position, id")
                 .fetch_all(&mut *conn)
                 .await?;
+        let home = Home {
+            dashboard: sqlx::query_scalar("SELECT dashboard FROM home")
+                .fetch_one(&mut *conn)
+                .await?,
+        };
         let mut dashboards = Vec::new();
         for (id, name) in boards {
             let widgets = widgets
@@ -514,6 +553,7 @@ impl Payload {
             address: None,
             assistant: crate::assistant::Recognition::read(conn).await?,
             disabled_plugins: Some(disabled_plugins),
+            home: Some(home),
         })
     }
 
@@ -620,6 +660,10 @@ impl Payload {
                     .await?;
             }
         }
+        sqlx::query("INSERT INTO home (id, dashboard) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET dashboard = excluded.dashboard")
+            .bind(self.home.as_ref().and_then(|h| h.dashboard))
+            .execute(&mut *conn)
+            .await?;
         for automation in &self.automations {
             sqlx::query("INSERT INTO automations (id, body, updated_at) VALUES (?, ?, ?)")
                 .bind(&automation.id)
@@ -737,8 +781,8 @@ mod tests {
                 snapshot_minutes: Some(60),
             }],
             dashboards: vec![Dashboard {
-                id: HOME,
-                name: "Home".into(),
+                id: 2,
+                name: "Ground floor".into(),
                 widgets: vec![Widget {
                     kind: WidgetType::Group,
                     sources: Sources {
@@ -758,6 +802,7 @@ mod tests {
             }],
             assistant: crate::assistant::Recognition::default(),
             disabled_plugins: Some(vec!["tapo".into()]),
+            home: Some(Home { dashboard: Some(2) }),
             address: Some(crate::address::Saved {
                 name: "demo".into(),
                 ip: "192.168.1.20".into(),
@@ -851,6 +896,8 @@ mod tests {
         raw["devices"][0].as_object_mut().unwrap().remove("always_on");
         raw["devices"][0].as_object_mut().unwrap().remove("snapshot_minutes");
         raw.as_object_mut().unwrap().remove("disabled_plugins");
+        raw.as_object_mut().unwrap().remove("home");
+        raw["dashboards"][0]["id"] = json!(1);
         let current = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
         assert_eq!(open(&current, PASS).err(), Some(OpenError::Damaged));
         let old = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, 1).unwrap();
@@ -865,6 +912,44 @@ mod tests {
             let file = seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT).unwrap();
             assert_eq!(open(&file, PASS).err(), Some(OpenError::Damaged), "{field}");
         }
+    }
+
+    #[test]
+    fn older_formats_keep_a_filled_home_and_turn_an_empty_one_into_auto() {
+        let older = |edit: fn(&mut Value)| {
+            let mut raw = serde_json::to_value(sample()).unwrap();
+            raw.as_object_mut().unwrap().remove("home");
+            raw["dashboards"][0]["id"] = json!(1);
+            edit(&mut raw);
+            open(
+                &seal_raw(&serde_json::to_vec(&raw).unwrap(), PASS, 0, FORMAT - 1).unwrap(),
+                PASS,
+            )
+            .map(|o| o.payload)
+        };
+        let filled = older(|_| {}).unwrap();
+        assert_eq!(
+            (filled.home, filled.dashboards[0].id),
+            (Some(Home { dashboard: Some(1) }), 1)
+        );
+        let empty = older(|raw| {
+            raw["dashboards"][0]["widgets"] = json!([]);
+            raw["dashboards"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id": 4, "name": "Energy", "widgets": []}));
+        })
+        .unwrap();
+        assert_eq!(empty.home, Some(Home { dashboard: None }));
+        assert_eq!(empty.dashboards.iter().map(|d| d.id).collect::<Vec<_>>(), [4]);
+        assert_eq!(
+            older(|raw| raw["dashboards"][0]["id"] = json!(2)).err(),
+            Some(OpenError::Damaged)
+        );
+        assert_eq!(
+            older(|raw| raw["home"] = json!({"dashboard": null})).err(),
+            Some(OpenError::Damaged)
+        );
     }
 
     #[test]
@@ -888,7 +973,8 @@ mod tests {
                 let t = p.users[0].tokens[0].clone();
                 p.users[0].tokens.push(t);
             },
-            |p| p.dashboards[0].id = 2,
+            |p| p.home = None,
+            |p| p.home = Some(Home { dashboard: Some(9) }),
             |p| p.devices[0].room = Some(99),
             |p| p.devices[0].snapshot_minutes = Some(5),
             |p| p.entries[0].plugin = "core".into(),
