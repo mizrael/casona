@@ -73,6 +73,7 @@ pub struct Checked {
     pub digest: String,
     pub installed: bool,
     pub current_digest: Option<String>,
+    pub compose: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -378,7 +379,8 @@ impl Installer {
     pub async fn check(&self, file: &[u8]) -> Result<Checked, CallError> {
         let c: Checked = Self::typed(self.call("check", "-", file, Duration::from_secs(15)).await?)?;
         let current = c.current_digest.as_deref().is_none_or(valid_digest);
-        if !valid_id(&c.id) || !valid_repository(&c.image) || !valid_digest(&c.digest) || !current {
+        let compose = c.compose.get("services").and_then(|s| s.get(&c.id)).is_some();
+        if !valid_id(&c.id) || !valid_repository(&c.image) || !valid_digest(&c.digest) || !current || !compose {
             return Err(CallError::Code("internal".into()));
         }
         Ok(c)
@@ -493,6 +495,19 @@ pub fn author(source: &url::Url) -> String {
         return first.to_owned();
     }
     host
+}
+
+pub fn publisher(repository: &str) -> String {
+    let (registry, rest) = match repository.split_once('/') {
+        Some((first, rest)) if first.contains(['.', ':']) || first == "localhost" => (first, rest),
+        _ => ("docker.io", repository),
+    };
+    let owner = rest.split_once('/').map_or("library", |(owner, _)| owner);
+    match registry {
+        "docker.io" if owner == "library" => "docker.io".into(),
+        "ghcr.io" | "docker.io" | "quay.io" | "registry.gitlab.com" | "codeberg.org" => owner.into(),
+        _ => format!("{registry}/{owner}"),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -759,6 +774,18 @@ mod tests {
         for ip in ["192.0.2.10", "10.0.0.2", "2001:db8::1", "fd00::1"] {
             assert!(allowed(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn publisher_is_the_image_owner_with_its_registry_when_not_well_known() {
+        assert_eq!(publisher("ghcr.io/acme/weather"), "acme");
+        assert_eq!(publisher("acme/weather"), "acme");
+        assert_eq!(publisher("docker.io/library/alpine"), "docker.io");
+        assert_eq!(publisher("alpine"), "docker.io");
+        assert_eq!(
+            publisher("registry.example.com:5000/acme/weather"),
+            "registry.example.com:5000/acme"
+        );
     }
 
     #[test]

@@ -477,6 +477,8 @@ export const it: Record<keyof typeof en, string> = {
   'install.uninstall': "Disinstalla",
   'install.uninstallQ': "Disinstallare {name}?",
   'install.trust': "Mi fido di",
+  'install.and': 'e',
+  'install.view': 'File Compose',
   'install.hardened': "Isolata",
   'install.findings': "Vulnerabilità",
   'install.notScanned': "Non analizzata",

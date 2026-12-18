@@ -8,7 +8,7 @@ Only install integrations you trust. Each one runs with CPU and memory limits bu
 
 1. Open **Integrations** and tap **+**.
 2. Paste the link to the integration's Compose file and tap **Next**.
-3. Check the source and image, turn on **I trust** *author*, and tap **Install**.
+3. Check the website and image, tap the website to see the full link, and tap **Compose file** to see exactly what Casona will run. Turn on **I trust** *website and publisher* and tap **Install**.
 4. Casona downloads the image and scans it for known vulnerabilities. If it finds any, or can't scan, it shows the list or the database date: tap **Install anyway** or **Cancel**. Each vulnerability links to its advisory.
 5. The integration's page opens. Add connections from there.
 
@@ -26,15 +26,15 @@ The author gives you a link to a Compose file. In the install folder (`~/.local/
 ./integration.sh add https://example.com/hello/compose.yml
 ```
 
-It needs `jq` (built into macOS 15; on Linux, `sudo apt install jq`). It accepts only `https://` links and refuses files that ask for more than one locked-down container on Casona's message network, such as host folders, extra privileges or host networking. Then it asks whether you trust the author:
+It needs `jq` (built into macOS 15; on Linux, `sudo apt install jq`). It accepts only `https://` links and refuses files that ask for more than one locked-down container on Casona's message network, such as host folders, extra privileges or host networking. It prints the Compose file it will run, then asks whether you trust where it came from and who published the image:
 
 ```text
 Source: https://example.com/hello/compose.yml
-Image: ghcr.io/example/hello@sha256:0123…
-Trust example.com and install hello? [y/N]
+Image: ghcr.io/acme/hello@sha256:0123…
+Trust example.com and acme and install hello? [y/N]
 ```
 
-The author is the account on GitHub, GitLab or Codeberg, otherwise the website. Casona doesn't verify who they are: answer `y` only if you trust them to run code on your network.
+The first name is the account on GitHub, GitLab or Codeberg, otherwise the website. The second is the image's owner on its registry (with the registry, unless it's GitHub, Docker Hub, Quay, GitLab or Codeberg). When both are the same, it names it once. Casona doesn't verify who they are: answer `y` only if you trust them to run code on your network.
 
 It then downloads the image and scans it for known vulnerabilities. If it finds any, or can't scan, it asks again:
 

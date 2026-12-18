@@ -3300,6 +3300,12 @@
                   "null"
                 ]
               },
+              "compose": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "current_digest": {
                 "type": [
                   "string",
@@ -3326,6 +3332,12 @@
               },
               "kind": {
                 "$ref": "#/components/schemas/FlowKind"
+              },
+              "publisher": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "source": {
                 "type": [

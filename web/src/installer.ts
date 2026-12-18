@@ -40,10 +40,8 @@ export const SEVERITY: Record<Severity, { key: Key; cls: string }> = {
   low: { key: 'install.low1', cls: 'l' },
 }
 
-export function sourceParts(source: string | null | undefined): { host: string; path: string } {
-  if (!source) return { host: '', path: '' }
-  const url = new URL(source)
-  return { host: url.host, path: url.pathname.replace(/^\/+/, '') }
+export function sourceHost(source: string | null | undefined): string {
+  return source ? new URL(source).host : ''
 }
 
 export function shortDigest(digest: string | null | undefined): string {

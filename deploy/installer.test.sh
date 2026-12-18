@@ -70,7 +70,7 @@ done
 cat > "$tmp/dir/integration.sh" <<'SH'
 #!/bin/sh
 case "$(cat "$2")" in
-  ok) echo "id=demo image=ghcr.io/example/demo@sha256:$(printf 'b%.0s' $(seq 64))" ;;
+  ok) printf '{"services":{"demo":{"image":"ghcr.io/example/demo@sha256:%s"}}}\n' "$(printf 'b%.0s' $(seq 64))" ;;
   unpinned) echo error=image >&2; exit 1 ;;
   extra) echo error=key:privileged >&2; exit 1 ;;
   *) echo "something odd" >&2; exit 1 ;;
@@ -92,7 +92,8 @@ expect() {
   got=$(request "$1" "$2" "$3")
   [ "$got" = "$4" ] || fail "$1 $2: expected $4, got $got"
 }
-expect check - ok '{"ok":true,"id":"demo","image":"ghcr.io/example/demo","digest":"sha256:'"$(printf 'b%.0s' {1..64})"'","installed":true,"current_digest":"sha256:'"$(printf 'a%.0s' {1..64})"'"}'
+b64=$(printf 'b%.0s' {1..64})
+expect check - ok '{"ok":true,"id":"demo","image":"ghcr.io/example/demo","digest":"sha256:'"$b64"'","installed":true,"compose":{"services":{"demo":{"image":"ghcr.io/example/demo@sha256:'"$b64"'"}}},"current_digest":"sha256:'"$(printf 'a%.0s' {1..64})"'"}'
 expect check - unpinned '{"ok":false,"code":"not_pinned"}'
 expect check - extra '{"ok":false,"code":"not_allowed"}'
 expect check - odd '{"ok":false,"code":"internal"}'

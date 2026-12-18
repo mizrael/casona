@@ -80,14 +80,16 @@ restore() {
 
 case "$op" in
   check)
-    timeout 15 ./integration.sh check "$file" > "$tmp/out" 2> "$tmp/err" || fail "$(code)"
-    id=$(sed -n 's/^id=\([a-z0-9_]*\) image=.*/\1/p' "$tmp/out")
-    image=$(sed -n 's/^id=[a-z0-9_]* image=\(.*\)$/\1/p' "$tmp/out")
+    timeout 15 ./integration.sh render "$file" > "$tmp/out" 2> "$tmp/err" || fail "$(code)"
+    id=$(jq -r '.services | keys[0]' "$tmp/out" 2> /dev/null)
     matches "$id" "$id_pattern" || fail internal
+    image=$(image_of "$id" "$tmp/out")
     current=''
     if installed "$id"; then current=$(digest_of "$id" "integrations/$id.yml"); fi
     ok "$(jq -n --arg id "$id" --arg image "${image%@*}" --arg digest "${image#*@}" --arg current "$current" \
-      '{$id, $image, $digest, installed: ($current != "")} + (if $current == "" then {} else {current_digest: $current} end)')"
+      --slurpfile compose "$tmp/out" \
+      '{$id, $image, $digest, installed: ($current != ""), compose: $compose[0]}
+        + (if $current == "" then {} else {current_digest: $current} end)')"
     ;;
   prepare)
     lock

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { ageDays, installError, shortDigest, sourceParts } from './installer'
+import { ageDays, installError, shortDigest, sourceHost } from './installer'
 
 describe('installer helpers', () => {
-  it('splits the effective source into host and path', () => {
-    expect(sourceParts('https://raw.example.com/acme/hello/compose.yml')).toEqual({ host: 'raw.example.com', path: 'acme/hello/compose.yml' })
-    expect(sourceParts(null)).toEqual({ host: '', path: '' })
+  it('shows only the host of the effective source', () => {
+    expect(sourceHost('https://raw.example.com:8443/acme/hello/compose.yml')).toBe('raw.example.com:8443')
+    expect(sourceHost(null)).toBe('')
   })
 
   it('shortens the digest to twelve hex characters', () => {

@@ -1148,12 +1148,14 @@ export interface components {
         };
         FlowView: components["schemas"]["FlowStatus"] & {
             author?: string | null;
+            compose?: Record<string, unknown> | null;
             current_digest?: string | null;
             digest?: string | null;
             flow: string;
             id: string;
             image?: string | null;
             kind: components["schemas"]["FlowKind"];
+            publisher?: string | null;
             source?: string | null;
         };
         FoundItem: {

@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
 import Toggle from '../components/Toggle.vue'
 import { locale, t } from '../i18n'
-import { ageDays, installError, pollFlow, SEVERITY, shortDigest, sourceParts, type FlowView, type Scan } from '../installer'
+import { ageDays, installError, pollFlow, SEVERITY, shortDigest, sourceHost, type FlowView, type Scan } from '../installer'
 import { pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 
@@ -14,12 +14,18 @@ const router = useRouter()
 const flowId = computed(() => String(route.params.flow))
 const flow = ref<FlowView | null>(null)
 const trusted = ref(false)
+const showSource = ref(false)
+const viewer = ref<HTMLDialogElement>()
+const composeText = computed(() => (flow.value?.compose ? JSON.stringify(flow.value.compose, null, 2) : ''))
 const error = ref('')
 const missing = ref(false)
 let gone = false
 const { load } = useInventory()
 
-const source = computed(() => sourceParts(flow.value?.source))
+const host = computed(() => sourceHost(flow.value?.source))
+const trustLabel = computed(() =>
+  [t('install.trust'), flow.value?.author, ...(flow.value?.publisher ? [t('install.and'), flow.value.publisher] : [])].join(' '),
+)
 const update = computed(() => flow.value?.kind === 'update')
 const running = computed(() => flow.value?.status === 'preparing' || flow.value?.status === 'installing')
 const scan = ref<Scan | null>(null)
@@ -149,21 +155,32 @@ async function cancel() {
         <span class="name">{{ pluginTitle(flow.id) }}</span>
       </div>
       <section class="card">
-        <div class="row"><span class="ico"><Icon name="globe" /></span><span class="name">{{ source.host }}<small class="src">{{ source.path }}</small></span></div>
+        <button class="row source" type="button" :title="flow.source ?? ''" :aria-expanded="showSource" @click="showSource = !showSource">
+          <span class="ico"><Icon name="globe" /></span>
+          <span class="name">{{ host }}<small v-if="showSource" class="src">{{ flow.source }}</small></span>
+        </button>
         <div class="row">
           <span class="ico"><Icon name="box" /></span>
           <span class="name">{{ flow.image }}<small class="src">{{ shortDigest(flow.digest) }}</small></span>
         </div>
+        <button v-if="composeText" class="row source" type="button" aria-haspopup="dialog" @click="viewer?.showModal()">
+          <span class="ico"><Icon name="file" /></span><span class="name">{{ t('install.view') }}</span><span class="chev"><Icon name="next" /></span>
+        </button>
         <div class="facts">
           <span class="pill"><Icon name="cpu" />0.5</span>
           <span class="pill"><Icon name="gauge" />384 MB</span>
           <span class="pill" :aria-label="t('install.hardened')"><Icon name="shield" /></span>
         </div>
       </section>
+      <dialog ref="viewer" class="card compose-view" aria-labelledby="compose-title">
+        <h2 id="compose-title">{{ pluginTitle(flow.id) }}</h2>
+        <pre>{{ composeText }}</pre>
+        <button class="btn secondary block" type="button" autofocus @click="viewer?.close()">{{ t('common.close') }}</button>
+      </dialog>
       <div v-if="!update" class="card row trust">
         <span class="ico"><Icon name="user" /></span>
-        <span class="name">{{ t('install.trust') }} <b>{{ flow.author }}</b></span>
-        <Toggle :on="trusted" :label="`${t('install.trust')} ${flow.author}`" :disabled="flow.status !== 'confirm'" @toggle="trusted = !trusted" />
+        <span class="name">{{ t('install.trust') }} <b>{{ flow.author }}</b><template v-if="flow.publisher"> {{ t('install.and') }} <b>{{ flow.publisher }}</b></template></span>
+        <Toggle :on="trusted" :label="trustLabel" :disabled="flow.status !== 'confirm'" @toggle="trusted = !trusted" />
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="actions">

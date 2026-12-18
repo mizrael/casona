@@ -71,9 +71,12 @@ pub struct FlowView {
     pub kind: FlowKind,
     pub source: Option<String>,
     pub author: Option<String>,
+    pub publisher: Option<String>,
     pub image: Option<String>,
     pub digest: Option<String>,
     pub current_digest: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    pub compose: Option<serde_json::Value>,
     #[serde(flatten)]
     pub status: FlowStatus,
 }
@@ -230,15 +233,19 @@ async fn has_connections(state: &AppState, id: &str) -> ApiResult<bool> {
 }
 
 fn view(checked: &Checked, kind: FlowKind, source: &url::Url) -> FlowView {
+    let author = installer::author(source);
+    let publisher = installer::publisher(&checked.image);
     FlowView {
         flow: random_secret(),
         id: checked.id.clone(),
         kind,
         source: Some(source.to_string()),
-        author: Some(installer::author(source)),
+        publisher: Some(publisher).filter(|p| !p.eq_ignore_ascii_case(&author)),
+        author: Some(author),
         image: Some(checked.image.clone()),
         digest: Some(checked.digest.clone()),
         current_digest: checked.current_digest.clone(),
+        compose: Some(checked.compose.clone()),
         status: FlowStatus::Confirm,
     }
 }
@@ -446,12 +453,13 @@ async fn saved(state: &AppState, view: &FlowView, user: i64) -> anyhow::Result<(
         return Ok(());
     }
     sqlx::query(
-        "INSERT OR REPLACE INTO installed_plugins (id, url, repository, author, trusted_by, trusted_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO installed_plugins (id, url, repository, author, publisher, trusted_by, trusted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&view.id)
     .bind(&view.source)
     .bind(&view.image)
     .bind(&view.author)
+    .bind(view.image.as_deref().map(installer::publisher))
     .bind(user)
     .bind(now_ms())
     .execute(&state.pool)
@@ -660,9 +668,11 @@ async fn uninstall(
         kind: FlowKind::Uninstall,
         source: None,
         author: None,
+        publisher: None,
         image: None,
         digest,
         current_digest: None,
+        compose: None,
         status: FlowStatus::Removing,
     };
     let view = store(installer, &admin, view, Vec::new())?;

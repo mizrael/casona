@@ -475,6 +475,8 @@ export const en = {
   'install.uninstall': "Uninstall",
   'install.uninstallQ': "Uninstall {name}?",
   'install.trust': "I trust",
+  'install.and': 'and',
+  'install.view': 'Compose file',
   'install.hardened': "Locked down",
   'install.findings': "Vulnerabilities",
   'install.notScanned': "Not scanned",
