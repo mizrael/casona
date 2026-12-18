@@ -3037,14 +3037,18 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
 
     let pool = db::open(&dir.path().join("t.db")).await.unwrap();
     let hub = Hub::spawn(vec![]);
-    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let entries = Entries::new(
+        pool.clone(),
+        MasterKey::from_bytes(&rand::random::<[u8; 32]>()).unwrap(),
+    );
+    let password = auth::random_secret();
     let (out_tx, mut out) = mpsc::channel(1024);
     let (tx, rx) = mpsc::channel(64);
     let logs = Logs::spawn(pool.clone());
     let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
         .await
         .unwrap();
-    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+    auth::create_user(&pool, "admin", password.clone(), Role::Admin)
         .await
         .unwrap();
     let automations = Automations::load(pool.clone()).await.unwrap();
@@ -3056,7 +3060,7 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
         false,
         None,
     );
-    let admin = login(&router, "admin", "admin-password-1").await;
+    let admin = login(&router, "admin", &password).await;
     tx.send(Input::Connected).await.unwrap();
     tx.send(Input::Message {
         topic: "hub/plugins/acme/manifest".into(),
