@@ -2751,10 +2751,12 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         summary["counts"],
-        json!({"users": 2, "tokens": 1, "rooms": 1, "dashboards": 1, "automations": 0, "connections": 1})
+        json!({"users": 2, "tokens": 1, "rooms": 1, "dashboards": 1, "automations": 0, "connections": 1, "settings": 2})
     );
+    assert_eq!((&summary["issues"], &summary["more"]), (&json!([]), &json!(0)));
+    assert_eq!(summary["format"], summary["supported"]);
 
-    let (status, _) = upload(
+    let (status, report) = upload(
         &t.router,
         "/api/v1/backup/restore",
         Some(&admin),
@@ -2763,7 +2765,7 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
         PASSPHRASE,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!((status, &report), (StatusCode::OK, &summary));
     let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             match ws.next().await {
@@ -2851,7 +2853,7 @@ async fn first_run_needs_the_setup_code_and_it_works_once() {
     let restore = "/api/v1/backup/restore";
     assert_eq!(
         upload(&t.router, restore, None, Some(&code), &file, PASSPHRASE).await.0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     assert_eq!(
         upload(&t.router, restore, None, Some(&code), &file, PASSPHRASE).await.0,

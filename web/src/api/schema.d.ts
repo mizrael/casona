@@ -1050,6 +1050,18 @@ export interface components {
             if?: components["schemas"]["If"] | null;
             when: components["schemas"]["When"];
         };
+        BackupIssue: {
+            level: components["schemas"]["BackupLevel"];
+            name?: string | null;
+            reason: components["schemas"]["BackupReason"];
+            section: components["schemas"]["BackupSection"];
+        };
+        /** @enum {string} */
+        BackupLevel: "warning" | "error";
+        /** @enum {string} */
+        BackupReason: "newer" | "unknown_section" | "unknown_fields" | "missing" | "invalid" | "duplicate" | "too_many" | "room_cleared" | "widgets_dropped" | "home_auto" | "unavailable";
+        /** @enum {string} */
+        BackupSection: "file" | "users" | "tokens" | "rooms" | "devices" | "dashboards" | "automations" | "connections" | "settings";
         BackupStatus: {
             core_revision?: string | null;
             core_version: string;
@@ -1064,6 +1076,7 @@ export interface components {
             connections: number;
             dashboards: number;
             rooms: number;
+            settings: number;
             tokens: number;
             users: number;
         };
@@ -1264,6 +1277,12 @@ export interface components {
             counts: components["schemas"]["Counts"];
             /** Format: int64 */
             created: number;
+            /** Format: int32 */
+            format: number;
+            issues: components["schemas"]["BackupIssue"][];
+            more: number;
+            /** Format: int32 */
+            supported: number;
             version: string;
         };
         InstallRequest: {
@@ -2464,11 +2483,13 @@ export interface operations {
         };
         responses: {
             /** @description Replaced; every session ends */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Inspected"];
+                };
             };
             400: {
                 headers: {

@@ -20,7 +20,7 @@ use utoipa_axum::routes;
 use super::auth::cookie;
 use crate::app::AppState;
 use crate::auth::{self, Admin, AuthUser, ClientIp, Credential, FirstRun, Role, User};
-use crate::backup::{self, Counts, OpenError, Opened, Payload};
+use crate::backup::{self, Counts, Issue, OpenError, Opened, Payload, Reason, Section};
 use crate::contract::LogLevel;
 use crate::error::{ApiError, ApiResult};
 use crate::logs::{CORE, CORE_VERSION, Log};
@@ -169,7 +169,38 @@ pub struct RestoreRequest {
 pub struct Inspected {
     pub created: i64,
     pub version: String,
+    pub format: u32,
+    pub supported: u32,
     pub counts: Counts,
+    pub issues: Vec<Issue>,
+    pub more: usize,
+}
+
+impl Inspected {
+    fn of(opened: &Opened) -> Inspected {
+        Inspected {
+            created: opened.created,
+            version: opened.version.clone(),
+            format: opened.format,
+            supported: backup::FORMAT,
+            counts: opened.payload.counts(),
+            issues: opened.report.issues.clone(),
+            more: opened.report.more,
+        }
+    }
+}
+
+fn fit(state: &AppState, opened: &mut Opened) {
+    if !opened.payload.entries.is_empty() && state.plugins.is_none() {
+        opened.payload.entries.clear();
+        opened.report.error(Section::Connections, Reason::Unavailable, None);
+    }
+    if opened.payload.address.is_some() && state.address.is_none() {
+        opened.payload.address = None;
+        opened
+            .report
+            .warn(Section::Settings, Reason::Unavailable, Some("address"));
+    }
 }
 
 async fn open_upload(state: &AppState, ip: IpAddr, body: Body) -> ApiResult<(Opened, OwnedSemaphorePermit)> {
@@ -194,8 +225,9 @@ async fn open_upload(state: &AppState, ip: IpAddr, body: Body) -> ApiResult<(Ope
         .await
         .map_err(|e| ApiError::Internal(e.into()))?;
     match opened {
-        Ok(opened) => {
+        Ok(mut opened) => {
             state.backup_limit.succeed(ip);
+            fit(state, &mut opened);
             Ok((opened, permit))
         }
         Err(e) => {
@@ -219,16 +251,12 @@ async fn inspect(
     body: Body,
 ) -> ApiResult<Json<Inspected>> {
     let (opened, _permit) = open_upload(&state, ip, body).await?;
-    Ok(Json(Inspected {
-        created: opened.created,
-        version: opened.version,
-        counts: opened.payload.counts(),
-    }))
+    Ok(Json(Inspected::of(&opened)))
 }
 
 #[utoipa::path(post, path = "/backup/restore", tag = "backup", request_body = RestoreRequest,
     params(("x-casona-setup-code" = Option<String>, Header, description = "First run only")),
-    responses((status = 204, description = "Replaced; every session ends"), (status = 400), (status = 403), (status = 409),
+    responses((status = 200, body = Inspected, description = "Replaced; every session ends"), (status = 400), (status = 403), (status = 409),
         (status = 422), (status = 429), (status = 503)))]
 async fn restore(
     restorer: Restorer,
@@ -237,19 +265,14 @@ async fn restore(
     body: Body,
 ) -> ApiResult<impl IntoResponse> {
     let (opened, permit) = open_upload(&state, ip, body).await?;
-    if !opened.payload.entries.is_empty() && state.plugins.is_none() {
-        return Err(ApiError::Unavailable("plugins are disabled".into()));
-    }
-    if opened.payload.address.is_some() && state.address.is_none() {
-        return Err(ApiError::Unavailable("secure address needs the master key".into()));
-    }
+    let report = Inspected::of(&opened);
     let caller = match restorer {
         Restorer::Admin(user) => Some(user.credential),
         Restorer::FirstRun => None,
     };
     let task = tokio::spawn(replace(state, caller, opened, permit));
     task.await.map_err(|e| ApiError::Internal(e.into()))??;
-    Ok((StatusCode::NO_CONTENT, AppendHeaders([(SET_COOKIE, cookie("", 0))])))
+    Ok((AppendHeaders([(SET_COOKIE, cookie("", 0))]), Json(report)))
 }
 
 async fn replace(
@@ -299,7 +322,9 @@ async fn replace(
             }
         }
         opened.payload.write(&mut tx, entries).await?;
-        if let Some(address) = &state.address {
+        if let Some(address) = &state.address
+            && !opened.payload.keep_address
+        {
             address.import(&mut tx, opened.payload.address.as_ref()).await?;
         }
         tx.commit().await?;
@@ -321,8 +346,10 @@ async fn replace(
     if let Err(e) = state.hub.send(Update::ReplaceLabels(opened.payload.labels())).await {
         tracing::error!(error = %e, "restored labels not applied");
     }
-    if let Some(plugins) = plugins {
-        plugins.replace_disabled(opened.payload.disabled()).await;
+    if let Some(plugins) = plugins
+        && let Some(disabled) = opened.payload.disabled()
+    {
+        plugins.replace_disabled(disabled).await;
     }
     state.hub.sync().await;
     if let Some(cameras) = &state.cameras {
@@ -340,7 +367,16 @@ async fn replace(
     state.flows.lock().unwrap_or_else(|e| e.into_inner()).clear();
     state.setup_code.clear();
     state.layout.changed();
-    state.logs.write(Log::new(CORE, LogLevel::Info, "Settings restored"));
+    let issues = opened.report.issues.len() + opened.report.more;
+    state.logs.write(if issues == 0 {
+        Log::new(CORE, LogLevel::Info, "Settings restored")
+    } else {
+        Log::new(
+            CORE,
+            LogLevel::Warning,
+            format!("Settings restored with {issues} issues"),
+        )
+    });
     Ok(())
 }
 

@@ -675,8 +675,15 @@
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "Replaced; every session ends"
+          "200": {
+            "description": "Replaced; every session ends",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inspected"
+                }
+              }
+            }
           },
           "400": {},
           "403": {},
@@ -2707,6 +2714,68 @@
         },
         "additionalProperties": false
       },
+      "BackupIssue": {
+        "type": "object",
+        "required": [
+          "level",
+          "section",
+          "reason"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/BackupLevel"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BackupReason"
+          },
+          "section": {
+            "$ref": "#/components/schemas/BackupSection"
+          }
+        }
+      },
+      "BackupLevel": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "error"
+        ]
+      },
+      "BackupReason": {
+        "type": "string",
+        "enum": [
+          "newer",
+          "unknown_section",
+          "unknown_fields",
+          "missing",
+          "invalid",
+          "duplicate",
+          "too_many",
+          "room_cleared",
+          "widgets_dropped",
+          "home_auto",
+          "unavailable"
+        ]
+      },
+      "BackupSection": {
+        "type": "string",
+        "enum": [
+          "file",
+          "users",
+          "tokens",
+          "rooms",
+          "devices",
+          "dashboards",
+          "automations",
+          "connections",
+          "settings"
+        ]
+      },
       "BackupStatus": {
         "type": "object",
         "required": [
@@ -2754,7 +2823,8 @@
           "rooms",
           "dashboards",
           "automations",
-          "connections"
+          "connections",
+          "settings"
         ],
         "properties": {
           "automations": {
@@ -2770,6 +2840,10 @@
             "minimum": 0
           },
           "rooms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settings": {
             "type": "integer",
             "minimum": 0
           },
@@ -3658,7 +3732,11 @@
         "required": [
           "created",
           "version",
-          "counts"
+          "format",
+          "supported",
+          "counts",
+          "issues",
+          "more"
         ],
         "properties": {
           "counts": {
@@ -3667,6 +3745,26 @@
           "created": {
             "type": "integer",
             "format": "int64"
+          },
+          "format": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupIssue"
+            }
+          },
+          "more": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "supported": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           },
           "version": {
             "type": "string"

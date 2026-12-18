@@ -2,10 +2,10 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, errorText, type Schemas } from '../api/client'
-import { WRONG_PASSPHRASE, base64, size, word } from '../backup'
+import { TILES, WRONG_PASSPHRASE, base64, errorsIn, issueView, size, word } from '../backup'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
-import { locale, t, type Key } from '../i18n'
+import { locale, t } from '../i18n'
 import type { IconName } from '../icons'
 import { setUser } from '../session'
 
@@ -20,22 +20,25 @@ const busy = ref(false)
 const error = ref('')
 const bad = ref<'file' | 'passphrase' | 'code' | null>(null)
 const summary = ref<Schemas['Inspected'] | null>(null)
-const done = ref(false)
+const report = ref<Schemas['Inspected'] | null>(null)
 const steps: IconName[] = ['upload', 'list', 'check']
-const step = computed(() => (done.value ? 3 : summary.value ? 2 : 1))
+const step = computed(() => (report.value ? 3 : summary.value ? 2 : 1))
+const shown = computed(() => report.value ?? summary.value)
 
 const counts = computed(() => {
-  const c = summary.value?.counts
-  if (!c) return []
-  const item = (n: number, icon: IconName, one: Key, many: Key) => ({ n, icon, label: t(word(n, one, many)) })
-  return [
-    item(c.users, 'users', 'restore.user.one', 'restore.user.other'),
-    item(c.rooms, 'house', 'restore.room.one', 'restore.room.other'),
-    item(c.dashboards, 'layout', 'restore.dashboard.one', 'restore.dashboard.other'),
-    item(c.automations, 'zap', 'restore.automation.one', 'restore.automation.other'),
-    item(c.connections, 'plug', 'restore.connection.one', 'restore.connection.other'),
-    item(c.tokens, 'key', 'restore.token.one', 'restore.token.other'),
-  ]
+  const file = shown.value
+  if (!file) return []
+  return TILES.map((tile) => {
+    const n = file.counts[tile.count]
+    return { n, icon: tile.icon, label: t(word(n, tile.one, tile.many)), missing: errorsIn(file.issues, tile.sections) }
+  })
+})
+
+const issues = computed(() => {
+  const file = shown.value
+  if (!file) return { warning: [], error: [] }
+  const views = (level: 'warning' | 'error') => file.issues.filter((i) => i.level === level).map((i) => issueView(i, file))
+  return { warning: views('warning'), error: views('error') }
 })
 
 function pick(event: Event) {
@@ -78,10 +81,11 @@ async function inspect() {
 }
 
 async function restore() {
-  if (!(await send('/backup/restore'))) return
+  const result = await send('/backup/restore')
+  if (!result) return
   passphrase.value = ''
   if (!firstRun.value) setUser(null)
-  done.value = true
+  report.value = result.data as Schemas['Inspected']
 }
 
 const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day: 'numeric', month: 'short' })
@@ -90,7 +94,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 <template>
   <main :class="['app', 'narrow', { login: firstRun }]">
     <header class="top">
-      <RouterLink v-if="!done" class="icon-btn" :to="close" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
+      <RouterLink v-if="!report" class="icon-btn" :to="close" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
       <h1><Icon name="upload" />{{ t('title.restore') }}</h1>
     </header>
     <nav class="steps" :aria-label="t('common.steps')">
@@ -130,6 +134,10 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
         <div class="counts">
           <div v-for="c in counts" :key="c.icon" role="img" :aria-label="`${c.n} ${c.label}`"><Icon :name="c.icon" />{{ c.n }}<small>{{ c.label }}</small></div>
         </div>
+        <div v-if="summary.issues.length" class="chips">
+          <span v-if="issues.warning.length" class="pill warn" role="img" :aria-label="`${issues.warning.length} ${t('restore.warnings')}`"><Icon name="warn" />{{ issues.warning.length }}</span>
+          <span v-if="issues.error.length" class="pill err" role="img" :aria-label="`${issues.error.length} ${t('restore.errors')}`"><Icon name="err" />{{ issues.error.length }}</span>
+        </div>
       </section>
       <div v-if="firstRun" class="actions">
         <button class="btn secondary" type="button" :aria-label="t('common.back')" @click="summary = null"><Icon name="back" /></button>
@@ -140,9 +148,29 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
         <ConfirmButton class="edge" big icon="upload" :label="t('restore.replace')" :title="t('confirm.restore')" :confirm="t('restore.replace')" :disabled="busy" @confirm="restore"><p>{{ t('confirm.restoreEffect') }}</p></ConfirmButton>
       </div>
     </template>
-    <template v-else>
-      <div class="done-mark"><Icon name="check" size="xl" /></div>
-      <div class="actions"><RouterLink class="btn block" :to="next"><Icon name="next" />{{ t('common.next') }}</RouterLink></div>
+    <template v-else-if="report">
+      <section class="card report">
+        <h2><Icon name="check" class="ok" />{{ t('restore.imported') }}</h2>
+        <div class="counts">
+          <div v-for="c in counts" :key="c.icon" role="img" :aria-label="`${c.n} ${c.label}`">
+            <span v-if="c.missing" class="miss">−{{ c.missing }}</span><Icon :name="c.icon" />{{ c.n }}<small>{{ c.label }}</small>
+          </div>
+        </div>
+      </section>
+      <section v-for="level in (['warning', 'error'] as const)" v-show="issues[level].length" :key="level" class="card report">
+        <h2>
+          <Icon :name="level === 'warning' ? 'warn' : 'err'" :class="level" />{{ t(level === 'warning' ? 'restore.warnings' : 'restore.errors') }}
+          <span :class="['pill', level === 'warning' ? 'warn' : 'err']">{{ issues[level].length }}</span>
+        </h2>
+        <ul class="issues">
+          <li v-for="(issue, i) in issues[level]" :key="i" class="row">
+            <span :class="['lvl', level]"><Icon :name="issue.icon" /></span>
+            <span class="name"><b v-if="issue.mono" class="mono-key">{{ issue.title }}</b><template v-else>{{ issue.title }}</template><small>{{ issue.detail }}</small></span>
+          </li>
+        </ul>
+      </section>
+      <p v-if="report.more" class="report-more"><span class="pill err">+{{ report.more }}</span></p>
+      <div class="actions"><RouterLink class="btn block" :to="next"><Icon name="next" />{{ t('common.done') }}</RouterLink></div>
     </template>
   </main>
 </template>
