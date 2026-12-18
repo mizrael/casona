@@ -44,10 +44,17 @@ How to connect your devices to Casona. You need to be an admin.
 
 ## Removing a connection
 
-Open the integration, open the connection, tap **Remove** and confirm. Casona stops the connection and deletes it with all its devices. Dashboards and automations that used them aren't changed; update them yourself.
+![Edit device with the dialog Remove H200 Hub and its 4 devices?, the hub and its sensors listed, Cancel and Remove](../images/connection.webp)
+
+Tap **Remove** on a device's edit page, or on the connection's page (open the integration, then the connection). Casona asks, for example, **Remove H200 Hub and its 4 devices?** and lists every device that goes, such as a hub's sensors or a strip's outlets. Tap **Remove** to confirm, or **Cancel**. Casona stops the connection and deletes it with all its devices. Dashboards and automations that used them aren't changed; update them yourself.
+
+To keep a device that's still there out of the way, turn it off instead. A device that's gone, for example a sensor unpaired from its hub, disappears on its own once the integration stops reporting it.
 
 To remove the integration itself, open it and tap **Uninstall**, or see [Install another integration](install.md#remove-it). To pause it instead, turn it off with the switch on its page.
 
 ## Setting a connection up again
 
-Some errors say "set ... up again". Go to **Integrations**, open the integration, open the connection, tap **Remove** and confirm, then **Add** it again. Casona treats the new connection's devices as new: pick their rooms again and update any dashboards and automations that used the old ones.
+Some errors say "set ... up again", for example after a password change. Open the connection, tap **Update** and fill in the setup steps again. Casona keeps the connection's devices, names, rooms, dashboards and automations, and its IP address. **Update** shows only while the integration is online and on.
+
+- Signing in to a different account replaces the connection's devices with that account's.
+- If the device moved to another IP address, or for a Neon Clock, remove the connection and **Add** it again. Casona treats the new connection's devices as new: pick their rooms again and update any dashboards and automations that used the old ones.

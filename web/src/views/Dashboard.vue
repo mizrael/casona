@@ -13,7 +13,7 @@ import { homeId, layout, loadLayout } from '../layout'
 import { live } from '../live'
 import { useMetrics } from '../metrics'
 import { isAdmin, logout } from '../session'
-import { MAX_WIDGETS, defaultHome, moved } from '../widgets'
+import { MAX_WIDGETS, defaultHome, moved, resolve, widgetTitle } from '../widgets'
 import { usePageTitle } from '../title'
 
 const route = useRoute()
@@ -121,6 +121,10 @@ async function drop() {
 
 onBeforeUnmount(release)
 
+function widgetName(w: Widget): string {
+  return widgetTitle(w, resolve(w, { devices: live.devices, entities: live.entities, rooms: layout.rooms }))
+}
+
 async function remove(widget: Widget) {
   const d = dashboard.value
   if (!d) return
@@ -169,7 +173,9 @@ async function signOut() {
         <div v-if="editing" class="tools">
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveUp')" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveDown')" :disabled="i === widgets.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
-          <ConfirmButton class="remove" :label="t('dashboard.removeWidget')" :confirm="t('common.remove')" @confirm="remove(w)" />
+          <ConfirmButton class="remove" :label="t('dashboard.removeWidget')" :title="widgetName(w) ? t('confirm.remove', { name: widgetName(w) }) : t('confirm.removeWidget')" :confirm="t('common.remove')" @confirm="remove(w)">
+            <p>{{ t('confirm.widget') }}</p>
+          </ConfirmButton>
         </div>
       </WidgetView>
       <RouterLink

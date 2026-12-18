@@ -94,6 +94,16 @@ pub fn https_url(value: &str) -> bool {
 }
 
 type ReplyTx = oneshot::Sender<Result<Reply, RequestError>>;
+type UpdateTx = oneshot::Sender<Result<(), UpdateError>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateError {
+    NotFound,
+    Off,
+    NotReady,
+    Busy,
+    Failed,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +140,12 @@ pub enum Input {
     Setup(SetupInput, ReplyTx),
     EntryAdded(Entry),
     EntryRemoved(String),
+    Update {
+        plugin: String,
+        entry: String,
+        data: Value,
+        reply: UpdateTx,
+    },
     StopAll(oneshot::Sender<bool>),
     SetEnabled {
         plugin: String,
@@ -281,6 +297,20 @@ impl Plugins {
         let _ = self.tx.send(Input::Forget(plugin)).await;
     }
 
+    pub async fn update(&self, plugin: String, entry: String, data: Value) -> Result<(), UpdateError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Input::Update {
+                plugin,
+                entry,
+                data,
+                reply,
+            })
+            .await
+            .map_err(|_| UpdateError::NotReady)?;
+        rx.await.unwrap_or(Err(UpdateError::Failed))
+    }
+
     pub async fn stop_all(&self) -> bool {
         let (done, rx) = oneshot::channel();
         if self.tx.send(Input::StopAll(done)).await.is_err() {
@@ -345,6 +375,7 @@ enum Phase {
     Idle,
     Starting { request: String, buffer: Vec<Buffered> },
     Ready,
+    Updating { data: Value, reply: UpdateTx },
 }
 
 enum Buffered {
@@ -483,6 +514,12 @@ impl Actor {
                 }
             }
             Input::EntryRemoved(id) => self.entry_removed(id).await,
+            Input::Update {
+                plugin,
+                entry,
+                data,
+                reply,
+            } => self.update(plugin, entry, data, reply).await,
             Input::StopAll(done) => self.stop_all(done).await,
             Input::SetEnabled { plugin, enabled, reply } => {
                 let _ = reply.send(self.set_enabled(plugin, enabled).await);
@@ -512,6 +549,7 @@ impl Actor {
                             _ if self.disabled.contains(&e.plugin) => EntryStatus::Off,
                             Phase::Ready => EntryStatus::Ready,
                             Phase::Starting { .. } if e.error.is_none() => EntryStatus::Starting,
+                            Phase::Updating { .. } => EntryStatus::Starting,
                             _ => EntryStatus::Down,
                         };
                         (id.clone(), status)
@@ -684,7 +722,7 @@ impl Actor {
         let Some(state) = self.entries.get(entry) else {
             return;
         };
-        if self.disabled.contains(&state.plugin) {
+        if self.disabled.contains(&state.plugin) || matches!(state.phase, Phase::Updating { .. }) {
             return;
         }
         let plugin = state.plugin.clone();
@@ -758,6 +796,13 @@ impl Actor {
     fn stopped(&mut self, plugin: &str, entry: &str, ok: bool) {
         let key = (plugin.to_owned(), entry.to_owned());
         self.stopping.remove(&key);
+        if !ok
+            && let Some(state) = self.entries.get_mut(entry)
+            && matches!(state.phase, Phase::Updating { .. })
+        {
+            state.phase = Phase::Idle;
+            after(Input::Retry(entry.to_owned()), Duration::ZERO, self.inputs.clone());
+        }
         if let Some(barrier) = &mut self.barrier
             && barrier.waiting.remove(&key)
         {
@@ -819,9 +864,62 @@ impl Actor {
             .await;
     }
 
-    fn stop(&mut self, plugin: &str, entry: &str) {
-        if !self.stopping.insert((plugin.to_owned(), entry.to_owned())) {
+    async fn update(&mut self, plugin: String, entry: String, data: Value, reply: UpdateTx) {
+        let error = match self.entries.get(&entry) {
+            Some(state) if state.plugin == plugin => {
+                if self.disabled.contains(&plugin) {
+                    Some(UpdateError::Off)
+                } else if !self.plugin_up(&plugin) {
+                    Some(UpdateError::NotReady)
+                } else if matches!(state.phase, Phase::Updating { .. })
+                    || self.stopping.contains(&(plugin.clone(), entry.clone()))
+                {
+                    Some(UpdateError::Busy)
+                } else if !self.stop(&plugin, &entry) {
+                    Some(UpdateError::NotReady)
+                } else {
+                    None
+                }
+            }
+            _ => Some(UpdateError::NotFound),
+        };
+        if let Some(error) = error {
+            let _ = reply.send(Err(error));
             return;
+        }
+        if let Some(state) = self.entries.get_mut(&entry) {
+            state.phase = Phase::Updating { data, reply };
+        }
+        let _ = self.hub.send(Update::EntryDown { entry }).await;
+    }
+
+    async fn finish_update(&mut self, plugin: &str, entry: &str) {
+        let Some(state) = self.entries.get_mut(entry) else {
+            return;
+        };
+        let Phase::Updating { data, reply } = std::mem::replace(&mut state.phase, Phase::Idle) else {
+            return;
+        };
+        state.error = None;
+        match self.store.replace(plugin, entry, &data).await {
+            Ok(true) => {
+                self.start(entry).await;
+                let _ = reply.send(Ok(()));
+            }
+            Ok(false) => {
+                let _ = reply.send(Err(UpdateError::NotFound));
+            }
+            Err(e) => {
+                tracing::error!(plugin, entry, error = %e, "entry update failed");
+                let _ = reply.send(Err(UpdateError::Failed));
+                after(Input::Retry(entry.to_owned()), Duration::ZERO, self.inputs.clone());
+            }
+        }
+    }
+
+    fn stop(&mut self, plugin: &str, entry: &str) -> bool {
+        if !self.stopping.insert((plugin.to_owned(), entry.to_owned())) {
+            return false;
         }
         let rid = request_id();
         let body = StopRequest {
@@ -829,7 +927,7 @@ impl Actor {
             expires: now_ms() + STOP_TIMEOUT.as_millis() as i64,
             entry: entry.to_owned(),
         };
-        self.request(plugin, "stop", rid, &body, STOP_TIMEOUT, Waiter::Stop(entry.to_owned()));
+        self.request(plugin, "stop", rid, &body, STOP_TIMEOUT, Waiter::Stop(entry.to_owned()))
     }
 
     async fn expired(&mut self, id: String) {
@@ -1112,7 +1210,7 @@ impl Actor {
             Buffered::State(m) => m.request.clone(),
         };
         let overflow = match &mut state.phase {
-            Phase::Idle => return,
+            Phase::Idle | Phase::Updating { .. } => return,
             Phase::Starting { request, buffer } => {
                 if tag.as_ref() != Some(request) {
                     return;
@@ -1496,7 +1594,11 @@ impl Actor {
                 let _ = tx.send(Ok(reply));
             }
             Waiter::Stop(entry) => {
-                self.stopped(plugin, &entry, reply == Reply::Ok);
+                let ok = reply == Reply::Ok;
+                self.stopped(plugin, &entry, ok);
+                if ok {
+                    self.finish_update(plugin, &entry).await;
+                }
             }
             Waiter::Start(entry) => {
                 if reply != Reply::Ok {
@@ -2369,6 +2471,72 @@ mod tests {
         f.send("hub/plugins/esp/entry/update", control).await;
         f.settle().await;
         assert!(f.out.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn update_stops_first_then_writes_and_restarts_with_the_new_data() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        let new = json!({"host": "192.168.1.40", "password": "new"});
+        let update = tokio::spawn({
+            let plugins = f.plugins.clone();
+            let (id, data) = (entry.id.clone(), new.clone());
+            async move { plugins.update("esp".into(), id, data).await }
+        });
+        let (o, stop) = f.next().await;
+        assert_eq!(o.topic, "hub/plugins/esp/stop");
+        assert_eq!(
+            f.plugins.update("esp".into(), entry.id.clone(), json!({})).await,
+            Err(UpdateError::Busy)
+        );
+        f.send("hub/plugins/esp/status", json!("online")).await;
+        f.settle().await;
+        assert!(f.out.try_recv().is_err());
+
+        let rotated = json!({"host": "192.168.1.40", "token": "rotated"});
+        let save = json!({"id": "u1", "expires": now_ms() + 5000, "entry": entry.id, "data": rotated});
+        f.send("hub/plugins/esp/entry/update", save).await;
+        assert_eq!(f.next().await.1, json!({"type": "ok"}));
+        assert_eq!(f.entries.data(&entry.id).await.unwrap(), rotated);
+
+        let stop = stop["id"].as_str().unwrap();
+        f.send(&format!("hub/plugins/esp/reply/{stop}"), json!({"type": "ok"}))
+            .await;
+        let (o, start) = f.next().await;
+        assert_eq!(o.topic, "hub/plugins/esp/start");
+        assert_eq!(start["data"], new);
+        assert_eq!(update.await.unwrap(), Ok(()));
+        assert_eq!(f.entries.data(&entry.id).await.unwrap(), new);
+    }
+
+    #[tokio::test]
+    async fn failed_update_keeps_and_restarts_the_old_data() {
+        let mut f = fixture().await;
+        let (entry, _) = f.ready().await;
+        let update = tokio::spawn({
+            let plugins = f.plugins.clone();
+            let id = entry.id.clone();
+            async move {
+                plugins
+                    .update("esp".into(), id, json!({"host": "192.168.1.40", "k": 2}))
+                    .await
+            }
+        });
+        let (_, stop) = f.next().await;
+        let stop = stop["id"].as_str().unwrap();
+        f.send(
+            &format!("hub/plugins/esp/reply/{stop}"),
+            json!({"type": "error", "message": "busy"}),
+        )
+        .await;
+        assert_eq!(update.await.unwrap(), Err(UpdateError::Failed));
+        let (o, start) = f.next().await;
+        assert_eq!(o.topic, "hub/plugins/esp/start");
+        assert_eq!(start["data"], json!({"host": "192.168.1.40"}));
+        assert_eq!(
+            f.plugins.update("other".into(), entry.id.clone(), json!({})).await,
+            Err(UpdateError::NotFound)
+        );
     }
 
     #[tokio::test]

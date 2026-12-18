@@ -43,7 +43,7 @@ async function remove(id: number) {
           <span class="name">{{ u.name }}</span>
           <span v-if="u.role === 'admin'" class="pill hot"><Icon name="shield" />{{ t('users.admin') }}</span>
           <span v-else class="pill">{{ t('users.user') }}</span>
-          <ConfirmButton :label="t('common.deleteName', { name: u.name })" :confirm="t('common.deleteName', { name: u.name })" @confirm="remove(u.id)" />
+          <ConfirmButton :label="t('common.deleteName', { name: u.name })" :title="t('confirm.delete', { name: u.name })" :confirm="t('common.delete')" @confirm="remove(u.id)"><p>{{ t('confirm.user') }}</p></ConfirmButton>
         </div>
       </template>
     </section>

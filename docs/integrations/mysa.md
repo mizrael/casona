@@ -44,6 +44,7 @@ Changes usually show up live. A change you make in Casona counts as done only on
 
 ## Limits
 
-- Casona renews its Mysa sign-in on its own. If Mysa refuses the saved sign-in, for example after a password change or when its long-lived token expires, you see `Sign-in refused: set the connection up again` and must add the connection again.
+- Casona renews its Mysa sign-in on its own. If Mysa refuses the saved sign-in, for example after a password change or when its long-lived token expires, you see `Sign-in refused: set the connection up again` and must [update the connection](README.md#setting-a-connection-up-again).
+- Thermostats added to or removed from the home show up or disappear within 30 minutes.
 - Mysa for AC and models other than baseboard V1/V2 and in-floor V1 aren't supported.
 - Modes are off and heat only; temperatures are in Celsius.

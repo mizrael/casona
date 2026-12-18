@@ -6,7 +6,7 @@ Each dashboard is its own page. On a computer, they're listed in the menu on the
 
 **Home** is the first page. By default it's **Auto**: one group per room with devices, then **No room**. To pick a dashboard instead, go to **Settings > Dashboards > Home**. If you delete that dashboard, Home goes back to **Auto**.
 
-**Settings > Dashboards** lists every dashboard. Admins add one with **+** (up to five, each with up to 24 widgets) and delete one with the bin, tapping it twice.
+**Settings > Dashboards** lists every dashboard. Admins add one with **+** (up to five, each with up to 24 widgets) and delete one with the bin, then **Delete** in the dialog that names it and its widgets.
 
 Tap the pencil on a dashboard to edit it: add a widget, drag widgets to reorder them (press and hold first on a touch screen) or use the arrows, or remove one. Widget types:
 

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, errorText } from '../api/client'
-import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
+import RemoveConnection from '../components/RemoveConnection.vue'
 import StatusDot from '../components/StatusDot.vue'
 import { deviceRows } from '../deviceTree'
 import { t } from '../i18n'
@@ -18,7 +17,7 @@ import { usePageTitle } from '../title'
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => String(route.params.entry))
-const { entries, loaded, devicesOf, health } = useInventory()
+const { plugins, entries, loaded, devicesOf, health } = useInventory()
 const entry = computed(() => entries.value.find((e) => e.id === id.value))
 const connections = computed(() => entry.value
   ? { name: 'integration', params: { id: entry.value.plugin }, query: { connections: '1' } }
@@ -30,14 +29,11 @@ const { logs } = useLogs(() => ({ entry: id.value, level: 'error', limit: 1 }))
 const problem = computed(() => (state.value === 'bad' ? logs.value[0] : undefined))
 const error = ref('')
 
-async function remove() {
-  const { response, error: e } = await api.DELETE('/entries/{id}', { params: { path: { id: id.value } } })
-  if (!response.ok) {
-    error.value = errorText(e)
-    return
-  }
-  await router.replace(connections.value)
-}
+const updatable = computed(() => {
+  const p = plugins.value.find((x) => x.id === entry.value?.plugin)
+  return !!p && p.id !== 'mcp' && p.online && p.enabled
+})
+
 </script>
 
 <template>
@@ -65,8 +61,11 @@ async function remove() {
     </section>
     <div v-else-if="loaded && entry" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="cpu" /></div>
     <p class="error" role="alert">{{ error }}</p>
-    <div v-if="entry" class="center remove">
-      <ConfirmButton big :label="t('common.remove')" :confirm="t('common.removeName', { name: entry.title })" @confirm="remove" />
+    <div v-if="entry" class="actions pair">
+      <RemoveConnection :entry="entry.id" :title="entry.title" @removed="router.replace(connections)" @failed="error = $event" />
+      <RouterLink v-if="updatable" class="btn secondary" :to="{ name: 'plugin-setup', params: { id: entry.plugin }, query: { entry: entry.id } }">
+        <Icon name="key" />{{ t('devices.update') }}
+      </RouterLink>
     </div>
   </main>
 </template>

@@ -137,7 +137,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
       </div>
       <div v-else class="actions stack-reverse">
         <button class="btn secondary block" type="button" :aria-label="t('common.back')" @click="summary = null"><Icon name="back" /></button>
-        <ConfirmButton class="edge" big icon="upload" :label="t('restore.replace')" :confirm="t('restore.replaceConfirm')" :disabled="busy" @confirm="restore" />
+        <ConfirmButton class="edge" big icon="upload" :label="t('restore.replace')" :title="t('confirm.restore')" :confirm="t('restore.replace')" :disabled="busy" @confirm="restore"><p>{{ t('confirm.restoreEffect') }}</p></ConfirmButton>
       </div>
     </template>
     <template v-else>

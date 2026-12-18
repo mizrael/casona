@@ -1092,6 +1092,52 @@
         }
       }
     },
+    "/entries/{id}/setup": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "update_setup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sets the connection up again in place; the stored host is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStep"
+                }
+              }
+            }
+          },
+          "400": {},
+          "404": {},
+          "409": {},
+          "422": {},
+          "503": {},
+          "504": {}
+        }
+      }
+    },
     "/events": {
       "get": {
         "tags": [

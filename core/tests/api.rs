@@ -3200,3 +3200,134 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
     let (_, body, _) = call(&router, "GET", "/api/v1/plugins", Some(&admin), None).await;
     assert_eq!(body, json!([]));
 }
+
+#[tokio::test]
+async fn updating_a_connection_keeps_its_id_and_pinned_host() {
+    use casona::entries::{Entries, MasterKey};
+    use casona::plugins::{Input, Plugins};
+    use tokio::sync::mpsc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let hub = Hub::spawn(vec![]);
+    let entries = Entries::new(pool.clone(), MasterKey::from_bytes(&[3; 32]).unwrap());
+    let entry = entries
+        .create("esp", "Node", &json!({"host": "10.0.0.5", "key": "old"}))
+        .await
+        .unwrap();
+    let (out_tx, mut out) = mpsc::channel(1024);
+    let (tx, rx) = mpsc::channel(64);
+    let logs = Logs::spawn(pool.clone());
+    let plugins = Plugins::spawn(hub.clone(), entries.clone(), out_tx, tx.clone(), rx, None, logs.clone())
+        .await
+        .unwrap();
+    auth::create_user(&pool, "admin", "admin-password-1".into(), Role::Admin)
+        .await
+        .unwrap();
+    auth::create_user(&pool, "user", "user-password-1".into(), Role::User)
+        .await
+        .unwrap();
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let router = api::router(
+        AppState::new(pool.clone(), hub.clone(), automations, logs).with_plugins(plugins, entries.clone()),
+        false,
+        None,
+    );
+    let admin = login(&router, "admin", "admin-password-1").await;
+    let user = login(&router, "user", "user-password-1").await;
+    let msg = |topic: &str, payload: Value| Input::Message {
+        topic: topic.into(),
+        payload: match payload {
+            Value::String(s) => s.into_bytes(),
+            v => v.to_string().into_bytes(),
+        },
+    };
+    let next = async |out: &mut mpsc::Receiver<casona::plugins::Outgoing>| -> (String, Value) {
+        let o = tokio::time::timeout(std::time::Duration::from_secs(5), out.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        (o.topic, serde_json::from_slice(&o.payload).unwrap())
+    };
+    tx.send(Input::Connected).await.unwrap();
+    tx.send(msg(
+        "hub/plugins/esp/manifest",
+        json!({"version": "1", "setup": {"type": "object"}}),
+    ))
+    .await
+    .unwrap();
+    tx.send(msg("hub/plugins/esp/status", json!("online"))).await.unwrap();
+    let (topic, start) = next(&mut out).await;
+    assert_eq!(topic, "hub/plugins/esp/start");
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{}", start["id"].as_str().unwrap()),
+        json!({"type": "ok"}),
+    ))
+    .await
+    .unwrap();
+
+    let uri = format!("/api/v1/entries/{}/setup", entry.id);
+    let body = Some(json!({"data": {"key": "new"}}));
+    assert_eq!(
+        call(&router, "POST", &uri, Some(&user), body.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            "/api/v1/entries/missing/setup",
+            Some(&admin),
+            body.clone()
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let moved = Some(json!({"data": {"host": "10.0.0.9"}}));
+    assert_eq!(
+        call(&router, "POST", &uri, Some(&admin), moved).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let r = router.clone();
+    let (a, u, b) = (admin.clone(), uri.clone(), body.clone());
+    let setup = tokio::spawn(async move { call(&r, "POST", &u, Some(&a), b).await });
+    let (_, req) = next(&mut out).await;
+    assert_eq!(req["data"], json!({"key": "new", "host": "10.0.0.5"}));
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{}", req["id"].as_str().unwrap()),
+        json!({"type": "done", "title": "Other", "data": {"host": "10.0.0.9", "key": "new"}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(setup.await.unwrap().0, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let r = router.clone();
+    let (a, u, b) = (admin.clone(), uri.clone(), body.clone());
+    let setup = tokio::spawn(async move { call(&r, "POST", &u, Some(&a), b).await });
+    let (_, req) = next(&mut out).await;
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{}", req["id"].as_str().unwrap()),
+        json!({"type": "done", "title": "Other", "data": {"host": "10.0.0.5", "key": "new"}}),
+    ))
+    .await
+    .unwrap();
+    let (topic, stop) = next(&mut out).await;
+    assert_eq!(topic, "hub/plugins/esp/stop");
+    assert_eq!(entries.data(&entry.id).await.unwrap()["key"], "old");
+    tx.send(msg(
+        &format!("hub/plugins/esp/reply/{}", stop["id"].as_str().unwrap()),
+        json!({"type": "ok"}),
+    ))
+    .await
+    .unwrap();
+    let (topic, start) = next(&mut out).await;
+    assert_eq!(topic, "hub/plugins/esp/start");
+    assert_eq!(start["data"], json!({"host": "10.0.0.5", "key": "new"}));
+    let (status, body, _) = setup.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["type"], "done");
+    assert_eq!(body["entry"]["id"], entry.id.as_str());
+    assert_eq!(body["entry"]["title"], "Node");
+}
