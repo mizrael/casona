@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with **Settings > Logs**. It opens on **Warnings**; pick **All** for info lines. Tap a line for details and related entries.
+Start with **Settings > System > Logs**. It opens on **Warnings**; pick **All** for info lines. Tap a line for details and related entries.
 
 | Problem | What to do |
 |---|---|

@@ -22,7 +22,7 @@ How to connect your devices to Casona. You need to be an admin.
 - The switch next to an integration's name turns it off: Casona stops all its connections, its devices show a power icon and its found devices are hidden. Nothing is deleted; turn it back on to start them again. The integration's container keeps running; stop it on the host to free its memory.
 - When Casona finds a device on your network, a card with a count appears at the top of **Integrations** and a badge on the tab. Open it and tap a device to add it: its address is already known, so the wizard skips that field. Tap the crossed-out eye, then **Ignore**, to hide one. Only three show at a time; add any others by hand.
 - The last wizard step lists the new devices, five per page. Pick a room for each, tap **Next** for more, then **Done**.
-- **Settings > Logs** shows what happened. It opens on **Warnings**; pick **All** to see info lines such as recoveries. Tap a line for details and related entries.
+- **Settings > System > Logs** shows what happened. It opens on **Warnings**; pick **All** to see info lines such as recoveries. Tap a line for details and related entries.
 
 ## Messages common to every integration
 
