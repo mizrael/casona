@@ -15,4 +15,5 @@ pattern write hub/plugins/%u/state
 pattern write hub/plugins/%u/event
 pattern write hub/plugins/%u/entry/update
 pattern write hub/plugins/%u/log
+pattern write hub/plugins/%u/notify
 pattern write hub/plugins/%u/metrics

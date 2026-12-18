@@ -1331,6 +1331,11 @@ async fn websocket_checks_origin_and_streams_snapshot_then_changes() {
     assert_eq!(snapshot["type"], "snapshot");
     assert_eq!(snapshot["revision"], 1);
     assert_eq!(snapshot["entities"][0]["id"], entity.id.as_str());
+    let notices = next_json(&mut ws).await;
+    assert_eq!(
+        (&notices["type"], &notices["count"]),
+        (&json!("notifications"), &json!(0))
+    );
 
     ws.send(Message::Text(
         json!({"type": "subscribe", "entities": [entity.id]}).to_string().into(),
@@ -1367,6 +1372,7 @@ async fn websocket_accepts_bearer_without_origin() {
         .insert("authorization", format!("Bearer {secret}").parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     assert_eq!(next_json(&mut ws).await["type"], "snapshot");
+    assert_eq!(next_json(&mut ws).await["type"], "notifications");
 
     let admin = login(&t.router, "admin", "admin-password-1").await;
     call(
@@ -3330,4 +3336,54 @@ async fn updating_a_connection_keeps_its_id_and_pinned_host() {
     assert_eq!(body["type"], "done");
     assert_eq!(body["entry"]["id"], entry.id.as_str());
     assert_eq!(body["entry"]["title"], "Node");
+}
+
+#[tokio::test]
+async fn notifications_are_filtered_by_role_and_only_admins_dismiss() {
+    use casona::contract::{Audience, LogLevel};
+    use casona::notifications::{self, Notice};
+    let t = setup().await;
+    let admin = login(&t.router, "admin", "admin-password-1").await;
+    let bob = login(&t.router, "bob", "bob-password-12").await;
+    let mut shared = Notice::core("shared", LogLevel::Info, "x", json!({}), None);
+    shared.audience = Audience::All;
+    notifications::store(&t.state.pool, "tapo", &shared, 1).await.unwrap();
+    t.state.notifications.post(Notice::core(
+        "install.demo",
+        LogLevel::Warning,
+        "install_review",
+        json!({"id": "demo"}),
+        Some("/integrations/install/f".into()),
+    ));
+    let list = async |auth: &str| {
+        call(&t.router, "GET", "/api/v1/notifications", Some(auth), None)
+            .await
+            .1
+    };
+    let mut rows = list(&admin).await;
+    while rows.as_array().unwrap().len() < 2 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        rows = list(&admin).await;
+    }
+    assert_eq!(rows[0]["code"], "install_review");
+    assert_eq!(rows[0]["args"]["id"], "demo");
+    let user = list(&bob).await;
+    assert_eq!(user.as_array().unwrap().len(), 1);
+    assert_eq!(user[0]["source"], "tapo");
+
+    let id = rows[0]["id"].as_i64().unwrap();
+    let dismiss = format!("/api/v1/notifications/{id}/dismiss");
+    assert_eq!(
+        call(&t.router, "POST", &dismiss, Some(&bob), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&t.router, "POST", &dismiss, Some(&admin), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&t.router, "POST", &dismiss, Some(&admin), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(list(&admin).await.as_array().unwrap().len(), 1);
 }

@@ -4,13 +4,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rumqttc::v5::mqttbytes::QoS;
-use rumqttc::v5::mqttbytes::v5::{Filter, Packet, PublishProperties};
+use rumqttc::v5::mqttbytes::v5::{Filter, Packet, PublishProperties, RetainForwardRule};
 use rumqttc::v5::{AsyncClient, Event, MqttOptions};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::bucket::Bucket;
 use crate::found;
 use crate::metrics::Metrics;
+use crate::notifications::{self, Inbound};
 use crate::plugins::{Input, Outgoing, valid_plugin_id};
 use crate::state::Envelope;
 
@@ -49,6 +50,8 @@ impl Budget {
 
 struct Ingress {
     reports: Bucket,
+    notify: Bucket,
+    notify_limited: bool,
     data: Budget,
     control: Budget,
     lifecycle: Budget,
@@ -60,6 +63,8 @@ impl Default for Ingress {
     fn default() -> Self {
         Self {
             reports: Bucket::new(1.0, 1.0 / 15.0),
+            notify: Bucket::new(notifications::BURST, notifications::PER_SECOND),
+            notify_limited: false,
             data: Budget::new(4608.0, 256.0, 256),
             control: Budget::new(256.0, 64.0, 64),
             lifecycle: Budget::new(12.0, 1.0, 12),
@@ -79,6 +84,20 @@ impl Ingress {
             _ => &mut self.data,
         };
         budget.admit(Instant::now(), size)
+    }
+
+    fn notify(&mut self, plugin: &str, retain: bool, payload: &[u8], tx: &mpsc::Sender<Inbound>) {
+        if retain || payload.len() > notifications::MAX_PAYLOAD {
+            return;
+        }
+        if !self.notify.take(Instant::now()) {
+            if !self.notify_limited {
+                self.notify_limited = tx.try_send(Inbound::Limited(plugin.to_owned())).is_ok();
+            }
+            return;
+        }
+        self.notify_limited = false;
+        let _ = tx.try_send(Inbound::Message(plugin.to_owned(), payload.to_vec()));
     }
 
     fn invalidate(&self, plugin: &str, inputs: &mpsc::Sender<Input>) {
@@ -106,6 +125,10 @@ fn filters() -> Vec<Filter> {
     replies.nolocal = true;
     filters.push(replies);
     filters.push(Filter::new("hub/plugins/+/metrics", QoS::AtMostOnce));
+    let mut notify = Filter::new("hub/plugins/+/notify", QoS::AtLeastOnce);
+    notify.preserve_retain = true;
+    notify.retain_forward_rule = RetainForwardRule::Never;
+    filters.push(notify);
     filters.push(Filter::new(found::TOPIC, QoS::AtLeastOnce));
     filters
 }
@@ -114,6 +137,7 @@ pub fn spawn(
     config: Config,
     inputs: mpsc::Sender<Input>,
     found: mpsc::Sender<Vec<u8>>,
+    notify: mpsc::Sender<Inbound>,
     mut out: mpsc::Receiver<Outgoing>,
     mut rx: mpsc::Receiver<Arc<Envelope>>,
     metrics: Arc<Metrics>,
@@ -166,6 +190,10 @@ pub fn spawn(
                         continue;
                     }
                     let limit = limits.entry(plugin.to_owned()).or_default();
+                    if suffix == "notify" {
+                        limit.notify(plugin, p.retain, &p.payload, &notify);
+                        continue;
+                    }
                     if suffix == "metrics" {
                         if !p.retain && p.payload.len() <= 1024 && limit.reports.take(Instant::now()) {
                             metrics.report(plugin, &p.payload);

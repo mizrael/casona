@@ -784,6 +784,7 @@ async fn forget(state: &AppState, id: &str) -> anyhow::Result<()> {
         }
         plugins.forget(id.to_owned()).await;
     }
+    state.notifications.forget_plugin(id);
     state.logs.write(Log::new(
         CORE,
         LogLevel::Info,

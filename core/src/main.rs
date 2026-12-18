@@ -12,6 +12,7 @@ use casona::contract::LogLevel;
 use casona::entries::{self, Entries, MasterKey};
 use casona::found::Found;
 use casona::logs::{CORE, CORE_VERSION, Log, Logs};
+use casona::notifications::{self, Notifications};
 use casona::plugins::Plugins;
 use casona::state::Hub;
 use casona::{api, db, history, mqtt, tls};
@@ -166,6 +167,7 @@ async fn serve(
     let tls = tls::load(&data.join("tls"))?;
     let automations = Automations::load(pool.clone()).await?;
     let logs = Logs::spawn(pool.clone());
+    notifications::reset_core(&pool).await?;
     logs.write(Log::new(
         CORE,
         LogLevel::Info,
@@ -205,12 +207,14 @@ async fn serve(
                 password,
             };
             let (found_tx, found_rx) = tokio::sync::mpsc::channel(256);
+            let (notify_tx, notify_rx) = tokio::sync::mpsc::channel(64);
             let (events, events_rx) = tokio::sync::mpsc::channel(1024);
             let hub = Hub::spawn_with(vec![dispatcher, writer], vec![events, logs.devices()]);
             mqtt::spawn(
                 config,
                 inputs_tx.clone(),
                 found_tx,
+                notify_tx,
                 out_rx,
                 events_rx,
                 hub.metrics.clone(),
@@ -234,7 +238,9 @@ async fn serve(
             )
             .await?;
             let found = Found::spawn(pool.clone(), hub.clone(), plugins.clone(), found_rx);
+            let notifications = Notifications::spawn(pool.clone(), logs.clone(), Some(plugins.clone()), notify_rx);
             AppState::new(pool.clone(), hub, automations, logs)
+                .with_notifications(notifications)
                 .with_installer(casona::installer::Installer::new(mqtt.installer_socket.clone()))
                 .with_plugins(plugins, entries)
                 .with_found(found)

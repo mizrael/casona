@@ -575,6 +575,7 @@ async fn delete_entry(_: Admin, State(state): State<AppState>, Path(id): Path<St
     if !entries.delete(&id).await? {
         return Err(ApiError::NotFound);
     }
+    state.notifications.forget_entry(&id);
     plugins.entry_removed(id).await;
     Ok(StatusCode::NO_CONTENT)
 }
