@@ -612,6 +612,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_notifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_notification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins": {
         parameters: {
             query?: never;
@@ -1009,6 +1041,8 @@ export interface components {
             ok: boolean;
             setup?: components["schemas"]["AddressJob"] | null;
         };
+        /** @enum {string} */
+        Audience: "admin" | "all";
         AutomationBody: {
             do: components["schemas"]["Do"][];
             /** @default true */
@@ -1389,6 +1423,19 @@ export interface components {
             title?: string | null;
             type: components["schemas"]["WidgetType"];
         };
+        Notification: {
+            args?: Record<string, unknown> | null;
+            audience: components["schemas"]["Audience"];
+            /** Format: int64 */
+            changed: number;
+            code?: string | null;
+            /** Format: int64 */
+            id: number;
+            level: components["schemas"]["LogLevel"];
+            link?: string | null;
+            source: string;
+            title?: components["schemas"]["Title"] | null;
+        };
         Order: {
             ids: number[];
         };
@@ -1527,6 +1574,10 @@ export interface components {
         TimeRange: {
             after?: string | null;
             before?: string | null;
+        };
+        Title: {
+            en: string;
+            it?: string | null;
         };
         Token: {
             /** Format: int64 */
@@ -3195,6 +3246,52 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LogDetail"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_notifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not dismissed, errors first, then newest; users get only rows for everyone */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notification"][];
+                };
+            };
+        };
+    };
+    dismiss_notification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hidden for everyone until its source changes it */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

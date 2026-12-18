@@ -42,6 +42,7 @@ export const ICONS = {
   hammer: [["path", {"d": "M3 8l5-5h5l4 4-5 5-3-3-3 2zM11 11l9 10 2-2-9-10"}]],
   hand: [["circle", {"cx": "12", "cy": "12", "r": "9"}], ["circle", {"cx": "12", "cy": "12", "r": "3"}]],
   house: [["path", {"d": "M3 10.5 12 3l9 7.5"}], ["path", {"d": "M5 9v12h14V9"}], ["path", {"d": "M10 21v-6h4v6"}]],
+  inbox: [["path", {"d": "M3 13h5l1.5 3h5l1.5-3h5"}], ["path", {"d": "M5.5 5h13L21 13v6H3v-6z"}]],
   info: [["circle", {"cx": "12", "cy": "12", "r": "9"}], ["path", {"d": "M12 11v5M12 8h.01"}]],
   key: [["circle", {"cx": "7.5", "cy": "15.5", "r": "4.5"}], ["path", {"d": "m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2"}]],
   layout: [["rect", {"x": "3", "y": "3", "width": "8", "height": "10", "rx": "1.5"}], ["rect", {"x": "13", "y": "3", "width": "8", "height": "6", "rx": "1.5"}], ["rect", {"x": "13", "y": "11", "width": "8", "height": "10", "rx": "1.5"}], ["rect", {"x": "3", "y": "15", "width": "8", "height": "6", "rx": "1.5"}]],

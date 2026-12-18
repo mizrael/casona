@@ -54,6 +54,7 @@ export const router = createRouter({
     { path: '/settings/logs/:id(\\d+)', name: 'log', component: () => import('./views/LogEntry.vue'), meta: { title: 'title.logEntry', admin: true } },
     { path: '/settings/address', name: 'address', component: () => import('./views/AddressStatus.vue'), meta: { title: 'title.address', admin: true } },
     { path: '/settings/address/setup', name: 'address-setup', component: () => import('./views/AddressWizard.vue'), meta: { title: 'title.address', admin: true } },
+    { path: '/inbox', name: 'inbox', component: () => import('./views/Inbox.vue'), meta: { title: 'title.inbox' } },
     { path: '/profile', name: 'profile', component: () => import('./views/Profile.vue'), meta: { title: 'title.profile' } },
     { path: '/settings/tokens/new', name: 'token-new', component: () => import('./views/TokenNew.vue'), meta: { title: 'title.newToken', admin: true } },
     { path: '/:rest(.*)*', redirect: '/' },

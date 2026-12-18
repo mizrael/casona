@@ -563,3 +563,16 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .confirm p { margin: 12px 0 0; color: var(--muted); font-weight: 600; }
 .confirm .actions { margin-top: 20px; }
 @media (max-width: 899px) { .confirm { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 22px 22px 0 0; } .confirm > div { padding-bottom: calc(22px + env(safe-area-inset-bottom)); } }
+.inbox-btn { position: absolute; top: 16px; right: 16px; z-index: 4; margin: 0; color: var(--ink); }
+.inbox-btn .badge { top: -4px; right: -6px; }
+.app.inbox .top { padding-right: 64px; }
+@media (min-width: 900px) { .inbox-btn { top: 32px; right: 40px; } }
+.inbox { display: grid; gap: 12px; }
+.card.row.notice { margin: 0; padding: 10px 10px 10px 12px; min-height: 72px; }
+.notice .lvl { width: 44px; height: 44px; border-radius: 14px; }
+.notice .lvl.info { background: var(--accent-soft); color: var(--accent-ink); }
+.notice .name { flex: 1; min-width: 0; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.notice .name small { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.notice .mono.brand { background: var(--accent); }
+.notice .mono.xs .i { width: 14px; height: 14px; }
+.notice .icon-btn { width: 44px; height: 44px; background: var(--bg); color: var(--muted); }
