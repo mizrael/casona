@@ -44,9 +44,9 @@ How to connect your devices to Casona. You need to be an admin.
 
 ## Removing a connection
 
-![Remove 4 devices? with the hub and its sensors listed, Cancel and Remove](../images/connection.webp)
+![Edit device with the dialog Remove H200 Hub and its 4 devices?, the hub and its sensors listed, Cancel and Remove](../images/connection.webp)
 
-Open the connection: from a device's edit page tap **Remove**, or open the integration and then the connection. It lists every device that goes with it, such as a hub's sensors or a strip's outlets. Tap **Remove**: Casona asks, for example, **Remove 4 devices?** and lists them. Tap **Remove** again to confirm, or **Cancel**. Casona stops the connection and deletes it with all its devices. Dashboards and automations that used them aren't changed; update them yourself.
+Tap **Remove** on a device's edit page, or on the connection's page (open the integration, then the connection). Casona asks, for example, **Remove H200 Hub and its 4 devices?** and lists every device that goes, such as a hub's sensors or a strip's outlets. Tap **Remove** to confirm, or **Cancel**. Casona stops the connection and deletes it with all its devices. Dashboards and automations that used them aren't changed; update them yourself.
 
 To keep a device that's still there out of the way, turn it off instead. A device that's gone, for example a sensor unpaired from its hub, disappears on its own once the integration stops reporting it.
 

@@ -357,7 +357,7 @@ export const en = {
   'clock.compare': 'Compare with Settings → TLS on the clock',
   'clock.code': 'Open the TLS lock on the clock for a one-time code',
   'devices.empty': 'No devices',
-  'devices.removeCount': 'Remove {n} devices?',
+  'devices.removeCount': 'Remove {name} and its {n} devices?',
   'devices.removeName': 'Remove {name}?',
   'devices.update': 'Update',
   'devices.connecting': 'Connecting…',

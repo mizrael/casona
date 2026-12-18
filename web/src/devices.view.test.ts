@@ -65,9 +65,13 @@ it('offers live view modes on cameras and warns only for battery cameras kept al
   expect(await edit('bell')).toContain('Ogni anteprima sveglia la telecamera')
 })
 
-it('removes a device through its connection page', async () => {
-  live.devices.set('plug', { plugin: 'tapo', entry: 'e1', room: null, available: true, enabled: true, id: 'plug', key: 'plug', name: 'Plug', always_on: false })
-  expect(await edit('plug')).toMatch(/href="\/group\/e1"[^>]*>[\s\S]*Remove/)
+it('removes a device from its edit page, naming the connection and every device that goes', async () => {
+  const base = { plugin: 'tapo', entry: 'e1', room: null, available: true, enabled: true, always_on: false }
+  live.devices.set('plug', { ...base, id: 'plug', key: 'plug', name: 'Plug' })
+  live.devices.set('outlet', { ...base, id: 'outlet', key: 'outlet', name: 'Outlet', parent: 'plug' })
+  const html = await edit('plug')
+  expect(html).not.toContain('href="/group/e1"')
+  expect(html).toMatch(/aria-haspopup="dialog"[^>]*>[\s\S]*Remove[\s\S]*?<\/button><dialog[^>]*class="confirm"[\s\S]*Remove Plug and its 2 devices\?[\s\S]*Outlet[\s\S]*>Cancel/)
 })
 
 it('waits for a tap before streaming a manual camera', async () => {
@@ -79,10 +83,10 @@ it('waits for a tap before streaming a manual camera', async () => {
 
 it('confirms in a dialog that names what goes, with focus on Cancel', async () => {
   const render = () => renderToString(createSSRApp({
-    render: () => h(ConfirmButton, { label: 'Remove', title: t('devices.removeCount', { n: 2 }), confirm: t('common.remove') }, () => h('p', t('confirm.connection'))),
+    render: () => h(ConfirmButton, { label: 'Remove', title: t('devices.removeCount', { name: 'Hub', n: 2 }), confirm: t('common.remove') }, () => h('p', t('confirm.connection'))),
   }))
   const html = await render()
-  expect(html).toMatch(/aria-haspopup="dialog"[\s\S]*<dialog[^>]*class="confirm"[\s\S]*Remove 2 devices\?[\s\S]*stop working[\s\S]*autofocus[^>]*>Cancel[\s\S]*>Remove<\/button>/)
+  expect(html).toMatch(/aria-haspopup="dialog"[\s\S]*<dialog[^>]*class="confirm"[\s\S]*Remove Hub and its 2 devices\?[\s\S]*stop working[\s\S]*autofocus[^>]*>Cancel[\s\S]*>Remove<\/button>/)
   setLang('it')
-  expect(await render()).toMatch(/Rimuovere 2 dispositivi\?[\s\S]*>Annulla/)
+  expect(await render()).toMatch(/Rimuovere Hub e i suoi 2 dispositivi\?[\s\S]*>Annulla/)
 })
