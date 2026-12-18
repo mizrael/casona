@@ -5,6 +5,7 @@ import InboxButton from './components/InboxButton.vue'
 import TabBar from './components/TabBar.vue'
 import { loadLayout, resetLayout } from './layout'
 import { live } from './live'
+import { notifications } from './notifications'
 import { isAdmin, me } from './session'
 
 const route = useRoute()
@@ -17,8 +18,9 @@ watch(
     if (connected) void loadLayout()
   },
 )
-watch(me, (user) => {
+watch(me, (user, before) => {
   if (!user) resetLayout()
+  if (user?.id !== before?.id) notifications.value = []
 })
 </script>
 

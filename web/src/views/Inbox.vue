@@ -30,6 +30,7 @@ function leave() {
 }
 
 onMounted(async () => {
+  notifications.value = []
   await loadNotifications()
   loaded.value = true
 })

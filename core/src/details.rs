@@ -49,7 +49,7 @@ fn url_with_userinfo(text: &str) -> bool {
     })
 }
 
-fn assigns_secret(lower: &str) -> bool {
+pub fn assigns_secret(lower: &str) -> bool {
     SECRET_KEYS.iter().any(|k| {
         lower.match_indices(k).any(|(at, _)| {
             lower[at + k.len()..]

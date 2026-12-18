@@ -126,7 +126,11 @@ pub fn valid_key(key: &str) -> bool {
 pub fn clean_title(text: &str) -> Option<String> {
     let text = logs::clean(text)?;
     let lower = text.to_lowercase();
-    (text.chars().count() <= MAX_TITLE && !lower.contains("://") && !lower.contains("www.")).then_some(text)
+    (text.chars().count() <= MAX_TITLE
+        && !lower.contains("://")
+        && !lower.contains("www.")
+        && !crate::details::assigns_secret(&lower))
+    .then_some(text)
 }
 
 pub enum Parsed {
@@ -557,6 +561,7 @@ async fn writer(
 ) {
     let mut purge_tick = tokio::time::interval(PURGE);
     let mut last = None;
+    recount(&pool, &tx, &mut last).await;
     let mut limited: HashMap<String, Instant> = HashMap::new();
     loop {
         tokio::select! {
@@ -630,6 +635,8 @@ mod tests {
         assert!(clean_title("Go to WWW.evil.example").is_none());
         assert!(clean_title("a\u{202e}b").is_none());
         assert!(clean_title("mail me at a@b.c").is_none());
+        assert!(clean_title("Wrong PIN, password: 1234").is_none());
+        assert!(clean_title("Session expired: sign in again").is_some());
         assert!(clean_title(&"x".repeat(101)).is_none());
         assert!(clean_title("").is_none());
     }
