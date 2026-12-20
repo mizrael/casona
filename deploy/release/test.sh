@@ -29,9 +29,11 @@ docker compose -f "$tmp/bundle/docker-compose.yml" config --format json |
     .services.scanner.network_mode == "none" and
     (.services["scanner-db"].networks | keys) == ["scan"] and
     (.services.core.volumes | any(.source == "installer" and .read_only)) and
-    ([.services[] | .volumes[]? | select(.source == "installer")] | length) == 2
+    ([.services[] | .volumes[]? | select(.source == "installer")] | length) == 2 and
+    .services.core.healthcheck.test == ["CMD", "/casona", "health"] and
+    (.services.installer.volumes | any(.target | endswith("/.update")))
   ' >/dev/null
-for script in integration integration-check integration-scan integration-policy installer-ops; do test -x "$tmp/bundle/$script.sh"; done
+for script in integration integration-check integration-scan integration-policy installer-ops upgrade; do test -x "$tmp/bundle/$script.sh"; done
 (cd "$tmp/bundle" && ./broker-image.sh) | grep -Fx "$(jq -r .mosquitto "$lock")"
 jq 'del(.core)' "$lock" > "$tmp/missing.json"
 if deploy/release/package.sh v1.2.3 "$tmp/missing.json" "$tmp/incomplete" 2>/dev/null; then

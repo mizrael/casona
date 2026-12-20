@@ -48,6 +48,7 @@ export const router = createRouter({
     { path: '/settings/system/resources/:plugin?', name: 'resources', component: () => import('./views/Resources.vue'), meta: { title: 'title.resources', admin: true } },
     { path: '/settings/system/metrics/history', name: 'metric-history', component: () => import('./views/MetricHistory.vue'), meta: { title: 'title.metricHistory', admin: true } },
     { path: '/settings/system/recognition', name: 'recognition', component: () => import('./views/Recognition.vue'), meta: { title: 'title.recognition', admin: true } },
+    { path: '/settings/system/update', name: 'update', component: () => import('./views/Update.vue'), meta: { title: 'title.update', admin: true } },
     { path: '/settings/system/backup', name: 'backup', component: () => import('./views/Backup.vue'), meta: { title: 'title.backup', admin: true } },
     { path: '/settings/system/backup/export', name: 'backup-export', component: () => import('./views/Export.vue'), meta: { title: 'title.export', admin: true } },
     { path: '/settings/system/backup/restore', name: 'backup-restore', component: () => import('./views/Restore.vue'), meta: { title: 'title.restore', admin: true } },
@@ -71,5 +72,6 @@ router.beforeEach(async (to) => {
 
 whenUnauthorized(() => {
   setUser(null)
-  if (router.currentRoute.value.name !== 'login') router.replace({ name: 'login' })
+  const current = router.currentRoute.value
+  if (current.name !== 'login') router.replace({ name: 'login', query: current.fullPath === '/' ? {} : { next: current.fullPath } })
 })

@@ -42,6 +42,7 @@ pub struct AppState {
     pub backup_slot: Arc<tokio::sync::Semaphore>,
     pub data: Option<PathBuf>,
     pub installer: Option<Arc<crate::installer::Installer>>,
+    pub updates: Option<Arc<crate::update::Updates>>,
 }
 
 pub struct Layout {
@@ -129,6 +130,7 @@ impl AppState {
             backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             data: None,
             installer: None,
+            updates: None,
         }
     }
 

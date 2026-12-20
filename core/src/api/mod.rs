@@ -13,6 +13,7 @@ mod metrics;
 mod notifications;
 mod plugins;
 pub(crate) mod rooms;
+mod update;
 mod users;
 
 use std::path::Path;
@@ -90,6 +91,7 @@ fn api() -> OpenApiRouter<AppState> {
         .merge(notifications::router())
         .merge(plugins::router())
         .merge(rooms::router())
+        .merge(update::router())
         .merge(users::router())
 }
 

@@ -2727,6 +2727,10 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     assert_eq!((&summary["issues"], &summary["more"]), (&json!([]), &json!(0)));
     assert_eq!(summary["format"], summary["supported"]);
 
+    sqlx::query("UPDATE updates SET auto = 1 WHERE id = 1")
+        .execute(&t.state.pool)
+        .await
+        .unwrap();
     let (status, report) = upload(
         &t.router,
         "/api/v1/backup/restore",
@@ -2737,6 +2741,11 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     )
     .await;
     assert_eq!((status, &report), (StatusCode::OK, &summary));
+    let auto: bool = sqlx::query_scalar("SELECT auto FROM updates WHERE id = 1")
+        .fetch_one(&t.state.pool)
+        .await
+        .unwrap();
+    assert!(!auto, "restore must leave automatic updates off");
     let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             match ws.next().await {
@@ -3129,7 +3138,7 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"installed": [{"id": "acme", "digest": digest}], "scanner": null})
+        json!({"installed": [{"id": "acme", "digest": digest}], "scanner": null, "updates": false})
     );
     let (_, body, _) = call(&router, "GET", "/api/v1/plugins/acme/usage", Some(&admin), None).await;
     assert_eq!(body["entries"], 1);
@@ -3366,4 +3375,126 @@ async fn notifications_are_filtered_by_role_and_only_admins_dismiss() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(list(&admin).await.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn update_endpoints_report_state_and_refuse_without_a_newer_release() {
+    use casona::installer::Installer;
+    use casona::update::Updates;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let reply = match line.split(' ').next().unwrap() {
+                "state" => json!({"ok": true, "installed": [], "scanner": "", "updates": true}),
+                _ => json!({"ok": false, "code": "internal"}),
+            };
+            stream
+                .get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let password = auth::random_secret();
+    auth::create_user(&pool, "admin", password.clone(), Role::Admin)
+        .await
+        .unwrap();
+    auth::create_user(&pool, "guest", password.clone(), Role::User)
+        .await
+        .unwrap();
+    let logs = Logs::spawn(pool.clone());
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let mut state = AppState::new(pool.clone(), Hub::spawn(vec![]), automations, logs.clone())
+        .with_installer(Installer::new(socket));
+    state.updates = Updates::new(
+        pool.clone(),
+        state.installer.clone().unwrap(),
+        state.notifications.clone(),
+        logs,
+        dir.path(),
+    )
+    .map(std::sync::Arc::new);
+    let router = api::router(state, false, None);
+    let admin = login(&router, "admin", &password).await;
+    let guest = login(&router, "guest", &password).await;
+
+    assert_eq!(
+        call(&router, "GET", "/api/v1/update", Some(&guest), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body, _) = call(&router, "GET", "/api/v1/update", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["current"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        (&body["latest"], &body["supported"], &body["auto"]),
+        (&Value::Null, &json!(true), &json!(false))
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            "/api/v1/update",
+            Some(&admin),
+            Some(json!({"version": "99.0.0"}))
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    sqlx::query("UPDATE updates SET latest = 'v0.0.1' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, body, _) = call(&router, "GET", "/api/v1/update", Some(&admin), None).await;
+    assert_eq!(body["latest"], Value::Null);
+
+    sqlx::query("UPDATE updates SET latest = 'v99.0.0' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::write(
+        dir.path().join("update.json"),
+        r#"{"txn":"0123456789abcdef0123456789abcdef","from":"v0.1.0","to":"v99.0.0","stage":"download","percent":40,"result":null,"code":null}"#,
+    )
+    .unwrap();
+    let (_, body, _) = call(&router, "GET", "/api/v1/update", Some(&admin), None).await;
+    assert_eq!(body["latest"], "99.0.0");
+    assert_eq!(
+        body["run"],
+        json!({"from": "0.1.0", "to": "99.0.0", "stage": "download", "percent": 40, "result": null, "code": null})
+    );
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            "/api/v1/update",
+            Some(&admin),
+            Some(json!({"version": "99.0.0"}))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    let (status, _, _) = call(
+        &router,
+        "PUT",
+        "/api/v1/update/auto",
+        Some(&admin),
+        Some(json!({"auto": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body, _) = call(&router, "GET", "/api/v1/update", Some(&admin), None).await;
+    assert_eq!(body["auto"], true);
 }

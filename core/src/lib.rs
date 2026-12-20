@@ -24,4 +24,5 @@ pub mod notifications;
 pub mod plugins;
 pub mod state;
 pub mod tls;
+pub mod update;
 pub mod ws;

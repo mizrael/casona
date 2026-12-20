@@ -948,6 +948,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["update_status"];
+        put?: never;
+        post: operations["start_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update/auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_auto_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["check_updates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users": {
         parameters: {
             query?: never;
@@ -1043,6 +1091,9 @@ export interface components {
         };
         /** @enum {string} */
         Audience: "admin" | "all";
+        AutoUpdate: {
+            auto: boolean;
+        };
         AutomationBody: {
             do: components["schemas"]["Do"][];
             /** @default true */
@@ -1291,6 +1342,7 @@ export interface components {
         InstallerState: {
             installed: components["schemas"]["Installed"][];
             scanner?: components["schemas"]["Database"] | null;
+            updates: boolean;
         };
         /** @enum {string} */
         Kind: "sensor" | "binary" | "switch" | "dimmer" | "thermostat" | "camera" | "button" | "media_player";
@@ -1581,6 +1633,9 @@ export interface components {
             /** Format: int64 */
             found?: number | null;
         };
+        StartUpdate: {
+            version: string;
+        };
         StoredAutomation: components["schemas"]["AutomationBody"] & {
             id: string;
         };
@@ -1607,6 +1662,29 @@ export interface components {
         };
         TypedCommand: {
             text: string;
+        };
+        /** @enum {string} */
+        UpdateOutcome: "updated" | "failed" | "rolled_back";
+        UpdateRun: {
+            code?: string | null;
+            from: string;
+            /** Format: int32 */
+            percent?: number | null;
+            result?: components["schemas"]["UpdateOutcome"] | null;
+            stage: components["schemas"]["UpdateStage"];
+            to?: string | null;
+        };
+        /** @enum {string} */
+        UpdateStage: "verify" | "download" | "backup" | "install" | "restart" | "rollback" | "done";
+        UpdateStatus: {
+            auto: boolean;
+            check_failed: boolean;
+            /** Format: int64 */
+            checked?: number | null;
+            current: string;
+            latest?: string | null;
+            run?: components["schemas"]["UpdateRun"] | null;
+            supported: boolean;
         };
         Usage: {
             automations: components["schemas"]["Named"][];
@@ -4215,6 +4293,154 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatus"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartUpdate"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatus"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_auto_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoUpdate"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    check_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatus"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

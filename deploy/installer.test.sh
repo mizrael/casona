@@ -105,7 +105,71 @@ expect launch - '' '{"ok":false,"code":"internal"}'
 expect add 0123456789abcdef0123456789abcdef ok '{"ok":false,"code":"not_prepared"}'
 expect prepare add:other ok '{"ok":false,"code":"internal"}'
 expect prepare add:demo ok '{"ok":true,"receipt":"0123456789abcdef0123456789abcdef","id":"demo","digest":"sha256:1","scan":"{\"v\":1}"}'
-expect state - '' '{"ok":true,"installed":[{"id":"demo","digest":"sha256:'"$(printf 'a%.0s' {1..64})"'"}],"scanner":""}'
+expect state - '' '{"ok":true,"installed":[{"id":"demo","digest":"sha256:'"$(printf 'a%.0s' {1..64})"'"}],"scanner":"","updates":false}'
 [ "$(printf 'check - 70000\n' | CASONA_DIR=$tmp/dir INSTALLER_RUN=$tmp/run sh images/installer/handler.sh)" = '{"ok":false,"code":"invalid_file"}' ] ||
   fail "oversized body accepted"
+
+dir=$tmp/dir
+expect update 256:v1.1.0 '' '{"ok":false,"code":"invalid_file"}'
+expect update 256 x '{"ok":false,"code":"internal"}'
+openssl genrsa -out "$tmp/key.pem" 2048 2> /dev/null
+openssl rsa -in "$tmp/key.pem" -pubout -out "$dir/release.pub" 2> /dev/null
+openssl genrsa -out "$tmp/other.pem" 2048 2> /dev/null
+bundle() {
+  python3 - "$tmp/bundle.tgz" "$@" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    for spec in sys.argv[2:]:
+        name, _, data = spec.partition("=")
+        info = tarfile.TarInfo(name)
+        if data.startswith("->"):
+            info.type, info.linkname = tarfile.SYMTYPE, data[2:]
+            t.addfile(info)
+        else:
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data.encode()))
+PY
+}
+send() {
+  openssl dgst -sha256 -sign "${1:-$tmp/key.pem}" -out "$tmp/sig" "$tmp/bundle.tgz"
+  cat "$tmp/sig" "$tmp/bundle.tgz" > "$tmp/body"
+  { printf 'update 256:%s %s\n' "${2:-v1.1.0}" "$(($(wc -c < "$tmp/body")))"; cat "$tmp/body"; } |
+    CASONA_DIR=$dir INSTALLER_RUN=$tmp/run sh "$deploy/images/installer/handler.sh"
+}
+update() {
+  local got
+  got=$(send "${2:-}" "${3:-}")
+  [ "$got" = "{\"ok\":false,\"code\":\"$1\"}" ] || fail "update: expected $1, got $got"
+  [ ! -e "$dir/.update/active" ] || fail "update left a transaction behind"
+}
+bundle bundle/VERSION=v1.1.0
+update not_release
+printf 'v1.0.0\n' > "$dir/installed"
+mkdir "$dir/.update"
+update bad_signature "$tmp/other.pem"
+jq -e '.result == "failed" and .code == "bad_signature" and .from == "v1.0.0"' "$tmp/run/update.json" > /dev/null ||
+  fail "failure not reported"
+for version in v1.0.0 v0.9.9; do
+  bundle "bundle/VERSION=$version"
+  update not_newer '' "$version"
+done
+for layout in 'bundle/VERSION=v1.1.0 bundle/x=->/etc/passwd' 'bundle/VERSION=v1.1.0 bundle/../x=y' \
+  'bundle/VERSION=v1.1.0 other/x=y' 'bundle/VERSION=v1.1.0 bundle/VERSION=v1.2.0' 'bundle/VERSION=1.1'; do
+  read -r -a parts <<< "$layout"
+  bundle "${parts[@]}"
+  update invalid_file
+done
+bundle bundle/VERSION=v1.1.0
+update invalid_file '' v1.2.0
+printf 'v1.1.0 %s\n' "$(date +%s)" > "$dir/.update/failed"
+update throttled
+rm "$dir/.update/failed"
+update invalid_file
+jq -e '.to == "v1.1.0" and .code == "invalid_file"' "$tmp/run/update.json" > /dev/null || fail "signed newer bundle not staged"
+mkdir "$dir/.update/active"
+[ "$(send)" = '{"ok":false,"code":"busy"}' ] || fail "second update accepted"
+expect prepare add:demo ok '{"ok":false,"code":"busy"}'
+[ -d "$dir/.update/active" ] || fail "running update removed"
+[ "$(printf 'update 256:v1.1.0 %s\n' $((512 + 1048577)) | CASONA_DIR=$dir INSTALLER_RUN=$tmp/run sh images/installer/handler.sh)" = '{"ok":false,"code":"invalid_file"}' ] ||
+  fail "oversized bundle accepted"
 echo ok

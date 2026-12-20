@@ -42,6 +42,10 @@ enum Command {
         mqtt: Box<MqttArgs>,
     },
     SetupCode,
+    Health {
+        #[arg(long, default_value_t = 8443)]
+        port: u16,
+    },
     Backup {
         file: PathBuf,
     },
@@ -110,6 +114,10 @@ async fn main() -> anyhow::Result<()> {
         println!("{code}");
         return Ok(());
     }
+    if let Some(Command::Health { port }) = &cli.command {
+        std::net::TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], *port)), Duration::from_secs(3))?;
+        return Ok(());
+    }
     if let Some(Command::Rollback { snapshot }) = &cli.command {
         db::rollback(&cli.data.join("casona.db"), snapshot).await?;
         println!("restored {}; start core again", snapshot.display());
@@ -130,7 +138,7 @@ async fn main() -> anyhow::Result<()> {
             address,
             mqtt,
         } => serve(cli.data, pool, listen, history_days, web, address, *mqtt).await,
-        Command::SetupCode | Command::Rollback { .. } => Ok(()),
+        Command::SetupCode | Command::Health { .. } | Command::Rollback { .. } => Ok(()),
         Command::Backup { file } => {
             db::backup(&pool, &file).await?;
             println!("backup written to {}", file.display());
@@ -261,6 +269,17 @@ async fn serve(
     }
     api::devices::load_labels(&pool, &state.hub).await?;
     if let Some(installer) = state.installer.clone() {
+        state.updates = casona::update::Updates::new(
+            pool.clone(),
+            installer.clone(),
+            state.notifications.clone(),
+            state.logs.clone(),
+            &data,
+        )
+        .map(std::sync::Arc::new);
+        if let Some(updates) = state.updates.clone() {
+            updates.spawn();
+        }
         casona::api::installs::spawn_notices(installer.clone(), state.notifications.clone());
         casona::installer::spawn_watch(installer, state.logs.clone());
     }

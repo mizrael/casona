@@ -2,41 +2,43 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-mkdir -p secrets
-chmod 700 secrets
-if [ -d secrets/voice ] && [ ! -w secrets/voice ]; then
-  rmdir secrets/voice
-fi
-mkdir -p secrets/voice
-chmod 711 secrets/voice
-source_dir=${HOME:+"$HOME/.config/casona/whisper"}
-target=secrets/voice/whisper
-revision=
-if [ -d "$source_dir" ] || [ -d "$target" ]; then
-  mkdir -p "$target"
-  chmod 711 "$target"
-  if [ -n "$source_dir" ] && [ -f "$source_dir/link.json" ]; then
-    tmp=$(mktemp "$target/.link.XXXXXX")
-    trap 'rm -f "$tmp"' EXIT
-    cat "$source_dir/link.json" > "$tmp"
-    digest=$(openssl dgst -sha256 -r "$tmp")
-    revision=${digest%% *}
-    image=$(./broker-image.sh)
-    helper() {
-      docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-        --cpus 2 --memory 3g --entrypoint /bin/sh "$@"
-    }
-    helper --cap-add CHOWN -v "$PWD/$tmp:/link.json" "$image" -c 'chown 65532:65532 /link.json'
-    helper --user 65532:65532 -v "$PWD/secrets/voice:/run/casona:ro" -i "$image" -se "/run/casona/whisper/${tmp##*/}" <<'SH'
+mkdir -p secrets .update
+chmod 700 secrets .update
+if [ -z "${CASONA_KEEP_HOST:-}" ]; then
+  if [ -d secrets/voice ] && [ ! -w secrets/voice ]; then
+    rmdir secrets/voice
+  fi
+  mkdir -p secrets/voice
+  chmod 711 secrets/voice
+  source_dir=${HOME:+"$HOME/.config/casona/whisper"}
+  target=secrets/voice/whisper
+  revision=
+  if [ -d "$source_dir" ] || [ -d "$target" ]; then
+    mkdir -p "$target"
+    chmod 711 "$target"
+    if [ -n "$source_dir" ] && [ -f "$source_dir/link.json" ]; then
+      tmp=$(mktemp "$target/.link.XXXXXX")
+      trap 'rm -f "$tmp"' EXIT
+      cat "$source_dir/link.json" > "$tmp"
+      digest=$(openssl dgst -sha256 -r "$tmp")
+      revision=${digest%% *}
+      image=$(./broker-image.sh)
+      helper() {
+        docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+          --cpus 2 --memory 3g --entrypoint /bin/sh "$@"
+      }
+      helper --cap-add CHOWN -v "$PWD/$tmp:/link.json" "$image" -c 'chown 65532:65532 /link.json'
+      helper --user 65532:65532 -v "$PWD/secrets/voice:/run/casona:ro" -i "$image" -se "/run/casona/whisper/${tmp##*/}" <<'SH'
 test "$(stat -c %u:%g:%a "$1")" = 65532:65532:600
 exec 3< "$1"
 SH
-    mv -f "$tmp" "$target/link.json"
-    trap - EXIT
-  else
-    revision=missing
-    rm -f "$target/link.json"
-    echo "Whisper link missing; speech disabled" >&2
+      mv -f "$tmp" "$target/link.json"
+      trap - EXIT
+    else
+      revision=missing
+      rm -f "$target/link.json"
+      echo "Whisper link missing; speech disabled" >&2
+    fi
   fi
 fi
 [ -s secrets/master_key ] || openssl rand -base64 32 | tr -d '\n' > secrets/master_key
@@ -47,6 +49,7 @@ for user in core discovery esphome mcp mysa resideo tapo; do
   ./mqtt-user.sh "$user"
 done
 mkdir -p integrations
+[ -z "${CASONA_KEEP_HOST:-}" ] || exit 0
 socket='' installer=''
 if [ "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = "Docker Desktop" ]; then
   socket=/var/run/docker.sock installer=0:0
