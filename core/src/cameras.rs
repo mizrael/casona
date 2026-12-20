@@ -42,7 +42,6 @@ const REGISTER_RETRY_MAX: Duration = Duration::from_secs(300);
 const RECONCILE: Duration = Duration::from_secs(60);
 const MAX_JPEG: usize = 2 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(40);
-const SCHEDULE: Duration = Duration::from_secs(60);
 const VIEWER_SNAPSHOT_AGE: Duration = Duration::from_secs(60);
 const MAX_CAPTURES: usize = 4;
 
@@ -102,8 +101,10 @@ pub fn valid_stream(url: &str, host: IpAddr) -> bool {
     port_ok && local(host) && ip.parse::<IpAddr>().is_ok_and(|ip| ip == host)
 }
 
-pub fn always_on(s: &Snapshot, device: &str, plugin: &str) -> bool {
-    s.labels.get(device).is_some_and(|l| l.always_on && l.enabled) && !s.disabled_plugins.contains(plugin)
+pub fn always_on(s: &Snapshot, device: &str, plugin: &str, url: &str) -> bool {
+    !url.starts_with("tapo://")
+        && s.labels.get(device).is_some_and(|l| l.always_on && l.enabled)
+        && !s.disabled_plugins.contains(plugin)
 }
 
 pub fn stream_name(entity: &str) -> String {
@@ -159,7 +160,6 @@ struct Inner {
     base: String,
     hub: Hub,
     shots: Mutex<HashMap<String, Shot>>,
-    tried: Mutex<HashMap<String, Instant>>,
     capturing: Mutex<HashSet<String>>,
     captures: Arc<Semaphore>,
     put_lock: tokio::sync::Mutex<()>,
@@ -180,7 +180,6 @@ impl Cameras {
     pub fn spawn(base: String, password: &str, hub: Hub) -> Cameras {
         let cameras = Cameras::new(base, password, hub);
         tokio::spawn(cameras.clone().sync());
-        tokio::spawn(cameras.clone().schedule());
         cameras
     }
 
@@ -192,7 +191,6 @@ impl Cameras {
                 base: base.trim_end_matches('/').to_owned(),
                 hub,
                 shots: Mutex::default(),
-                tried: Mutex::default(),
                 capturing: Mutex::default(),
                 captures: Arc::new(Semaphore::new(MAX_CAPTURES)),
                 put_lock: tokio::sync::Mutex::new(()),
@@ -214,7 +212,6 @@ impl Cameras {
             s.urls.remove(entity);
             s.dirty.insert(entity.clone());
             self.inner.shots.lock().unwrap().remove(entity);
-            self.inner.tried.lock().unwrap().remove(entity);
         }
         let mut owned = Vec::with_capacity(streams.len());
         for (entity, url) in streams {
@@ -251,9 +248,9 @@ impl Cameras {
         }
     }
 
-    fn wants_preload(&self, entity: &str, plugin: &str) -> bool {
+    fn wants_preload(&self, entity: &str, url: &str, plugin: &str) -> bool {
         let device = entity.split_once('.').map_or(entity, |(d, _)| d);
-        self.inner.hub.read(|s| always_on(s, device, plugin))
+        self.inner.hub.read(|s| always_on(s, device, plugin, url))
     }
 
     fn applied(&self, entity: &str) -> Applied {
@@ -350,11 +347,6 @@ impl Cameras {
                 taken: Instant::now(),
             };
             self.inner.shots.lock().unwrap().insert(entity.to_owned(), shot);
-            self.inner
-                .tried
-                .lock()
-                .unwrap()
-                .insert(entity.to_owned(), Instant::now());
         }
         drop(streams);
         Ok(())
@@ -378,45 +370,6 @@ impl Cameras {
             .is_some_and(|s| s.taken.elapsed() < VIEWER_SNAPSHOT_AGE)
     }
 
-    fn due(&self) -> Vec<String> {
-        let entities: Vec<(String, String)> = {
-            let s = self.inner.streams.lock().unwrap();
-            s.urls.iter().map(|(e, (_, p))| (e.clone(), p.clone())).collect()
-        };
-        let intervals: Vec<(String, Duration)> = self.inner.hub.read(|s| {
-            entities
-                .into_iter()
-                .filter_map(|(entity, plugin)| {
-                    let device = entity.split_once('.').map_or(entity.as_str(), |(d, _)| d);
-                    let label = s.labels.get(device)?;
-                    let minutes = label
-                        .snapshot_minutes
-                        .filter(|_| label.enabled && !s.disabled_plugins.contains(&plugin))?;
-                    Some((entity, Duration::from_secs(u64::from(minutes) * 60)))
-                })
-                .collect()
-        });
-        let tried = self.inner.tried.lock().unwrap();
-        intervals
-            .into_iter()
-            .filter(|(e, every)| tried.get(e).is_none_or(|t| t.elapsed() >= *every))
-            .map(|(e, _)| e)
-            .collect()
-    }
-
-    async fn schedule(self) {
-        let mut tick = tokio::time::interval(SCHEDULE);
-        loop {
-            tick.tick().await;
-            for entity in self.due() {
-                self.inner.tried.lock().unwrap().insert(entity.clone(), Instant::now());
-                if let Err(e) = self.capture(&entity).await {
-                    tracing::info!(entity, error = %e, "camera snapshot failed");
-                }
-            }
-        }
-    }
-
     async fn preloads(&self) -> anyhow::Result<HashSet<String>> {
         let body = self.call(Method::GET, "preload", String::new()).await?;
         let names: HashMap<String, serde_json::Value> = serde_json::from_slice(&body)?;
@@ -437,7 +390,7 @@ impl Cameras {
         let source = self.source(entity);
         let preload = source
             .as_ref()
-            .is_some_and(|(_, plugin)| self.wants_preload(entity, plugin));
+            .is_some_and(|(url, plugin)| self.wants_preload(entity, url, plugin));
         let url = source.map(|(url, _)| url);
         let mut now = self.applied(entity);
         let restream = force || now.url != url;
@@ -821,9 +774,10 @@ mod tests {
     }
 
     #[test]
-    fn always_on_needs_the_label_and_an_enabled_plugin() {
+    fn always_on_needs_the_label_an_enabled_plugin_and_a_wired_stream() {
+        const RTSP: &str = "rtsp://u:p@192.168.1.40:554/stream1";
         let mut s = Snapshot::default();
-        assert!(!always_on(&s, "d", "tapo"));
+        assert!(!always_on(&s, "d", "tapo", RTSP));
         s.labels.insert(
             "d".into(),
             crate::model::Label {
@@ -831,12 +785,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(always_on(&s, "d", "tapo"));
+        assert!(always_on(&s, "d", "tapo", RTSP));
+        assert!(!always_on(&s, "d", "tapo", "tapo://admin:AB@192.168.1.40/?deviceId=0A"));
         s.disabled_plugins.insert("tapo".into());
-        assert!(!always_on(&s, "d", "tapo"));
+        assert!(!always_on(&s, "d", "tapo", RTSP));
         s.disabled_plugins.clear();
         s.labels.get_mut("d").unwrap().enabled = false;
-        assert!(!always_on(&s, "d", "tapo"));
+        assert!(!always_on(&s, "d", "tapo", RTSP));
     }
 
     #[tokio::test]

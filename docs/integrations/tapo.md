@@ -5,7 +5,7 @@ Connects TP-Link devices on your network:
 - Kasa HS220: power and brightness.
 - Kasa HS103: power only on legacy local models.
 - Compatible cameras such as C100: live view, motion events, person events when available and the privacy switch.
-- C410 battery camera on Wi-Fi: live view on your network, and **Battery** in %, checked every 30 minutes. It [has no RTSP](https://www.tp-link.com/us/support/faq/4465/), so Casona uses TP-Link's local stream and signs in with your TP-Link ID password.
+- C410 battery camera on Wi-Fi: live view on your network. It [has no RTSP](https://www.tp-link.com/us/support/faq/4465/), so Casona uses TP-Link's local stream and signs in with your TP-Link ID password.
 - Cameras and doorbells paired to an H200, such as D230: live view through the hub, on your network. Add the H200, not the camera.
 - Smart plugs and power strips (P100, P105, P110, P110M, P115, P300 and similar): on/off per outlet; power and energy today on models that measure them.
 - Hubs H100 and H200 with their sensors: T310/T315 temperature and humidity, T110 contact, T100 motion, S200B button.
@@ -41,7 +41,7 @@ Some firmware refuses local sign-in unless this is enabled. In Tapo, check **Me 
    - **Camera username** and **Camera password**: the local account from the camera steps above.
    - Tap **Next**. Casona checks the camera over ONVIF, asks for its video stream and signs in.
    - Some firmware won't accept the camera account for the privacy switch. Casona then asks for **Tapo cloud password**: enter your TP-Link cloud password and tap **Next**.
-4. For a C410: enter your **Tapo cloud password** (your TP-Link ID password) and tap **Next**. Casona keeps it encrypted: the camera needs it to report its battery.
+4. For a C410: enter your **Tapo cloud password** (your TP-Link ID password) and tap **Next**. Casona checks it once and keeps only its hash, which the camera's local stream uses.
 5. For a plug, hub or dimmer that asks for an account: enter **TP-Link email** and **Password** and tap **Next**. Casona keeps only what the device needs to sign in again, encrypted: a key derived from them, or the email and password themselves on the H200 and on firmware whose sign-in needs them.
 6. Pick a room for each new device (each outlet of a power strip, each hub sensor), then tap **Done**.
 
@@ -75,7 +75,9 @@ One device per camera, named `Tapo <model>`, with:
 - **Privacy**: a switch that turns the camera's privacy mode on and off. Casona checks it about once a minute, so changes made in the Tapo app show up about a minute later.
 - Events for automations: `tapo.motion_detected`, and `tapo.person_detected` only on cameras that report person detection.
 
-**Live view** has two modes, set in **Devices > the camera > Edit**. **On demand** (the default) shows the last preview, with its time, and a play button; the camera connects only when you tap play, and pause stops it. **Always on** keeps it streaming, so it plays at once on the device page and on dashboards. Casona warns when the camera is a battery model or reports a battery: always on drains it quickly. Battery cameras can also take a **Preview** every 15 min, 1 h or 3 h; each one wakes the camera for a few seconds. Watching live also saves a preview and restarts that schedule.
+**Live view** has two modes, set in **Devices > the camera > Edit**. **On demand** (the default) shows the last frame seen in live view, with its time, and a play button; the camera connects only when you tap play, and pause stops it. **Always on** keeps it streaming, so it plays at once on the device page and on dashboards.
+
+Battery cameras (C410, and cameras and doorbells paired to an H200) are always on demand: Casona wakes them only when you tap play. Their battery level comes from the H200 without waking them; a C410 on Wi-Fi alone shows none.
 
 ### Plugs
 

@@ -40,7 +40,7 @@ async function edit(id: string) {
   return renderToString(createSSRApp(DeviceEdit).use(router))
 }
 
-it('offers live view modes on cameras and warns only for battery cameras kept always on', async () => {
+it('offers live view modes only on cameras that are not on battery', async () => {
   const base = { plugin: 'tapo', entry: 'e', room: null, available: true, enabled: true }
   const camera = (device: string) => ({ id: `${device}.camera`, device, key: 'camera', kind: 'camera' as const, name: 'Camera', state: null, unit: null, available: true })
   live.devices.set('bell', { ...base, id: 'bell', key: 'bell', name: 'Door', model: 'D230', always_on: true })
@@ -49,20 +49,12 @@ it('offers live view modes on cameras and warns only for battery cameras kept al
   live.entities.set('bell.camera', camera('bell'))
   live.entities.set('hall.camera', camera('hall'))
   const bell = await edit('bell')
-  expect(bell).toContain('Always on')
-  expect(bell).toContain('Always on drains the battery')
-  const hall = await edit('hall')
-  expect(hall).toContain('Always on')
-  expect(hall).not.toContain('drains the battery')
+  expect(bell).not.toContain('Always on')
   expect(bell).not.toContain('Preview')
-  live.devices.set('bell', { ...base, id: 'bell', key: 'bell', name: 'Door', model: 'D230', always_on: false, snapshot_minutes: 60 })
-  const preview = await edit('bell')
-  expect(preview).toContain('Preview')
-  expect(preview).toContain('Each preview wakes the camera')
-  expect(hall).not.toContain('Preview')
+  expect(await edit('hall')).toContain('Always on')
   expect(await edit('plug')).not.toContain('Always on')
   setLang('it')
-  expect(await edit('bell')).toContain('Ogni anteprima sveglia la telecamera')
+  expect(await edit('hall')).toContain('Sempre attiva')
 })
 
 it('removes a device from its edit page, naming the connection and every device that goes', async () => {

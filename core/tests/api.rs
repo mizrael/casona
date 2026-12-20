@@ -124,7 +124,6 @@ async fn add_device(hub: &Hub) -> Entity {
         available: true,
         enabled: true,
         always_on: false,
-        snapshot_minutes: None,
     };
     let entity = Entity {
         id: entity_id(&id, "temperature"),
@@ -1754,33 +1753,6 @@ async fn setup_wizard_creates_an_entry_and_commands_reach_the_plugin() {
     assert_eq!((status, &body["always_on"]), (StatusCode::OK, &json!(true)));
     let (_, body, _) = call(&router, "PATCH", &device, Some(&admin), Some(json!({"name": "Node"}))).await;
     assert_eq!(body["always_on"], json!(true));
-    let (status, _, _) = call(
-        &router,
-        "PATCH",
-        &device,
-        Some(&admin),
-        Some(json!({"snapshot_minutes": 5})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (_, body, _) = call(
-        &router,
-        "PATCH",
-        &device,
-        Some(&admin),
-        Some(json!({"snapshot_minutes": 60})),
-    )
-    .await;
-    assert_eq!(body["snapshot_minutes"], json!(60));
-    let (_, body, _) = call(
-        &router,
-        "PATCH",
-        &device,
-        Some(&admin),
-        Some(json!({"snapshot_minutes": null})),
-    )
-    .await;
-    assert_eq!(body["snapshot_minutes"], Value::Null);
 
     let (status, _, _) = call(&router, "PATCH", "/api/v1/plugins/nope", Some(&admin), off.clone()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2302,7 +2274,6 @@ async fn camera_stream_relays_only_mse_from_go2rtc_to_viewers() {
                 available: true,
                 enabled: true,
                 always_on: false,
-                snapshot_minutes: None,
             },
             entities: vec![Entity {
                 id: camera.clone(),

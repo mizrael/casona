@@ -512,7 +512,6 @@ mod tests {
             available: true,
             enabled: true,
             always_on: false,
-            snapshot_minutes: None,
         };
         let entity = Entity {
             id: entity_id(&id, "temperature"),

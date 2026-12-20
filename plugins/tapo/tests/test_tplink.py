@@ -6,7 +6,7 @@ import json
 import pytest
 from casona_plugin import Done, Form, Hub, PluginError, PublishError
 from kasa.exceptions import AuthenticationError
-from kasa.smartcam.smartcamchild import SmartCamChild
+from kasa.smartcam import SmartCamDevice
 from kasa.transports.xortransport import XorTransport
 
 import casona_tapo.plugin as plugin_module
@@ -161,22 +161,14 @@ async def test_hub_camera_children_only_expose_verified_battery_readings(plugin,
         "category": "camera",
         "status": "configured",
         "online": True,
-        "hw_ver": "1.20",
-        "sw_ver": "1.1.19",
     }
-    components = {"app_component_list": [{"name": c, "version": 1} for c in ("battery", "video", "lensMask")]}
-    child = await SmartCamChild.create(hub, info, components)
-    hub._children["aa05"] = child
-    child._update_internal_state(info)
-    await child._initialize_features()
-    assert "state" in child.features
+    hub.internal_state["getChildDeviceList"] = {"child_device_list": [info]}
     link = tplink.Link(plugin.hub, "e1", {"kind": "hub", "host": HOST, "config": CONFIG})
     link.device = hub
     calls = list(transport.calls)
 
     async def publish(**changes):
         info.update(changes)
-        child._update_internal_state(info)
         await link._publish(None)
         return {m["entity"]: (m["state"], m["available"]) for m in sent(plugin, "state") if m["device"] == "aa05"}
 
@@ -201,9 +193,41 @@ async def test_hub_camera_children_only_expose_verified_battery_readings(plugin,
     assert await publish(low_battery=True) == {"battery": (0, True), "battery_low": (True, True)}
     assert sent(plugin, "log")[-1]["message"] == "Battery low"
     assert not sent(plugin, "event") and transport.calls == calls
-    hub._children.clear()
+    rows = hub.internal_state["getChildDeviceList"]["child_device_list"]
+    rows.extend([{**info, "device_id": bad} for bad in ("", "aa05&x=1", "f" * 65)])
+    await link._publish(None)
+    assert list(entities(plugin)) == [root["key"], "aa05"]
+    hub.internal_state["getChildDeviceList"] = {"child_device_list": []}
     await publish()
     assert "aa05" not in entities(plugin)
+
+
+async def test_camera_hub_never_builds_camera_children(monkeypatch):
+    created = []
+
+    async def parent(self, info, components):
+        created.append(info["category"])
+        return "child"
+
+    monkeypatch.setattr(SmartCamDevice, "_try_create_child", parent)
+    hub = tplink.CameraHub(HOST)
+    assert await hub._try_create_child({"category": "camera", "device_id": "aa"}, {}) is None
+    assert await hub._try_create_child({"category": "subg.trigger.button", "device_id": "bb"}, {}) == "child"
+    assert created == ["subg.trigger.button"]
+
+    updates = []
+
+    async def update(self, update_children=True):
+        updates.append(type(self))
+
+    monkeypatch.setattr(SmartCamDevice, "update", update)
+    h200 = {
+        "credentials_hash": "aGFzaA==",
+        "connection_type": {"device_family": "SMART.TAPOHUB", "encryption_type": "AES", "https": True},
+    }
+    connected = await tplink.connect(HOST, h200)
+    assert type(connected) is tplink.CameraHub and updates == [tplink.CameraHub]
+    await connected.disconnect()
 
 
 async def test_unreachable_then_refused_is_logged_once_each_without_secrets(monkeypatch):
@@ -247,14 +271,9 @@ async def test_hub_camera_children_stream_through_the_hub(plugin):
         "category": "camera",
         "status": "configured",
         "online": True,
-        "hw_ver": "1.20",
-        "sw_ver": "1.3.1",
+        "alias": "Front door",
     }
-    components = {"app_component_list": [{"name": c, "version": 1} for c in ("battery", "video")]}
-    child = await SmartCamChild.create(hub, info, components)
-    hub._children["0A1B2C"] = child
-    child._update_internal_state(info)
-    await child._initialize_features()
+    hub.internal_state["getChildDeviceList"] = {"child_device_list": [info]}
     secret = "cloud-secret"
     credentials = base64.b64encode(json.dumps({"un": "me@example.com", "pwd": secret}).encode()).decode()
     link = tplink.Link(plugin.hub, "e1", {"kind": "hub", "host": HOST, "config": {"credentials_hash": credentials}})
@@ -264,12 +283,12 @@ async def test_hub_camera_children_stream_through_the_hub(plugin):
     doorbell = sent(plugin, "devices")[-1]["devices"][-1]
     digest = hashlib.sha256(secret.encode()).hexdigest().upper()
     assert doorbell["secrets"] == {"stream": f"tapo://admin:{digest}@{HOST}/?deviceId=0A1B2C"}
+    assert (doorbell["name"], doorbell["model"]) == ("Front door", "D230")
     assert entities(plugin)["0a1b2c"] == [("camera", "camera", None)]
     assert secret not in json.dumps(sent(plugin, "devices"))
     states = {(m["device"], m["entity"]): (m["state"], m["available"]) for m in sent(plugin, "state")}
     assert states["0a1b2c", "camera"] == (None, True)
     info["online"] = False
-    child._update_internal_state(info)
     await link._publish(None)
     assert sent(plugin, "state")[-1] == {**sent(plugin, "state")[-1], "entity": "camera", "available": False}
 

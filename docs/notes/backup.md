@@ -1,6 +1,6 @@
 # Backup
 
-- Format 8 adds device labels `always_on` (default false) and `snapshot_minutes` (15, 60, 180 or null).
+- Format 8 adds device labels `always_on` (default false) and `snapshot_minutes`, since removed: files with it restore with an unknown-field warning.
 - Format 7 adds device label `enabled` (default true) and a `disabled_plugins` section (valid plugin keys, unique, at most 64); older files restore everything on. Restore installs both before automations and connections resume, and starts only connections of enabled integrations.
 - Format 6 adds optional system metric sources to Value widgets. Restore validates their shape without requiring a live plugin. Readings are never exported.
 - Format 5 adds optional device `display_type` and `icon` overrides. Older files restore both as Auto.
