@@ -2,9 +2,10 @@
 import { computed, ref } from 'vue'
 import type { Entity, Event } from '../api/client'
 import { command } from '../commands'
+import { streamsAlways } from '../devices'
 import { clock, numericPoints, segments, type Change } from '../history'
 import { t } from '../i18n'
-import { current, entityIcon, formatState, number, shortUnit } from '../kinds'
+import { current, deviceEntities, entityIcon, formatState, number, shortUnit } from '../kinds'
 import { live } from '../live'
 import type { IconName } from '../icons'
 import CameraView from './CameraView.vue'
@@ -17,6 +18,10 @@ import Timeline from './Timeline.vue'
 
 const props = defineProps<{ entity: Entity; control: boolean; changes: Change[]; events: Event[]; now: number }>()
 const busy = ref(false)
+const alwaysOn = computed(() => {
+  const device = live.devices.get(props.entity.device)
+  return !!device && streamsAlways(device, deviceEntities(device.id, live.entities.values()))
+})
 
 const unit = computed(() => (props.entity.kind === 'thermostat' ? '°' : shortUnit(props.entity.unit)))
 const points = computed(() => numericPoints(props.changes, props.entity.kind === 'thermostat' ? (s) => current({ ...props.entity, state: s }) : undefined))
@@ -72,7 +77,7 @@ async function run(name: string) {
       </button>
     </section>
     <section v-else-if="entity.kind === 'camera'" class="card" :aria-label="entity.name">
-      <CameraView :entity="entity.id" :manual="!live.devices.get(entity.device)?.always_on" />
+      <CameraView :entity="entity.id" :manual="!alwaysOn" />
       <ul class="events">
         <li v-for="e in motions" :key="e.id">
           <span class="ico on"><Icon :name="e.type.endsWith('.person_detected') ? 'user' : 'motion'" /></span>

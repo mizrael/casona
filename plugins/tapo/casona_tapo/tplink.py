@@ -10,7 +10,9 @@ from typing import Any
 from casona_plugin import Device as HubDevice
 from casona_plugin import Entity, Hub, PluginError, Problem, PublishError, polls
 from kasa import Credentials, Device, DeviceConfig, DeviceType, Discover, Module
+from kasa.device_factory import get_device_class_from_family, get_protocol
 from kasa.exceptions import AuthenticationError, KasaException, UnsupportedDeviceError
+from kasa.smartcam import SmartCamDevice
 
 from casona_tapo import direct
 
@@ -65,6 +67,8 @@ SPECS = (
 UNITS = {"celsius": "°C", "fahrenheit": "°F"}
 DIMMER = Spec("state", "light", "dimmer", "Light")
 CAMERA = Entity("camera", "camera", "Camera")
+CAMERA_CATEGORY = "camera"
+CAMERA_SPECS = tuple(s for s in SPECS if s.key in ("battery", "battery_low"))
 CHILD_ID = re.compile(r"[0-9A-Fa-f]{1,64}")
 
 
@@ -72,8 +76,25 @@ def key(value: str) -> str:
     return re.sub(r"[^a-z0-9_]", "", value.lower())[:64]
 
 
-def camera_child(device: Device) -> bool:
-    return device.device_type in (DeviceType.Camera, DeviceType.Doorbell) or device.sys_info.get("category") == "camera"
+def cameras(device: Device) -> list[dict[str, Any]]:
+    listed = device.internal_state.get("getChildDeviceList")
+    children = listed.get("child_device_list") if isinstance(listed, dict) else None
+    return [
+        c
+        for c in children or []
+        if isinstance(c, dict)
+        and c.get("category") == CAMERA_CATEGORY
+        and isinstance(c.get("device_id"), str)
+        and CHILD_ID.fullmatch(c["device_id"])
+    ]
+
+
+def camera_value(info: dict[str, Any], spec: Spec) -> Any:
+    if spec.key == "battery":
+        level = info.get("battery_percent")
+        return level if type(level) is int and 0 <= level <= 100 else None
+    low = info.get("low_battery")
+    return low if isinstance(low, bool) else None
 
 
 def hub_password(config: dict[str, Any]) -> str | None:
@@ -93,8 +114,6 @@ def child_stream(host: str, config: dict[str, Any], device_id: str) -> str | Non
 
 
 def specs(device: Device) -> list[Spec]:
-    if camera_child(device):
-        return [s for s in SPECS if s.key in ("battery", "battery_low") and s.feature in device.features]
     if device.device_type == DeviceType.Dimmer:
         brightness = device.features.get("brightness")
         if brightness and brightness.attribute_setter and "state" in device.features:
@@ -111,12 +130,6 @@ def entity(device: Device, spec: Spec) -> Entity:
 
 
 def value(device: Device, spec: Spec) -> Any:
-    if camera_child(device):
-        if spec.key == "battery":
-            level = device.sys_info.get("battery_percent")
-            return level if type(level) is int and 0 <= level <= 100 else None
-        low = device.sys_info.get("low_battery")
-        return low if isinstance(low, bool) else None
     raw = device.features[spec.feature].value
     if spec.kind == "dimmer":
         level = device.features["brightness"].value
@@ -129,23 +142,21 @@ def value(device: Device, spec: Spec) -> Any:
 
 
 def online(device: Device) -> bool:
-    if camera_child(device):
-        return device.is_available and device.sys_info.get("online") is True
     status = device.sys_info.get("status")
     return status is None or status == "online"
 
 
 def model(device: Device) -> str:
-    if camera_child(device):
-        return str(device.sys_info.get("model") or device.model)[:64]
     return str(device.model)[:64]
 
 
-def name(device: Device) -> str:
-    alias = (device.alias or "").strip()
-    product = model(device)
+def title(alias: Any, product: str) -> str:
     brand = "Kasa" if product.startswith("HS") else "Tapo"
-    return (alias or f"{brand} {product}")[:64]
+    return (str(alias or "").strip() or f"{brand} {product}")[:64]
+
+
+def name(device: Device) -> str:
+    return title(device.alias, model(device))
 
 
 def failure(error: BaseException, host: str) -> dict[str, Any]:
@@ -263,8 +274,26 @@ def stored(device: Device) -> dict[str, Any]:
     return {k: config[k] for k in CONFIG_KEYS if k in config}
 
 
+class CameraHub(SmartCamDevice):
+    async def _try_create_child(self, info: dict, child_components: dict) -> Any:
+        if info.get("category") == CAMERA_CATEGORY:
+            return None
+        return await super()._try_create_child(info, child_components)
+
+
 async def connect(host: str, config: dict[str, Any]) -> Device:
-    return await Device.connect(config=DeviceConfig.from_dict({**config, "host": host}))
+    device_config = DeviceConfig.from_dict({**config, "host": host})
+    connection = device_config.connection_type
+    family = get_device_class_from_family(connection.device_family.value, https=connection.https)
+    if family is not SmartCamDevice or (protocol := get_protocol(device_config)) is None:
+        return await Device.connect(config=device_config)
+    device = CameraHub(host, config=device_config, protocol=protocol)
+    try:
+        await device.update()
+    except BaseException:
+        await protocol.close()
+        raise
+    return device
 
 
 class Link:
@@ -327,18 +356,11 @@ class Link:
         for k, device in self.members():
             up = online(device)
             entities = []
-            camera = camera_child(device)
             supported = specs(device)
-            stream = child_stream(self.host, self.data["config"], device.device_id) if camera else None
-            if stream is not None:
-                entities.append(CAMERA)
-                readings[k, CAMERA.key] = (None, up)
             for spec in supported:
-                state = value(device, spec) if up or camera else None
-                if camera and state is None and (k, spec.key) not in self.states:
-                    continue
+                state = value(device, spec) if up else None
                 entities.append(entity(device, spec))
-                readings[k, spec.key] = (state if up else None, up and state is not None)
+                readings[k, spec.key] = (state, up and state is not None)
             if entities:
                 devices.append(
                     HubDevice(
@@ -348,13 +370,39 @@ class Link:
                         manufacturer="TP-Link",
                         entities=entities,
                         parent=parent,
-                        secrets={"stream": stream} if stream is not None else None,
                     )
                 )
                 if device is self.device and self.data["kind"] == "hub":
                     parent = k
-            elif not supported and stream is None and device is not self.device:
+            elif device is not self.device:
                 skipped.append(model(device))
+        for info in cameras(self.device):
+            k = key(info["device_id"])
+            up = info.get("online") is True
+            entities = []
+            stream = child_stream(self.host, self.data["config"], info["device_id"])
+            if stream is not None:
+                entities.append(CAMERA)
+                readings[k, CAMERA.key] = (None, up)
+            for spec in CAMERA_SPECS:
+                state = camera_value(info, spec)
+                if state is None and (k, spec.key) not in self.states:
+                    continue
+                entities.append(Entity(spec.key, spec.kind, spec.name, spec.unit))
+                readings[k, spec.key] = (state if up else None, up and state is not None)
+            if entities:
+                product = str(info.get("device_model") or "Camera")[:64]
+                devices.append(
+                    HubDevice(
+                        key=k,
+                        name=title(info.get("alias"), product),
+                        model=product,
+                        manufacturer="TP-Link",
+                        entities=entities,
+                        parent=parent,
+                        secrets={"stream": stream} if stream is not None else None,
+                    )
+                )
         return devices, readings, skipped
 
     async def snapshot(self, request: str | None) -> None:

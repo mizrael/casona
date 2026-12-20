@@ -41,6 +41,10 @@ export function onBattery(device: Appearance, entities: Entity[]): boolean {
   return entities.some((e) => e.key === 'battery' || e.key === 'battery_low') || TAPO_BATTERY.has(tapoModel(device) ?? '')
 }
 
+export function streamsAlways(device: Appearance & Pick<Device, 'always_on'>, entities: Entity[]): boolean {
+  return device.always_on && !onBattery(device, entities)
+}
+
 export function deviceType(device: Appearance, first?: Entity): Key | undefined {
   if (device.display_type) return DISPLAY_TYPES[device.display_type]
   if (device.plugin === 'tapo') {
@@ -72,7 +76,6 @@ export function deviceDraft(device: Device) {
     display_type: device.display_type ?? null,
     icon: device.icon ?? null,
     always_on: device.always_on,
-    snapshot_minutes: device.snapshot_minutes ?? null,
   }
 }
 
@@ -84,6 +87,5 @@ export function devicePatch(initial: Device, draft: ReturnType<typeof deviceDraf
     ...(draft.display_type !== (initial.display_type ?? null) ? { display_type: draft.display_type } : {}),
     ...(draft.icon !== (initial.icon ?? null) ? { icon: draft.icon } : {}),
     ...(draft.always_on !== initial.always_on ? { always_on: draft.always_on } : {}),
-    ...(draft.snapshot_minutes !== (initial.snapshot_minutes ?? null) ? { snapshot_minutes: draft.snapshot_minutes } : {}),
   }
 }

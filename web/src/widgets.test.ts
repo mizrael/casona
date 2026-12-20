@@ -70,9 +70,6 @@ describe('camera live view', () => {
     expect(devicePatch(original, draft)).toEqual({})
     draft.always_on = true
     expect(devicePatch(original, draft)).toEqual({ always_on: true })
-    draft.snapshot_minutes = 60
-    expect(devicePatch(original, draft)).toEqual({ always_on: true, snapshot_minutes: 60 })
-    expect(devicePatch({ ...original, snapshot_minutes: 60 }, { ...draft, snapshot_minutes: null })).toEqual({ always_on: true, snapshot_minutes: null })
   })
 
   it('plays always-on cameras by themselves and on-demand ones on tap', () => {
@@ -82,6 +79,8 @@ describe('camera live view', () => {
     expect(widgetCamera(c, list)).toEqual({ entity: cam.id, manual: true })
     expect(widgetCamera({ ...c, always_on: true }, list)).toEqual({ entity: cam.id, manual: false })
     expect(widgetCamera({ ...c, always_on: true, enabled: false }, list)).toBeUndefined()
+    expect(widgetCamera({ ...c, always_on: true, plugin: 'tapo', model: 'D230' }, list)).toEqual({ entity: cam.id, manual: true })
+    expect(widgetCamera({ ...c, always_on: true }, [...list, entity('c', 'battery', 'sensor', 80, '%')])).toEqual({ entity: cam.id, manual: true })
     expect(widgetCamera(device('a', 1), list)).toBeUndefined()
     expect(widgetCamera(undefined, list)).toBeUndefined()
   })

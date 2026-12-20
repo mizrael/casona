@@ -244,8 +244,6 @@ pub struct DeviceLabel {
     pub enabled: bool,
     #[serde(default)]
     pub always_on: bool,
-    #[serde(default)]
-    pub snapshot_minutes: Option<u32>,
 }
 
 fn on() -> bool {
@@ -576,12 +574,9 @@ fn salvage_devices(items: Vec<&RawValue>, rooms: &[Room], report: &mut Report) -
     for item in items {
         let (device, fields) = rows.parse::<DeviceLabel>(item);
         let tag = label(&fields, "name").or_else(|| label(&fields, "id"));
-        let Some(mut device) = device.filter(|d| {
-            lower_hex(&d.id, 16)
-                && d.name.as_deref().is_none_or(|n| name(n, MAX_NAME))
-                && d.snapshot_minutes
-                    .is_none_or(|m| crate::model::SNAPSHOT_MINUTES.contains(&m))
-        }) else {
+        let Some(mut device) =
+            device.filter(|d| lower_hex(&d.id, 16) && d.name.as_deref().is_none_or(|n| name(n, MAX_NAME)))
+        else {
             report.error(Section::Devices, Reason::Invalid, tag.as_deref());
             continue;
         };
@@ -892,7 +887,7 @@ impl Payload {
         })
         .collect();
         let devices = sqlx::query_as(
-            "SELECT id, name, room, display_type, icon, enabled, always_on, snapshot_minutes FROM device_labels ORDER BY id",
+            "SELECT id, name, room, display_type, icon, enabled, always_on FROM device_labels ORDER BY id",
         )
         .fetch_all(&mut *conn)
         .await?;
@@ -1039,7 +1034,7 @@ impl Payload {
             .await?;
         for label in &self.devices {
             sqlx::query(
-                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on, snapshot_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO device_labels (id, name, room, display_type, icon, enabled, always_on) VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&label.id)
             .bind(&label.name)
@@ -1048,7 +1043,6 @@ impl Payload {
             .bind(label.icon)
             .bind(label.enabled)
             .bind(label.always_on)
-            .bind(label.snapshot_minutes)
             .execute(&mut *conn)
             .await?;
         }
@@ -1118,7 +1112,6 @@ impl Payload {
                         icon: d.icon,
                         enabled: d.enabled,
                         always_on: d.always_on,
-                        snapshot_minutes: d.snapshot_minutes,
                     },
                 )
             })
@@ -1197,7 +1190,6 @@ mod tests {
                 icon: Some(DeviceIcon::Moon),
                 enabled: false,
                 always_on: true,
-                snapshot_minutes: Some(60),
             }],
             dashboards: vec![Dashboard {
                 id: 2,
@@ -1392,7 +1384,7 @@ mod tests {
             raw.as_object_mut().unwrap().remove(key);
         }
         raw["users"][0].as_object_mut().unwrap().remove("lang");
-        for key in ["display_type", "icon", "enabled", "always_on", "snapshot_minutes"] {
+        for key in ["display_type", "icon", "enabled", "always_on"] {
             raw["devices"][0].as_object_mut().unwrap().remove(key);
         }
         raw["dashboards"][0]["id"] = json!(1);
@@ -1497,10 +1489,9 @@ mod tests {
             json!({"id": 5}),
         ]);
         raw["devices"][0]["room"] = json!(99);
-        let mut slow = raw["devices"][0].clone();
-        slow["id"] = json!("1123456789abcdef");
-        slow["snapshot_minutes"] = json!(5);
-        raw["devices"].as_array_mut().unwrap().push(slow);
+        let mut bad = raw["devices"][0].clone();
+        bad["id"] = json!("1123456789ABCDEF");
+        raw["devices"].as_array_mut().unwrap().push(bad);
         raw["dashboards"][0]["widgets"]
             .as_array_mut()
             .unwrap()

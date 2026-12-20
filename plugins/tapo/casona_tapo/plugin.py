@@ -29,8 +29,6 @@ PULL_LIMIT = 32
 ONVIF_TIMEOUT = 20.0
 TAPO_TIMEOUT = 20.0
 PRIVACY_POLL = 60.0
-BATTERY_POLL = 1800.0
-PASSWORD_WAIT = 60.0
 RETRY_MIN = 5.0
 RETRY_MAX = 60.0
 CLOUD_USER = "admin"
@@ -244,21 +242,7 @@ def clean_battery(data: Any) -> dict[str, str]:
         result = {}
     if not result or result["model"] not in tplink.BATTERY or not direct.HASH.fullmatch(result["hash"]):
         raise PluginError("The device setup is incomplete: set it up again", reason="unsupported", code="bad_entry")
-    password = data.get("cloud_password")
-    if isinstance(password, str) and password and direct.password_hash(password) == result["hash"]:
-        result["cloud_password"] = password
     return result
-
-
-def battery_percent(info: Any) -> int | None:
-    basic = ((info or {}).get("device_info") or {}).get("basic_info") or {}
-    level = basic.get("battery_percent")
-    return level if type(level) is int and 0 <= level <= 100 else None
-
-
-async def read_battery(host: str, password: str) -> int | None:
-    tapo = await login({"host": host, "cloud_password": password})
-    return battery_percent(tapo.basicInfo)
 
 
 def clean(data: Any) -> dict[str, str]:
@@ -429,81 +413,28 @@ LinkFactory = Callable[[Hub, str, dict[str, Any]], tplink.Link]
 
 
 class BatteryCamera:
-    def __init__(self, hub: Hub, entry: str, data: dict[str, str], reader=None, lookup=None):
+    def __init__(self, hub: Hub, entry: str, data: dict[str, str]):
         self.hub = hub
         self.entry = entry
         self.data = data
-        self.reader = reader
-        self.lookup = lookup
-        self.level: int | None = None
-        self.battery = False
-        self.announced = False
-        self.task: asyncio.Task[None] | None = None
-        self.publish_lock = asyncio.Lock()
-
-    def password(self) -> str | None:
-        if password := self.data.get("cloud_password"):
-            return password
-        return self.lookup(self.data["hash"]) if self.lookup else None
 
     async def start(self) -> None:
-        self.task = asyncio.create_task(self._poll())
+        pass
 
     async def stop(self) -> None:
-        self.announced = False
-        if self.task is not None:
-            self.task.cancel()
-            with suppress(asyncio.CancelledError, Exception):
-                await self.task
+        pass
 
     async def snapshot(self, request: str | None) -> None:
-        self.battery = self.password() is not None
-        entities = [Entity("camera", "camera", "Camera")]
-        if self.battery:
-            entities.append(Entity("battery", "sensor", "Battery", "%"))
         device = Device(
             key="camera",
             name=f"Tapo {self.data['model']}",
             model=self.data["model"],
             manufacturer="TP-Link",
             secrets={"stream": direct.stream_url(self.data["host"], self.data["hash"])},
-            entities=entities,
+            entities=[Entity("camera", "camera", "Camera")],
         )
-        async with self.publish_lock:
-            await self.hub.publish_devices(self.entry, [device], request)
-            await self.hub.publish_state(self.entry, device.key, "camera", None, True, request)
-            if self.battery:
-                await self.hub.publish_state(
-                    self.entry, device.key, "battery", self.level, self.level is not None, request
-                )
-            self.announced = True
-
-    async def _poll(self) -> None:
-        read_at = await self._read(None)
-        async for _ in polls(PASSWORD_WAIT, retry_max=PASSWORD_WAIT):
-            read_at = await self._read(read_at)
-
-    async def _read(self, read_at: float | None) -> float | None:
-        now = asyncio.get_running_loop().time()
-        password = self.password()
-        if password is None or (read_at is not None and now - read_at < BATTERY_POLL):
-            return read_at
-        try:
-            level = await (self.reader or read_battery)(self.data["host"], password)
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:  # noqa: BLE001
-            log.info("entry %s: battery unavailable (%s)", self.entry, type(error).__name__)
-            level = None
-        self.level = level
-        if self.announced:
-            with suppress(PublishError):
-                if not self.battery:
-                    await self.snapshot(None)
-                else:
-                    async with self.publish_lock:
-                        await self.hub.publish_state(self.entry, "camera", "battery", level, level is not None)
-        return now
+        await self.hub.publish_devices(self.entry, [device], request)
+        await self.hub.publish_state(self.entry, device.key, "camera", None, True, request)
 
 
 class TapoPlugin(Plugin):
@@ -583,7 +514,7 @@ class TapoPlugin(Plugin):
         password = str((data or {}).get("cloud_password") or "")
         if not password:
             raise PluginError("Cloud password is required", reason="wrong_credentials", code="cloud_password")
-        entry = clean_battery({**context, "hash": direct.password_hash(password), "cloud_password": password})
+        entry = clean_battery({**context, "hash": direct.password_hash(password)})
         try:
             ok = await direct.check(entry["host"], entry["hash"])
         except Exception as error:  # noqa: BLE001
@@ -633,7 +564,7 @@ class TapoPlugin(Plugin):
                 camera = None
             if camera is None:
                 if battery:
-                    camera = BatteryCamera(self.hub, entry, data, lookup=self._password)
+                    camera = BatteryCamera(self.hub, entry, data)
                 else:
                     camera = (self.link_factory if link else self.factory)(self.hub, entry, data)
                 try:
@@ -653,16 +584,6 @@ class TapoPlugin(Plugin):
                     raise PluginError(message, **_failure(error, data)) from None
                 self.cameras[entry] = camera
             await camera.snapshot(request)
-
-    def _password(self, digest: str) -> str | None:
-        for camera in self.cameras.values():
-            if isinstance(camera, tplink.Link):
-                password = tplink.hub_password(camera.data["config"])
-            else:
-                password = camera.data.get("cloud_password")
-            if password and direct.password_hash(password) == digest:
-                return password
-        return None
 
     async def stop(self, entry: str) -> None:
         async with self.locks[entry]:
