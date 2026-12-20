@@ -2727,6 +2727,10 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     assert_eq!((&summary["issues"], &summary["more"]), (&json!([]), &json!(0)));
     assert_eq!(summary["format"], summary["supported"]);
 
+    sqlx::query("UPDATE updates SET auto = 1 WHERE id = 1")
+        .execute(&t.state.pool)
+        .await
+        .unwrap();
     let (status, report) = upload(
         &t.router,
         "/api/v1/backup/restore",
@@ -2737,6 +2741,11 @@ async fn export_and_restore_replace_settings_and_end_sessions() {
     )
     .await;
     assert_eq!((status, &report), (StatusCode::OK, &summary));
+    let auto: bool = sqlx::query_scalar("SELECT auto FROM updates WHERE id = 1")
+        .fetch_one(&t.state.pool)
+        .await
+        .unwrap();
+    assert!(!auto, "restore must leave automatic updates off");
     let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             match ws.next().await {

@@ -979,6 +979,7 @@ impl Payload {
             "DELETE FROM entries",
             "DELETE FROM entry_requests",
             "DELETE FROM address",
+            "UPDATE updates SET auto = 0, tried = NULL",
         ] {
             sqlx::query(table).execute(&mut *conn).await?;
         }

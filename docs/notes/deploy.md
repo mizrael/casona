@@ -59,5 +59,5 @@
 - Progress goes to `/run/installer/update.json` (`{txn, from, to, stage, percent, result, code}`); core reads it read-only, posts the result once per `txn` and keeps the last two `pre-update-*` snapshots.
 - Crash or power loss: at start and every 60 s (under its lock) the installer relaunches the runner with `recover` when `.update/active/` exists, no runner runs and the stage isn't `failed`: before the swap it restarts the old stack; after it commits if `installed` already matches, else rolls back.
 - If a rollback fails, `.update/active/previous/` and the snapshot stay. Recover by hand: copy `previous/` back, restore the broker dir from `mosquitto.tar`, `docker compose run --rm core rollback <snapshot>`, `docker compose up -d`, then remove `.update/active/`.
-- Automatic updates (off by default) run only from the nightly check, once per version, bound to the version that check found.
+- Automatic updates are opt-in: off by default (migration default, not in settings backups, a restore turns them off). They run only from the nightly check, once per version, bound to the version that check found. Every other check only notifies.
 - Known gap: if the host dies while Compose is replacing the installer, the new installer may never start, so nothing recovers. `docker compose up -d` in the install directory starts it, and it recovers at start.
