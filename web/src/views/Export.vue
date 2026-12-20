@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, errorText } from '../api/client'
 import { exportName, fileName, size, strength } from '../backup'
 import Icon from '../components/Icon.vue'
 import { t } from '../i18n'
 import type { IconName } from '../icons'
 
+const back = useRoute().query.next === 'update' ? { name: 'update' } : { name: 'backup' }
 const passphrase = ref('')
 const repeat = ref('')
 const busy = ref(false)
@@ -46,7 +48,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="app narrow">
     <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'backup' }" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
+      <RouterLink class="icon-btn" :to="back" :aria-label="t('common.close')"><Icon name="x" /></RouterLink>
       <h1><Icon name="download" />{{ t('title.export') }}</h1>
     </header>
     <nav class="steps" :aria-label="t('common.steps')">
@@ -74,7 +76,10 @@ onBeforeUnmount(() => {
         <span class="ico on"><Icon name="file" /></span>
         <span class="name">{{ file.name }}<small>{{ size(file.blob.size) }}</small></span>
       </section>
-      <div class="actions"><a class="btn block" :href="file.url" :download="file.name"><Icon name="download" />{{ t('backup.download') }}</a></div>
+      <div class="actions stack">
+        <a class="btn block" :href="file.url" :download="file.name"><Icon name="download" />{{ t('backup.download') }}</a>
+        <RouterLink v-if="back.name === 'update'" class="btn secondary block" :to="back">{{ t('update.update') }}</RouterLink>
+      </div>
     </template>
   </main>
 </template>

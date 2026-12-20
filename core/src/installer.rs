@@ -24,7 +24,7 @@ const MAX_REPLY: u64 = 16 * 1024;
 const MAX_REDIRECTS: usize = 3;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_COUNT: u32 = 100_000;
-const CODES: [&str; 16] = [
+const CODES: [&str; 20] = [
     "invalid_file",
     "not_pinned",
     "not_allowed",
@@ -37,10 +37,14 @@ const CODES: [&str; 16] = [
     "no_space",
     "pull_failed",
     "policy_failed",
-    "start_failed",
     "busy",
     "limit",
     "internal",
+    "not_release",
+    "bad_signature",
+    "not_newer",
+    "throttled",
+    "start_failed",
 ];
 const REASONS: [&str; 7] = [
     "db_stale",
@@ -58,6 +62,16 @@ pub enum CallError {
     Code(String),
     Unavailable,
     Timeout,
+}
+
+impl CallError {
+    pub fn code(self) -> String {
+        match self {
+            CallError::Code(code) => code,
+            CallError::Unavailable => "installer_unavailable".into(),
+            CallError::Timeout => "timeout".into(),
+        }
+    }
 }
 
 pub struct Installer {
@@ -105,12 +119,15 @@ pub struct Installed {
 struct RawState {
     installed: Vec<Installed>,
     scanner: String,
+    #[serde(default)]
+    updates: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct InstallerState {
     pub installed: Vec<Installed>,
     pub scanner: Option<Database>,
+    pub updates: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -472,7 +489,27 @@ impl Installer {
         Ok(InstallerState {
             installed,
             scanner: scanner_status(&raw.scanner),
+            updates: raw.updates,
         })
+    }
+
+    pub async fn update(
+        &self,
+        version: crate::update::Version,
+        signature: &[u8],
+        bundle: &[u8],
+    ) -> Result<(), CallError> {
+        if ![256, 384, 512].contains(&signature.len()) {
+            return Err(CallError::Code("bad_signature".into()));
+        }
+        let arg = format!("{}:v{version}", signature.len());
+        self.call("update", &arg, &[signature, bundle].concat(), Duration::from_secs(3600))
+            .await
+            .map(|_| ())
+    }
+
+    pub fn update_status_path(&self) -> Option<PathBuf> {
+        Some(self.socket.parent()?.join("update.json"))
     }
 }
 
@@ -603,7 +640,45 @@ pub fn allowed(ip: IpAddr) -> bool {
     }
 }
 
-async fn resolve(url: &url::Url) -> Result<SocketAddr, FetchError> {
+pub fn public(ip: IpAddr) -> bool {
+    if !allowed(ip) {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_private() || (a == 100 && (64..128).contains(&b)) || (a == 198 && (18..20).contains(&b)))
+        }
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or_else(
+            || (v6.segments()[0] & 0xfe00) != 0xfc00 && v6.segments()[..2] != [0x2001, 0x0db8],
+            |v4| public(IpAddr::V4(v4)),
+        ),
+    }
+}
+
+pub struct Policy {
+    pub hosts: &'static [&'static str],
+    pub max_body: usize,
+    pub timeout: Duration,
+}
+
+const ANY_HOST: Policy = Policy {
+    hosts: &[],
+    max_body: MAX_FILE,
+    timeout: FETCH_TIMEOUT,
+};
+
+impl Policy {
+    fn permits(&self, url: &url::Url) -> bool {
+        self.hosts.is_empty() || (url.port().is_none() && url.host_str().is_some_and(|h| self.hosts.contains(&h)))
+    }
+
+    fn address(&self, ip: IpAddr) -> bool {
+        if self.hosts.is_empty() { allowed(ip) } else { public(ip) }
+    }
+}
+
+async fn resolve(url: &url::Url, policy: &Policy) -> Result<SocketAddr, FetchError> {
     let port = url.port_or_known_default().ok_or(FetchError::InvalidUrl)?;
     let addresses: Vec<SocketAddr> = match url.host() {
         Some(url::Host::Ipv4(ip)) => vec![SocketAddr::new(IpAddr::V4(ip), port)],
@@ -616,7 +691,7 @@ async fn resolve(url: &url::Url) -> Result<SocketAddr, FetchError> {
     };
     addresses
         .into_iter()
-        .find(|a| allowed(a.ip()))
+        .find(|a| policy.address(a.ip()))
         .ok_or(FetchError::Blocked)
 }
 
@@ -625,8 +700,12 @@ type Https = hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::H
 async fn hop(
     url: &url::Url,
     conditional: Option<(&Option<String>, &Option<String>)>,
+    policy: &Policy,
 ) -> Result<(Client<Https, Empty<Bytes>>, Request<Empty<Bytes>>), FetchError> {
-    let address = resolve(url).await?;
+    if !policy.permits(url) {
+        return Err(FetchError::Blocked);
+    }
+    let address = resolve(url, policy).await?;
     let host = url.host_str().ok_or(FetchError::InvalidUrl)?;
     let name = ServerName::try_from(host.trim_start_matches('[').trim_end_matches(']').to_owned())
         .map_err(|_| FetchError::InvalidUrl)?;
@@ -675,15 +754,28 @@ fn header(headers: &axum::http::HeaderMap, name: axum::http::HeaderName) -> Opti
 }
 
 pub async fn fetch(url: &str, conditional: Option<(&Option<String>, &Option<String>)>) -> Result<Fetched, FetchError> {
+    fetch_with(url, conditional, &ANY_HOST).await
+}
+
+pub async fn fetch_with(
+    url: &str,
+    conditional: Option<(&Option<String>, &Option<String>)>,
+    policy: &Policy,
+) -> Result<Fetched, FetchError> {
     let mut current = check_url(url)?;
     let run = async {
         for _ in 0..=MAX_REDIRECTS {
-            let (client, request) = hop(&current, conditional).await?;
+            let (client, request) = hop(&current, conditional, policy).await?;
             let response = client.request(request).await.map_err(|_| FetchError::Failed)?;
             let status = response.status();
             if status.is_redirection() && status != StatusCode::NOT_MODIFIED {
-                let location = header(response.headers(), LOCATION).ok_or(FetchError::Failed)?;
-                let next = current.join(&location).map_err(|_| FetchError::InvalidUrl)?;
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|v| v.len() <= MAX_URL)
+                    .ok_or(FetchError::Failed)?;
+                let next = current.join(location).map_err(|_| FetchError::InvalidUrl)?;
                 current = check_url(next.as_str())?;
                 continue;
             }
@@ -700,7 +792,7 @@ pub async fn fetch(url: &str, conditional: Option<(&Option<String>, &Option<Stri
             if status != StatusCode::OK {
                 return Err(FetchError::Failed);
             }
-            let body = Limited::new(response.into_body(), MAX_FILE)
+            let body = Limited::new(response.into_body(), policy.max_body)
                 .collect()
                 .await
                 .map_err(|e| {
@@ -720,7 +812,7 @@ pub async fn fetch(url: &str, conditional: Option<(&Option<String>, &Option<Stri
         }
         Err(FetchError::Failed)
     };
-    tokio::time::timeout(FETCH_TIMEOUT, run)
+    tokio::time::timeout(policy.timeout, run)
         .await
         .map_err(|_| FetchError::Failed)?
 }
@@ -810,6 +902,36 @@ mod tests {
         for ip in ["192.0.2.10", "10.0.0.2", "2001:db8::1", "fd00::1"] {
             assert!(allowed(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn update_downloads_need_public_addresses_and_listed_hosts() {
+        for ip in [
+            "10.0.0.2",
+            "192.168.1.1",
+            "172.16.0.1",
+            "100.64.0.1",
+            "198.18.0.1",
+            "fd00::1",
+            "2001:db8::1",
+            "127.0.0.1",
+        ] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["140.82.112.3", "2606:50c0:8000::153"] {
+            assert!(public(ip.parse().unwrap()), "{ip}");
+        }
+        let policy = Policy {
+            hosts: &["github.com"],
+            max_body: 1,
+            timeout: Duration::from_secs(1),
+        };
+        let permits = |u: &str| policy.permits(&url::Url::parse(u).unwrap());
+        assert!(permits("https://github.com/a"));
+        assert!(permits("https://GitHub.com:443/a"));
+        assert!(!permits("https://github.com:8443/a"));
+        assert!(!permits("https://evil.github.com/a"));
+        assert!(!permits("https://example.com/a"));
     }
 
     #[test]

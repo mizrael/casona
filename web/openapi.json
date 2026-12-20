@@ -2394,6 +2394,103 @@
         }
       }
     },
+    "/update": {
+      "get": {
+        "tags": [
+          "update"
+        ],
+        "operationId": "update_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            }
+          },
+          "403": {},
+          "503": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "update"
+        ],
+        "operationId": "start_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {},
+          "409": {},
+          "422": {},
+          "503": {}
+        }
+      }
+    },
+    "/update/auto": {
+      "put": {
+        "tags": [
+          "update"
+        ],
+        "operationId": "set_auto_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {},
+          "503": {}
+        }
+      }
+    },
+    "/update/check": {
+      "post": {
+        "tags": [
+          "update"
+        ],
+        "operationId": "check_updates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            }
+          },
+          "403": {},
+          "503": {}
+        }
+      }
+    },
     "/users": {
       "get": {
         "tags": [
@@ -2680,6 +2777,18 @@
           "admin",
           "all"
         ]
+      },
+      "AutoUpdate": {
+        "type": "object",
+        "required": [
+          "auto"
+        ],
+        "properties": {
+          "auto": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "AutomationBody": {
         "type": "object",
@@ -3786,7 +3895,8 @@
       "InstallerState": {
         "type": "object",
         "required": [
-          "installed"
+          "installed",
+          "updates"
         ],
         "properties": {
           "installed": {
@@ -3804,6 +3914,9 @@
                 "type": "null"
               }
             ]
+          },
+          "updates": {
+            "type": "boolean"
           }
         }
       },
@@ -5031,6 +5144,18 @@
           }
         }
       },
+      "StartUpdate": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "StoredAutomation": {
         "allOf": [
           {
@@ -5140,6 +5265,117 @@
           }
         },
         "additionalProperties": false
+      },
+      "UpdateOutcome": {
+        "type": "string",
+        "enum": [
+          "updated",
+          "failed",
+          "rolled_back"
+        ]
+      },
+      "UpdateRun": {
+        "type": "object",
+        "required": [
+          "from",
+          "stage"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "$ref": "#/components/schemas/UpdateStage"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateStage": {
+        "type": "string",
+        "enum": [
+          "verify",
+          "download",
+          "backup",
+          "install",
+          "restart",
+          "rollback",
+          "done"
+        ]
+      },
+      "UpdateStatus": {
+        "type": "object",
+        "required": [
+          "current",
+          "check_failed",
+          "auto",
+          "supported"
+        ],
+        "properties": {
+          "auto": {
+            "type": "boolean"
+          },
+          "check_failed": {
+            "type": "boolean"
+          },
+          "checked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "current": {
+            "type": "string"
+          },
+          "latest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supported": {
+            "type": "boolean"
+          }
+        }
       },
       "Usage": {
         "type": "object",

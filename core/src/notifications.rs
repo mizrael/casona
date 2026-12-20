@@ -349,7 +349,7 @@ pub async fn accept(pool: &SqlitePool, plugin: &str, payload: &[u8], now: i64) -
 }
 
 pub async fn reset_core(pool: &SqlitePool) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM notifications WHERE source = ?")
+    sqlx::query("DELETE FROM notifications WHERE source = ? AND key != 'update.result'")
         .bind(CORE)
         .execute(pool)
         .await?;

@@ -56,6 +56,12 @@ services:
     secrets: [master_key, mqtt_core_password, go2rtc_password]
     networks: [bus, video]
     depends_on: [mosquitto, go2rtc]
+    healthcheck:
+      test: ["CMD", "/casona", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
 
   mosquitto:
     <<: *hardened
@@ -213,6 +219,7 @@ services:
       - ${CASONA_DIR:-.}:${CASONA_DIR:-/casona}:ro
       - ${CASONA_DIR:-.}/secrets:${CASONA_DIR:-/casona}/secrets
       - ${CASONA_DIR:-.}/integrations:${CASONA_DIR:-/casona}/integrations
+      - ${CASONA_DIR:-.}/.update:${CASONA_DIR:-/casona}/.update
       - installer:/run/installer
     working_dir: ${CASONA_DIR:-/casona}
 

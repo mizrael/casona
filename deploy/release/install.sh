@@ -47,6 +47,11 @@ if [ -e "$root" ]; then
     cd "$root"
     echo "Already installed at $root"
   else
+    mkdir -p "$root/.update"
+    mkdir "$root/.update/host" 2> /dev/null || fail "An update is running at $root; not changing it"
+    lock=$root/.update/host
+    trap 'rmdir "$lock"' EXIT
+    [ ! -e "$root/.update/active" ] || fail "An update is running at $root; not changing it"
     newer "$(cat "$root/installed")" "$(cat VERSION)" ||
       fail "Installed $(cat "$root/installed") is newer than $(cat VERSION); not changing it"
     compose pull --policy always
@@ -88,7 +93,7 @@ else
 fi
 url=https://localhost:8443
 cert=$(mktemp)
-trap 'rm -f "$cert"' EXIT
+trap 'rm -f "$cert"; [ -z "${lock:-}" ] || rmdir "$lock"' EXIT
 tries=0
 until compose cp core:/data/tls/selfsigned-cert.pem "$cert" >/dev/null 2>&1 &&
       status=$(curl -qfsS --noproxy '*' --max-time 3 --cacert "$cert" "$url/api/v1/first-run"); do

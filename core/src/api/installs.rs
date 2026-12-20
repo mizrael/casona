@@ -149,14 +149,6 @@ fn refused(error: CallError) -> ApiError {
     }
 }
 
-fn code(error: CallError) -> String {
-    match error {
-        CallError::Code(code) => code,
-        CallError::Unavailable => "installer_unavailable".into(),
-        CallError::Timeout => "timeout".into(),
-    }
-}
-
 fn store(installer: &Installer, admin: &Admin, view: FlowView, file: Vec<u8>) -> ApiResult<FlowView> {
     let mut flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
@@ -525,7 +517,7 @@ async fn prepare(state: AppState, view: FlowView, file: Vec<u8>, user: i64) {
             return;
         }
         Err(e) => {
-            set_status(&state, &view.flow, FlowStatus::Failed { code: code(e) }, None);
+            set_status(&state, &view.flow, FlowStatus::Failed { code: e.code() }, None);
             return;
         }
     };
@@ -575,7 +567,7 @@ async fn commit(state: AppState, view: FlowView, file: Vec<u8>, receipt: String,
                 }
             }
         },
-        Err(e) => FlowStatus::Failed { code: code(e) },
+        Err(e) => FlowStatus::Failed { code: e.code() },
     };
     set_status(&state, &view.flow, status, None);
 }
@@ -832,7 +824,7 @@ async fn remove(state: AppState, view: FlowView) {
                 }
             }
         },
-        Err(e) => FlowStatus::Failed { code: code(e) },
+        Err(e) => FlowStatus::Failed { code: e.code() },
     };
     set_status(&state, &view.flow, status, None);
 }

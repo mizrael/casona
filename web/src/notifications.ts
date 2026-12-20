@@ -11,6 +11,9 @@ const CODES: Record<string, Key> = {
   install_review: 'notice.installReview',
   install_failed: 'notice.installFailed',
   install_expired: 'notice.installExpired',
+  update_available: 'notice.updateAvailable',
+  update_done: 'notice.updateDone',
+  update_failed: 'notice.updateFailed',
 }
 
 export const PAGE = 5
@@ -33,8 +36,8 @@ export function noticeText(n: Notification, lang: Lang): string {
   if (n.title) return (lang === 'it' && n.title.it) || n.title.en
   const key = n.code ? CODES[n.code] : undefined
   if (!key) return t('notice.other')
-  const id = typeof n.args?.id === 'string' ? n.args.id : ''
-  return t(key, { name: pluginTitle(id) })
+  const arg = (name: string) => (typeof n.args?.[name] === 'string' ? (n.args[name] as string) : '')
+  return t(key, { name: pluginTitle(arg('id')), version: arg('version'), from: arg('from') })
 }
 
 export function ago(changed: number, now: number, lang: Lang): string {
