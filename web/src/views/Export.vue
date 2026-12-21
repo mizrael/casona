@@ -7,7 +7,7 @@ import Icon from '../components/Icon.vue'
 import { t } from '../i18n'
 import type { IconName } from '../icons'
 
-const back = useRoute().query.next === 'update' ? { name: 'update' } : { name: 'backup' }
+const back = useRoute().query.next === 'system' ? { name: 'system' } : { name: 'backup' }
 const passphrase = ref('')
 const repeat = ref('')
 const busy = ref(false)
@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
       </section>
       <div class="actions stack">
         <a class="btn block" :href="file.url" :download="file.name"><Icon name="download" />{{ t('backup.download') }}</a>
-        <RouterLink v-if="back.name === 'update'" class="btn secondary block" :to="back">{{ t('update.update') }}</RouterLink>
+        <RouterLink v-if="back.name === 'system'" class="btn secondary block" :to="back">{{ t('update.update') }}</RouterLink>
       </div>
     </template>
   </main>
