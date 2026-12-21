@@ -9,6 +9,7 @@
 - First admin or encrypted restore: `docker compose exec core /casona setup-code` in the installation directory. Only use an interactive terminal for the code.
 - Backup: settings export from the web app (see backup.md), or a full DB copy with `docker compose exec core /casona backup /data/backup.db` (`VACUUM INTO`, refuses to overwrite).
 - Undo a restore: `docker compose stop core && docker compose run --rm core rollback /data/snapshots/pre-restore-<ms>.db && docker compose start core`.
+- Tailscale Serve: `tailscale serve --bg https+insecure://localhost:8443`. Serve keeps `Host` and `Origin`, so the exact Origin check passes with no allowlist. Never trust `X-Forwarded-*` or `Tailscale-User-*`. Keep Funnel off. All tailnet clients share one rate-limit IP, so one can exhaust the login bucket for the rest. Secure address links use the browser's port, so run the Secure address wizard from the LAN URL with `:8443`.
 - `deploy/init.sh` also writes the host's LAN IP to `deploy/.env` (`CASONA_HOST_IP`), the Secure address prefill; after the host's IP changes, rerun it and `docker compose up -d core` (a restart keeps the old environment).
 - MQTT: `deploy/init.sh` once; core reads `CASONA_MQTT_HOST` and the secrets `mqtt_core_password` and `master_key`. Without `CASONA_MQTT_HOST` plugins are disabled.
 - The plugin Compose anchor caps each service at 0.5 CPU, 384 MiB, 128 processes and two 5 MiB local logs. Mosquitto caps queued/inflight bytes per client at 8/4 MiB and restricts topic directions. See [plugin limits](plugins.md#sdk-performance).
