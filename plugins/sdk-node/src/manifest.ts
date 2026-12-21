@@ -52,7 +52,7 @@ function homepage(value: string): string {
 
 function authorName(author: unknown): string | undefined {
   if (typeof author === 'string') {
-    const name = author.replace(/<[^>]*>|\([^)]*\)/g, '').trim()
+    const name = (author.split(/[<(]/, 1)[0] ?? '').trim()
     return name || undefined
   }
   if (author && typeof author === 'object' && 'name' in author && typeof author.name === 'string') return author.name
