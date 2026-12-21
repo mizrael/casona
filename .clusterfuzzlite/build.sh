@@ -1,5 +1,5 @@
 #!/bin/bash -eu
-export HOST_CFLAGS="-O1 -fno-omit-frame-pointer -gline-tables-only"
+export CFLAGS="-O1 -fno-omit-frame-pointer -gline-tables-only"
 cp fuzz/Cargo.lock /tmp/Cargo.lock
 cargo fetch --locked --manifest-path fuzz/Cargo.toml
 CARGO_NET_OFFLINE=true cargo fuzz build -O --debug-assertions
