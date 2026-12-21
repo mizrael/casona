@@ -47,7 +47,7 @@ function halt() {
 
 function connect() {
   started.value = true
-  if (video.value) stop = play(video.value, props.entity, (live) => (playing.value = live))
+  if (video.value) stop = play(video.value, props.entity, (live) => (playing.value = live), props.manual ? halt : undefined)
 }
 
 function full() {
