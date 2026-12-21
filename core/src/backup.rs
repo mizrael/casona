@@ -395,14 +395,11 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
         .map_err(|_| OpenError::Damaged)?
         .decrypt(&Nonce::<Aes256Gcm>::from(nonce), AeadPayload { msg: cipher, aad })
         .map_err(|_| OpenError::Passphrase)?;
-    let Ok(sections) = serde_json::from_slice::<Fields>(&plain) else {
-        return Err(OpenError::Damaged);
-    };
     let mut report = Report::default();
     if header.format > FORMAT {
         report.warn(Section::File, Reason::Newer, None);
     }
-    let (payload, automations) = Payload::salvage(sections, header.format, &mut report)?;
+    let (payload, automations) = import(&plain, header.format, &mut report)?;
     Ok(Opened {
         created: header.created,
         version: header.casona,
@@ -411,6 +408,11 @@ pub fn open(file: &[u8], passphrase: &str) -> Result<Opened, OpenError> {
         automations,
         report,
     })
+}
+
+pub fn import(plain: &[u8], format: u32, report: &mut Report) -> Result<(Payload, Compiled), OpenError> {
+    let sections = serde_json::from_slice::<Fields>(plain).map_err(|_| OpenError::Damaged)?;
+    Payload::salvage(sections, format, report)
 }
 
 fn name(value: &str, max: usize) -> bool {
@@ -437,7 +439,7 @@ fn usable_hash(hash: &str) -> bool {
         && params.p_cost() <= 4
 }
 
-type Compiled = Vec<(String, AutomationBody, Arc<Automation>)>;
+pub type Compiled = Vec<(String, AutomationBody, Arc<Automation>)>;
 type Fields<'a> = BTreeMap<String, &'a RawValue>;
 
 fn text(raw: Option<&RawValue>) -> Option<String> {

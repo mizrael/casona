@@ -449,6 +449,24 @@ pub fn compile(schema: &Value) -> Result<jsonschema::Validator, String> {
         .map_err(|e| e.to_string())
 }
 
+pub type ParsedManifest = (Manifest, jsonschema::Validator, HashMap<String, jsonschema::Validator>);
+
+pub fn parse_manifest(payload: &[u8]) -> Result<ParsedManifest, String> {
+    let m = serde_json::from_slice::<Manifest>(payload).map_err(|e| e.to_string())?;
+    if m.oauth.as_ref().is_some_and(|o| !https_url(&o.portal)) {
+        return Err("oauth portal must be an https URL".into());
+    }
+    let setup = compile(&m.setup).map_err(|e| format!("setup: {e}"))?;
+    let mut events = HashMap::new();
+    for (name, schema) in &m.events {
+        if !valid_key(name) {
+            return Err(format!("invalid event name {name}"));
+        }
+        events.insert(name.clone(), compile(schema).map_err(|e| format!("event {name}: {e}"))?);
+    }
+    Ok((m, setup, events))
+}
+
 fn request_id() -> String {
     uuid::Uuid::now_v7().simple().to_string()
 }
@@ -1076,22 +1094,7 @@ impl Actor {
             self.logs.set_version(plugin, None);
             return;
         }
-        let parsed = serde_json::from_slice::<Manifest>(payload)
-            .map_err(|e| e.to_string())
-            .and_then(|m| {
-                if m.oauth.as_ref().is_some_and(|o| !https_url(&o.portal)) {
-                    return Err("oauth portal must be an https URL".into());
-                }
-                let setup = compile(&m.setup).map_err(|e| format!("setup: {e}"))?;
-                let mut events = HashMap::new();
-                for (name, schema) in &m.events {
-                    if !valid_key(name) {
-                        return Err(format!("invalid event name {name}"));
-                    }
-                    events.insert(name.clone(), compile(schema).map_err(|e| format!("event {name}: {e}"))?);
-                }
-                Ok((m, setup, events))
-            });
+        let parsed = parse_manifest(payload);
         match parsed {
             Ok((mut m, setup, events)) => {
                 let (about, dropped) = about::about(&m);
