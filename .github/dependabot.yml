@@ -2,7 +2,9 @@ version: 2
 
 updates:
   - package-ecosystem: cargo
-    directory: /core
+    directories:
+      - /core
+      - /core/fuzz
     schedule:
       interval: weekly
     groups:
@@ -63,6 +65,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /core
+      - /.clusterfuzzlite
       - /plugins/esphome
       - /plugins/mcp
       - /plugins/resideo

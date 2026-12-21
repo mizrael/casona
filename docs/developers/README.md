@@ -2,7 +2,7 @@
 
 - [Write your own integration](integrations.md), with a runnable Hello World.
 - [Architecture notes](../notes/README.md): decisions and limits, one file per area.
-- [Licensing and contributing](../licensing.md).
+- [Contributing](../../CONTRIBUTING.md) and [licensing](../licensing.md).
 
 ## Run from source
 

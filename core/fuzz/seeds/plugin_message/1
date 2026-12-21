@@ -1,0 +1,1 @@
+{"entry": "e1", "device": "d1", "entity": "t", "state": {"current": 20.5, "heat_setpoint": 21, "mode": "heat", "unit": "\u00b0C"}, "available": true}

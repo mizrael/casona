@@ -1,0 +1,1 @@
+{"level": "error", "entry": "e1", "device": "d1", "message": "Login failed for token=abc", "reason": "wrong_credentials", "code": "auth.failed", "details": {"status": 401, "password": "x", "nested": [{"a": "b"}]}}
