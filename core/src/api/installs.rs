@@ -36,6 +36,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(check_update))
         .routes(routes!(usage))
         .routes(routes!(uninstall))
+        .routes(routes!(reinstall))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -44,6 +45,7 @@ pub enum FlowKind {
     Install,
     Update,
     Uninstall,
+    Reinstall,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -206,6 +208,12 @@ fn with_progress(installer: &Installer, mut view: FlowView) -> FlowView {
     view
 }
 
+pub fn busy(installer: &Installer) -> bool {
+    let flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    flows.values().any(|f| f.expires > now && f.view.status.running())
+}
+
 fn busy_with(installer: &Installer, id: &str) -> bool {
     let flows = installer.flows.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
@@ -250,7 +258,7 @@ fn set_status(state: &AppState, flow: &str, status: FlowStatus, receipt: Option<
 }
 
 fn notice(view: &FlowView) -> Option<(u8, Notice)> {
-    if view.kind == FlowKind::Uninstall {
+    if matches!(view.kind, FlowKind::Uninstall | FlowKind::Reinstall) {
         return None;
     }
     let (rank, level, code) = match &view.status {
@@ -782,18 +790,25 @@ async fn uninstall(
 ) -> ApiResult<(StatusCode, Json<FlowView>)> {
     let installer = enabled(&state)?;
     let current = installer.state().await.map_err(refused)?;
+    let built_in = current.built_in.as_ref().is_some_and(|b| b.contains(&id)) && !current.removed.contains(&id);
     let digest = match current.installed.iter().find(|i| i.id == id) {
         Some(installed) => Some(installed.digest.clone()),
-        None if record(&state, &id).await?.is_some() => None,
+        None if built_in || record(&state, &id).await?.is_some() => None,
         None => return Err(ApiError::NotFound),
     };
     if busy_with(installer, &id) {
         return Err(ApiError::Conflict("busy".into()));
     }
-    let view = FlowView {
+    let view = store(installer, &admin, plain(&id, FlowKind::Uninstall, digest), Vec::new())?;
+    tokio::spawn(remove(state.clone(), view.clone(), built_in));
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+fn plain(id: &str, kind: FlowKind, digest: Option<String>) -> FlowView {
+    FlowView {
         flow: random_secret(),
-        id: id.clone(),
-        kind: FlowKind::Uninstall,
+        id: id.to_owned(),
+        kind,
         source: None,
         author: None,
         publisher: None,
@@ -801,21 +816,21 @@ async fn uninstall(
         digest,
         current_digest: None,
         compose: None,
-        status: FlowStatus::Removing,
-    };
-    let view = store(installer, &admin, view, Vec::new())?;
-    tokio::spawn(remove(state.clone(), view.clone()));
-    Ok((StatusCode::ACCEPTED, Json(view)))
+        status: match kind {
+            FlowKind::Uninstall => FlowStatus::Removing,
+            _ => FlowStatus::Installing,
+        },
+    }
 }
 
-async fn remove(state: AppState, view: FlowView) {
+async fn remove(state: AppState, view: FlowView, built_in: bool) {
     let Some(installer) = state.installer.clone() else {
         return;
     };
     let id = view.id.clone();
     let status = match installer.remove(&id).await {
         Err(CallError::Code(c)) if c != "not_installed" => FlowStatus::Failed { code: c },
-        Err(CallError::Code(_)) | Ok(()) => match forget(&state, &id).await {
+        Err(CallError::Code(_)) | Ok(()) => match forget(&state, &id, built_in).await {
             Ok(()) => FlowStatus::Done,
             Err(e) => {
                 tracing::error!(error = %e, "removing integration data failed");
@@ -829,7 +844,7 @@ async fn remove(state: AppState, view: FlowView) {
     set_status(&state, &view.flow, status, None);
 }
 
-async fn forget(state: &AppState, id: &str) -> anyhow::Result<()> {
+async fn forget(state: &AppState, id: &str, built_in: bool) -> anyhow::Result<()> {
     let devices = state
         .hub
         .read(|s| s.devices.values().filter(|d| d.plugin == id).count());
@@ -843,6 +858,12 @@ async fn forget(state: &AppState, id: &str) -> anyhow::Result<()> {
         "DELETE FROM disabled_plugins WHERE plugin = ?",
     ] {
         sqlx::query(table).bind(id).execute(&mut *tx).await?;
+    }
+    if built_in {
+        sqlx::query("INSERT OR IGNORE INTO uninstalled_plugins (plugin) VALUES (?)")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     if let Some((plugins, _)) = state.plugins.as_ref() {
@@ -858,6 +879,88 @@ async fn forget(state: &AppState, id: &str) -> anyhow::Result<()> {
         format!("Uninstalled {id}: {} connections, {devices} devices", removed.len()),
     ));
     Ok(())
+}
+
+#[utoipa::path(post, path = "/plugins/{id}/reinstall", tag = "plugins",
+    responses((status = 202, body = FlowView), (status = 404), (status = 409), (status = 503)))]
+async fn reinstall(
+    admin: Admin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<(StatusCode, Json<FlowView>)> {
+    let installer = enabled(&state)?;
+    if !installer.state().await.map_err(refused)?.removed.contains(&id) {
+        return Err(ApiError::NotFound);
+    }
+    if busy_with(installer, &id) {
+        return Err(ApiError::Conflict("busy".into()));
+    }
+    let view = store(installer, &admin, plain(&id, FlowKind::Reinstall, None), Vec::new())?;
+    let flow = view.flow.clone();
+    let task = state.clone();
+    tokio::spawn(async move {
+        let status = match restart(&task, &id).await {
+            Ok(()) => FlowStatus::Done,
+            Err(code) => FlowStatus::Failed { code },
+        };
+        set_status(&task, &flow, status, None);
+    });
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+async fn restart(state: &AppState, id: &str) -> Result<(), String> {
+    let installer = state.installer.as_ref().ok_or("installer_unavailable")?;
+    installer.reinstall(id).await.map_err(CallError::code)?;
+    sqlx::query("DELETE FROM uninstalled_plugins WHERE plugin = ?")
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "clearing uninstalled integration failed");
+            "internal".to_owned()
+        })?;
+    state
+        .logs
+        .write(Log::new(CORE, LogLevel::Info, format!("Reinstalled {id}")));
+    Ok(())
+}
+
+async fn reconcile(state: &AppState) -> Result<(), String> {
+    let installer = state.installer.as_ref().ok_or("installer_unavailable")?;
+    let current = installer.state().await.map_err(CallError::code)?;
+    let uninstalled: HashSet<String> = sqlx::query_scalar("SELECT plugin FROM uninstalled_plugins")
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|_| "internal")?
+        .into_iter()
+        .collect();
+    let built_in = current.built_in.as_ref().ok_or("installer_unavailable")?;
+    for id in built_in {
+        match (uninstalled.contains(id), current.removed.contains(id)) {
+            (true, false) => {
+                installer.remove(id).await.map_err(CallError::code)?;
+                forget(state, id, true).await.map_err(|_| "internal")?;
+            }
+            (false, true) => restart(state, id).await?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub fn spawn_reconcile(state: AppState) {
+    if state.installer.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        for _ in 0..60 {
+            match reconcile(&state).await {
+                Ok(()) => return,
+                Err(code) => tracing::warn!(%code, "built-in integrations not reconciled; retrying"),
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    });
 }
 
 #[cfg(test)]

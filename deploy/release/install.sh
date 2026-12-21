@@ -24,6 +24,10 @@ printf '%s\n' "$version" | awk -F. '{sub(/^v/, "", $1); exit !($1 > 2 || ($1 == 
 docker info --format '{{.OSType}}' | grep -qx linux || fail "Docker must run Linux containers"
 export COMPOSE_PROJECT_NAME=casona
 compose() { docker compose -f docker-compose.yml "$@"; }
+up() {
+  for service in $(./built-in.sh removed); do set -- "$@" --scale "$service=0"; done
+  compose up -d --no-build --pull never --wait --wait-timeout 120 "$@"
+}
 compose config -q
 fresh=false
 storage() {
@@ -61,7 +65,7 @@ if [ -e "$root" ]; then
     cp "$bundle/mosquitto/"* mosquitto/
     chmod 644 mosquitto/mosquitto.conf mosquitto/acl mosquitto/acl-discovery go2rtc.yaml
     ./init.sh
-    compose up -d --no-build --pull never --wait --wait-timeout 120
+    up
     compose kill -s HUP mosquitto
     cp VERSION installed
     echo "Upgraded $root to $(cat VERSION)"
@@ -88,7 +92,7 @@ else
   chmod 755 mosquitto
   chmod 644 mosquitto/* go2rtc.yaml
   ./init.sh
-  compose up -d --no-build --pull never --wait --wait-timeout 120
+  up
   fresh=true
 fi
 url=https://localhost:8443
@@ -101,7 +105,7 @@ until compose cp core:/data/tls/selfsigned-cert.pem "$cert" >/dev/null 2>&1 &&
   [ "$tries" -lt 30 ] || fail "Core not ready; check $root"
   sleep 1
 done
-expected=$(compose config --services | sort)
+expected=$(./built-in.sh active | sort)
 started() {
   ids=$(compose ps --status running -q | sort)
   [ -n "$ids" ] || fail "No running services"

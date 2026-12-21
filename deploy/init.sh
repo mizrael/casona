@@ -46,7 +46,7 @@ chmod 644 secrets/master_key
 [ -s secrets/go2rtc_password ] || openssl rand -hex 32 > secrets/go2rtc_password
 chmod 644 secrets/go2rtc_password
 for user in core discovery esphome mcp mysa resideo tapo; do
-  ./mqtt-user.sh "$user"
+  [ -e "integrations/.removed/$user" ] || ./mqtt-user.sh "$user"
 done
 mkdir -p integrations
 [ -z "${CASONA_KEEP_HOST:-}" ] || exit 0

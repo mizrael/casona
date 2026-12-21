@@ -50,7 +50,7 @@ Tap **Remove** on a device's edit page, or on the connection's page (open the in
 
 To keep a device that's still there out of the way, turn it off instead. A device that's gone, for example a sensor unpaired from its hub, disappears on its own once the integration stops reporting it.
 
-To remove the integration itself, open it and tap **Uninstall**, or see [Install another integration](install.md#remove-it). To pause it instead, turn it off with the switch on its page.
+To remove the integration itself, built-in or not, open it and tap **Uninstall**, or see [Install another integration](install.md#remove-it). To pause it instead, turn it off with the switch on its page.
 
 ## Setting a connection up again
 

@@ -9,7 +9,7 @@ import StatusDot from '../components/StatusDot.vue'
 import Toggle from '../components/Toggle.vue'
 import { deviceRows, deviceTree } from '../deviceTree'
 import { t } from '../i18n'
-import { installed, loadInstaller } from '../installer'
+import { builtIn, installed, loadInstaller } from '../installer'
 import { groupIcon, pluginTitle } from '../integrations'
 import { useInventory } from '../inventory'
 import { layout } from '../layout'
@@ -39,12 +39,12 @@ async function toggle() {
   busy.value = false
 }
 
-const removable = computed(() => installed.value?.has(id.value) ?? false)
+const removable = computed(() => (installed.value?.has(id.value) ?? false) || builtIn.value.has(id.value))
 const update = ref<string | null>(null)
 
 onMounted(async () => {
   await loadInstaller()
-  if (!removable.value) return
+  if (!installed.value?.has(id.value)) return
   const { data } = await api.GET('/plugins/{id}/update', { params: { path: { id: id.value } } })
   update.value = data?.flow ?? null
 })

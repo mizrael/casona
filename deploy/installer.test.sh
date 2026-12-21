@@ -21,7 +21,13 @@ cat > "$tmp/bin/docker" <<'SH'
 case "$1:$2" in
   inspect:--type) cat "$FAKE_INSPECT" ;;
   image:inspect) cat "$FAKE_VOLUMES" ;;
-  compose:*) exit 0 ;;
+  compose:*)
+    echo "$*" >> "${FAKE_LOG:-/dev/null}"
+    case "$*" in
+      *"config --format json"*) cat "${FAKE_CONFIG:-/dev/null}" ;;
+      *"config --services"*) [ -z "${FAKE_CONFIG:-}" ] || jq -r '.services | keys[]' "$FAKE_CONFIG" ;;
+    esac
+    ;;
   *) exit 1 ;;
 esac
 SH
@@ -80,6 +86,7 @@ cat > "$tmp/dir/installer-ops.sh" <<'SH'
 #!/bin/sh
 echo '{"receipt":"0123456789abcdef0123456789abcdef","id":"demo","digest":"sha256:1","scan":"{\"v\":1}"}'
 SH
+cp built-in.sh "$tmp/dir/"
 chmod +x "$tmp/dir/integration.sh" "$tmp/dir/installer-ops.sh"
 installed=ghcr.io/example/demo@sha256:$(printf 'a%.0s' {1..64})
 printf '{"services":{"demo":{"image":"%s"}}}\n' "$installed" > "$tmp/dir/integrations/demo.yml"
@@ -108,6 +115,26 @@ expect prepare add:demo ok '{"ok":true,"receipt":"0123456789abcdef0123456789abcd
 expect state - '' '{"ok":true,"installed":[{"id":"demo","digest":"sha256:'"$(printf 'a%.0s' {1..64})"'"}],"scanner":"","updates":false}'
 [ "$(printf 'check - 70000\n' | CASONA_DIR=$tmp/dir INSTALLER_RUN=$tmp/run sh images/installer/handler.sh)" = '{"ok":false,"code":"invalid_file"}' ] ||
   fail "oversized body accepted"
+
+cat > "$tmp/dir/mqtt-user.sh" <<'SH'
+#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+SH
+chmod +x "$tmp/dir/mqtt-user.sh"
+echo '{"services":{"core":{"environment":{"X":"1"}},"discovery":{},"tapo":{"environment":{"CASONA_PLUGIN_ID":"tapo"}}}}' > "$tmp/config.json"
+export FAKE_CONFIG=$tmp/config.json FAKE_LOG=$tmp/log
+expect remove core '' '{"ok":false,"code":"not_installed"}'
+expect reinstall tapo '' '{"ok":false,"code":"not_installed"}'
+expect remove tapo '' '{"ok":true,"id":"tapo"}'
+[ -f "$tmp/dir/integrations/.removed/tapo" ] || fail "removal not recorded"
+if ! grep -q 'rm -sf tapo' "$tmp/log" || ! grep -qx -- '-d tapo' "$tmp/log"; then fail "container or broker user kept"; fi
+[ "$("$tmp/dir/built-in.sh" active | tr '\n' ' ')" = 'core discovery ' ] || fail "removed built-in still active"
+[ "$("$tmp/dir/built-in.sh" removed)" = tapo ] || fail "removed built-in not listed"
+request state - '' | jq -e '.built_in == ["tapo"] and .removed == ["tapo"]' > /dev/null || fail "state misses removal"
+expect reinstall tapo '' '{"ok":true,"id":"tapo"}'
+[ ! -e "$tmp/dir/integrations/.removed/tapo" ] || fail "reinstall kept the mark"
+if ! grep -q 'up -d --no-deps --no-build --pull never tapo' "$tmp/log" || ! grep -qx tapo "$tmp/log"; then fail "not restarted"; fi
+unset FAKE_CONFIG
 
 dir=$tmp/dir
 expect update 256:v1.1.0 '' '{"ok":false,"code":"invalid_file"}'

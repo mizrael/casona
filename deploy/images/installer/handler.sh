@@ -25,7 +25,7 @@ case "$op:$arg" in
     expected=${arg#*:} arg=${arg%%:*} ;;
   prepare:add:*|prepare:upgrade:*) matches "${arg#*:}" "$id_pattern" || fail internal ;;
   add:*|upgrade:*|discard:*) matches "$arg" "$receipt_pattern" || fail not_prepared ;;
-  rollback:*|remove:*) matches "$arg" "$id_pattern" || fail not_installed ;;
+  rollback:*|remove:*|reinstall:*) matches "$arg" "$id_pattern" || fail not_installed ;;
   *) fail internal ;;
 esac
 case "$op" in
@@ -158,7 +158,10 @@ case "$op" in
     ;;
   remove)
     lock
-    installed "$arg" || fail not_installed
+    if ! installed "$arg"; then
+      timeout 300 ./built-in.sh uninstall "$arg" > /dev/null 2> "$tmp/err" || fail "$(code)"
+      ok "$(jq -n --arg id "$arg" '{$id}')"
+    fi
     images=$(for f in "integrations/$arg.yml" "integrations/.$arg.previous.yml"; do
       [ ! -f "$f" ] || image_of "$arg" "$f"
     done)
@@ -167,6 +170,11 @@ case "$op" in
     for image in $images; do
       [ -n "$(docker ps -aq --filter "ancestor=$image")" ] || docker image rm "$image" > /dev/null 2>&1 || true
     done
+    ok "$(jq -n --arg id "$arg" '{$id}')"
+    ;;
+  reinstall)
+    lock
+    timeout 300 ./built-in.sh reinstall "$arg" > /dev/null 2> "$tmp/err" || fail "$(code)"
     ok "$(jq -n --arg id "$arg" '{$id}')"
     ;;
   state)
@@ -183,7 +191,9 @@ case "$op" in
     fi
     updates=false
     if [ -f installed ] && [ -f release.pub ] && [ -w .update ]; then updates=true; fi
-    ok "$(jq -n --argjson installed "$list" --arg scanner "$status" --argjson updates "$updates" '{$installed, $scanner, $updates}')"
+    built_ins=$(timeout 10 ./built-in.sh state 2> /dev/null | jq -ce '{built_in, removed}' 2> /dev/null) || built_ins='{}'
+    ok "$(jq -n --argjson installed "$list" --arg scanner "$status" --argjson updates "$updates" \
+      --argjson built_ins "$built_ins" '{$installed, $scanner, $updates} + $built_ins')"
     ;;
   update)
     lock

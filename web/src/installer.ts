@@ -55,10 +55,14 @@ export function ageDays(built: string | null | undefined, now = Date.now()): num
 }
 
 export const installed = ref<Set<string> | null>(null)
+export const builtIn = ref<Set<string>>(new Set())
+export const removed = ref<string[]>([])
 
 export async function loadInstaller(): Promise<void> {
   const { data } = await api.GET('/plugins/installer')
   installed.value = data ? new Set(data.installed.map((i) => i.id)) : null
+  builtIn.value = new Set(data?.built_in ?? [])
+  removed.value = data?.removed ?? []
 }
 
 const RUNNING: FlowView['status'][] = ['preparing', 'installing', 'removing']
