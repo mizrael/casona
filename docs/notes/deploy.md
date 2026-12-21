@@ -28,7 +28,7 @@
 
 - Protect `v*` tags against creation by untrusted actors, updates and deletion. Require approval on the `release` environment and restrict it to protected release tags. Set its `RELEASE_SIGNING_KEY` to a PEM RSA private key. Verify source and notice obligations for redistribution before approving.
 - Choose the version in `core/Cargo.toml` and update `core/Cargo.lock` on main. Release only from a matching protected `vX.Y.Z` tag on main history. Nightly CI, and PRs changing a Dockerfile, `.dockerignore`, `deploy/images`, `ci.yml` or the Grype allowlist, build and scan images without publishing. Main pushes don't build images; a failed or non-merge PR diff builds them.
-- Release notes are `notes.sh` (install command) plus GitHub's generated list of merged PRs, so each release summarizes its changes (OpenSSF Best Practices).
+- Release notes are `notes.sh` (install command) plus GitHub's generated list of merged PRs (OpenSSF Best Practices).
 - Main only merges up-to-date green PRs, so release requires a green `ci.yml` push run for the tagged SHA instead of rerunning CI (waits up to 45 min). If concurrency cancelled it, release runs CI via `workflow_call`, skipping only the image build jobs; publish scans the exact images anyway.
 - Approving `release` authorizes both build and publication: one runner builds all twelve services (eleven images; `scanner` and `scanner-db` share one) once, scans them before GHCR login, then pushes the checked IDs and pins the registry digests. No second approval.
 - The check log records local IDs, detected packages, licenses and FFmpeg build flags. These are evidence, not redistribution clearance. Resolve source and notice requirements before approval.
