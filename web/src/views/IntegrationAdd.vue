@@ -1,15 +1,40 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api/client'
 import Icon from '../components/Icon.vue'
 import { t } from '../i18n'
-import { installError } from '../installer'
+import { installError, loadInstaller, pollFlow, removed } from '../installer'
+import { pluginTitle } from '../integrations'
+import { useInventory } from '../inventory'
 
 const router = useRouter()
 const url = ref('')
 const busy = ref(false)
 const error = ref('')
+const restoring = ref('')
+let gone = false
+const { load } = useInventory()
+
+onMounted(loadInstaller)
+onBeforeUnmount(() => {
+  gone = true
+})
+
+async function reinstall(id: string) {
+  restoring.value = id
+  error.value = ''
+  const { data, error: failed } = await api.POST('/plugins/{id}/reinstall', { params: { path: { id } } })
+  const result = data ? await pollFlow(data.flow, () => gone) : null
+  if (gone) return
+  restoring.value = ''
+  if (result?.status === 'done') {
+    await Promise.all([load(), loadInstaller()])
+    await router.replace({ name: 'integrations' })
+  } else {
+    error.value = installError(result?.status === 'failed' ? result.code : failed)
+  }
+}
 
 async function next() {
   busy.value = true
@@ -27,6 +52,13 @@ async function next() {
       <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1>{{ t('install.add') }}</h1>
     </header>
+    <div v-if="removed.length" class="multi">
+      <button v-for="id in removed" :key="id" type="button" :disabled="!!restoring || busy" @click="reinstall(id)">
+        <span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>
+        <span class="name">{{ pluginTitle(id) }}</span>
+        <Icon :name="restoring === id ? 'auto' : 'plus'" :class="{ spin: restoring === id }" />
+      </button>
+    </div>
     <form @submit.prevent="next">
       <div class="install-hero add-url"><Icon name="plug" size="xl" /></div>
       <div class="field">

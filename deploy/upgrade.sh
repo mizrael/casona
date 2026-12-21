@@ -11,6 +11,13 @@ from=$(cat "$active/from")
 to=$(cat "$active/to")
 snapshot=/data/pre-update-$(cat "$active/txn").db
 compose() { docker compose -f docker-compose.yml "$@"; }
+wanted() { if [ -f built-in.sh ]; then ./built-in.sh active; else compose config --services; fi; }
+up() {
+  if [ -f built-in.sh ]; then
+    for service in $(./built-in.sh removed); do set -- "$@" --scale "$service=0"; done
+  fi
+  compose up -d --no-build --pull never "$@"
+}
 
 step() {
   sync
@@ -56,7 +63,7 @@ stable() {
   before=$(printf '%s\n' "$ids" | xargs docker inspect --format '{{.Id}} {{.State.StartedAt}}')
   sleep 15
   after=$(compose ps --orphans=false --status running -q | sort | xargs docker inspect --format '{{.Id}} {{.State.StartedAt}}')
-  [ "$before" = "$after" ] && [ "$(compose config --services | sort)" = "$(compose ps --orphans=false --services --status running | sort)" ]
+  [ "$before" = "$after" ] && [ "$(wanted | sort)" = "$(compose ps --orphans=false --services --status running | sort)" ]
 }
 
 installer_answers() {
@@ -91,7 +98,7 @@ rollback() {
     touch "$active/restored"
     sync
   fi
-  compose up -d --no-build --pull never --wait --wait-timeout 180 > /dev/null 2>&1 || restore_failed
+  up --wait --wait-timeout 180 > /dev/null 2>&1 || restore_failed
   compose kill -s HUP mosquitto > /dev/null 2>&1 || true
   printf '%s %s\n' "$to" "$(date +%s)" > .update/failed
   finish rolled_back "$1"
@@ -133,7 +140,7 @@ apply() {
     services "$active/services.tmp" && mv "$active/services.tmp" "$active/services.new"; } || rollback start_failed
   drop_services "$active/previous/services" "$active/services.new"
   step restart
-  compose up -d --no-build --pull never --wait --wait-timeout 180 > /dev/null 2>&1 || rollback start_failed
+  up --wait --wait-timeout 180 > /dev/null 2>&1 || rollback start_failed
   compose kill -s HUP mosquitto > /dev/null 2>&1 || rollback start_failed
   stable || rollback start_failed
   installer_answers || rollback start_failed
@@ -148,7 +155,7 @@ recover() {
   case "$stage" in
     failed) ;;
     none|backup)
-      compose up -d --no-build --pull never > /dev/null 2>&1 || exit 1
+      up > /dev/null 2>&1 || exit 1
       finish failed interrupted
       ;;
     *)

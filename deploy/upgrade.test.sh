@@ -14,7 +14,7 @@ case "$*" in
   *"config --images mosquitto"*) echo broker@sha256:1 ;;
   *" up "*) if [ -e "$FAKE_UP_FAILS" ]; then rm "$FAKE_UP_FAILS"; exit 1; fi ;;
   *"ps --orphans=false --status running -q"*) echo c1 ;;
-  *"ps --orphans=false --services --status running"*) cat services ;;
+  *"ps --orphans=false --services --status running"*) cat running 2> /dev/null || cat services ;;
   *"ps -q --filter name="*) ;;
   inspect*) echo "c1 started" ;;
   *) exit 0 ;;
@@ -70,6 +70,16 @@ grep -q 'run --rm --no-deps --pull never -T core backup /data/pre-update-0123456
 awk '/stop core/ && !s {s = NR} /core backup/ && !b {b = NR} END {exit !(s && b && s < b)}' "$tmp/log" ||
   fail "core not stopped before the backup"
 status '.result == "updated" and .to == "v1.1.0"'
+
+setup
+printf 'core\nmosquitto\ntapo\n' > "$dir/services"
+printf 'core\nmosquitto\n' > "$dir/running"
+mkdir -p "$dir/integrations/.removed"
+touch "$dir/integrations/.removed/tapo"
+cp built-in.sh "$dir/.update/active/bundle/"
+run apply || fail "update with a removed built-in failed"
+grep -q 'up -d --no-build --pull never --wait --wait-timeout 180 --scale tapo=0' "$tmp/log" || fail "removed built-in started"
+status '.result == "updated"'
 
 setup
 touch "$tmp/up-fails"

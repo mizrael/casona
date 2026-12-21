@@ -302,6 +302,9 @@ async fn replace(
         Some(e) => e.list().await?,
         None => Vec::new(),
     };
+    if state.installer.as_deref().is_some_and(crate::api::installs::busy) {
+        return Err(ApiError::Conflict("busy".into()));
+    }
     state.automations.suspend();
     let result = async {
         if let Some(plugins) = plugins
@@ -365,6 +368,7 @@ async fn replace(
         address.reload().await;
     }
     state.flows.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    crate::api::installs::spawn_reconcile(state.clone());
     state.setup_code.clear();
     state.layout.changed();
     let issues = opened.report.issues.len() + opened.report.more;

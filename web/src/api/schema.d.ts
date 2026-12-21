@@ -740,6 +740,22 @@ export interface paths {
         patch: operations["patch_plugin"];
         trace?: never;
     };
+    "/plugins/{id}/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reinstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins/{id}/setup": {
         parameters: {
             query?: never;
@@ -1249,7 +1265,7 @@ export interface components {
             fresh: boolean;
         };
         /** @enum {string} */
-        FlowKind: "install" | "update" | "uninstall";
+        FlowKind: "install" | "update" | "uninstall" | "reinstall";
         FlowStatus: {
             /** @enum {string} */
             status: "confirm";
@@ -1340,7 +1356,9 @@ export interface components {
             id: string;
         };
         InstallerState: {
+            built_in?: string[] | null;
             installed: components["schemas"]["Installed"][];
+            removed: string[];
             scanner?: components["schemas"]["Database"] | null;
             updates: boolean;
         };
@@ -3705,6 +3723,45 @@ export interface operations {
                 content?: never;
             };
             /** @description 64 integrations are off already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reinstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             409: {
                 headers: {
                     [name: string]: unknown;

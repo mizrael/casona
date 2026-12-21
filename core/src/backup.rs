@@ -28,7 +28,7 @@ use crate::mqtt::MAX_PACKET;
 use crate::plugins::valid_plugin_id;
 
 pub const MAX_FILE: usize = 5 * 1024 * 1024;
-pub const FORMAT: u32 = 9;
+pub const FORMAT: u32 = 10;
 const MAGIC: &[u8] = b"CASONA-BACKUP\n";
 const MAX_HEADER: usize = 1024;
 const CHECKSUM: usize = 32;
@@ -45,7 +45,7 @@ pub const MAX_DISABLED_PLUGINS: usize = 64;
 const MAX_ISSUES: usize = 100;
 const MAX_ISSUE_NAME: usize = 64;
 const MAX_UNKNOWN_FIELDS: usize = 8;
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "users",
     "rooms",
     "devices",
@@ -55,6 +55,7 @@ const SECTIONS: [&str; 10] = [
     "address",
     "assistant",
     "disabled_plugins",
+    "uninstalled_plugins",
     "home",
 ];
 
@@ -195,6 +196,8 @@ pub struct Payload {
     pub assistant: crate::assistant::Recognition,
     #[serde(default)]
     pub disabled_plugins: Option<Vec<String>>,
+    #[serde(default)]
+    pub uninstalled_plugins: Option<Vec<String>>,
     #[serde(default)]
     pub home: Option<Home>,
 }
@@ -762,38 +765,44 @@ fn salvage_assistant(raw: Option<&RawValue>, format: u32, report: &mut Report) -
     }
 }
 
-fn salvage_disabled(raw: Option<&RawValue>, format: u32, report: &mut Report) -> Option<Vec<String>> {
+fn salvage_plugins(
+    raw: Option<&RawValue>,
+    key: &str,
+    since: u32,
+    format: u32,
+    report: &mut Report,
+) -> Option<Vec<String>> {
     let items: Vec<&RawValue> = match raw {
-        None if format < 7 => return Some(Vec::new()),
+        None if format < since => return Some(Vec::new()),
         None => {
-            report.warn(Section::Settings, Reason::Missing, Some("disabled_plugins"));
+            report.warn(Section::Settings, Reason::Missing, Some(key));
             return None;
         }
         Some(raw) => match serde_json::from_str(raw.get()) {
             Ok(items) => items,
             Err(_) => {
-                report.error(Section::Settings, Reason::Invalid, Some("disabled_plugins"));
+                report.error(Section::Settings, Reason::Invalid, Some(key));
                 return None;
             }
         },
     };
-    let mut disabled: Vec<String> = Vec::new();
+    let mut plugins: Vec<String> = Vec::new();
     for item in items {
         match serde_json::from_str::<String>(item.get()) {
             Ok(plugin) if valid_plugin_id(&plugin) => {
-                if disabled.contains(&plugin) {
+                if plugins.contains(&plugin) {
                     continue;
                 }
-                if disabled.len() >= MAX_DISABLED_PLUGINS {
+                if plugins.len() >= MAX_DISABLED_PLUGINS {
                     report.error(Section::Settings, Reason::TooMany, Some(&plugin));
                     continue;
                 }
-                disabled.push(plugin);
+                plugins.push(plugin);
             }
             other => report.error(Section::Settings, Reason::Invalid, other.ok().as_deref()),
         }
     }
-    Some(disabled)
+    Some(plugins)
 }
 
 impl Payload {
@@ -807,6 +816,7 @@ impl Payload {
             connections: self.entries.len(),
             settings: self.devices.len()
                 + self.disabled_plugins.as_ref().map_or(0, Vec::len)
+                + self.uninstalled_plugins.as_ref().map_or(0, Vec::len)
                 + usize::from(self.address.is_some())
                 + usize::from(self.home.as_ref().is_some_and(|h| h.dashboard.is_some()))
                 + usize::from(self.assistant != crate::assistant::Recognition::default()),
@@ -839,7 +849,20 @@ impl Payload {
             keep_address: address.is_none(),
             address: address.flatten(),
             assistant: salvage_assistant(sections.remove("assistant"), format, report),
-            disabled_plugins: salvage_disabled(sections.remove("disabled_plugins"), format, report),
+            disabled_plugins: salvage_plugins(
+                sections.remove("disabled_plugins"),
+                "disabled_plugins",
+                7,
+                format,
+                report,
+            ),
+            uninstalled_plugins: salvage_plugins(
+                sections.remove("uninstalled_plugins"),
+                "uninstalled_plugins",
+                10,
+                format,
+                report,
+            ),
             home: Some(home),
         };
         Ok((payload, compiled))
@@ -892,6 +915,9 @@ impl Payload {
         .fetch_all(&mut *conn)
         .await?;
         let disabled_plugins = sqlx::query_scalar("SELECT plugin FROM disabled_plugins ORDER BY plugin")
+            .fetch_all(&mut *conn)
+            .await?;
+        let uninstalled_plugins = sqlx::query_scalar("SELECT plugin FROM uninstalled_plugins ORDER BY plugin")
             .fetch_all(&mut *conn)
             .await?;
         let boards: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dashboards ORDER BY id")
@@ -964,6 +990,7 @@ impl Payload {
             keep_address: false,
             assistant: crate::assistant::Recognition::read(conn).await?,
             disabled_plugins: Some(disabled_plugins),
+            uninstalled_plugins: Some(uninstalled_plugins),
             home: Some(home),
         })
     }
@@ -1051,6 +1078,17 @@ impl Payload {
             sqlx::query("DELETE FROM disabled_plugins").execute(&mut *conn).await?;
             for plugin in disabled {
                 sqlx::query("INSERT INTO disabled_plugins (plugin) VALUES (?)")
+                    .bind(plugin)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
+        if let Some(uninstalled) = &self.uninstalled_plugins {
+            sqlx::query("DELETE FROM uninstalled_plugins")
+                .execute(&mut *conn)
+                .await?;
+            for plugin in uninstalled {
+                sqlx::query("INSERT INTO uninstalled_plugins (plugin) VALUES (?)")
                     .bind(plugin)
                     .execute(&mut *conn)
                     .await?;
@@ -1214,6 +1252,7 @@ mod tests {
             }],
             assistant: crate::assistant::Recognition::default(),
             disabled_plugins: Some(vec!["tapo".into()]),
+            uninstalled_plugins: Some(vec!["resideo".into()]),
             home: Some(Home { dashboard: Some(2) }),
             keep_address: false,
             address: Some(crate::address::Saved {
@@ -1381,7 +1420,13 @@ mod tests {
     #[test]
     fn older_formats_open_cleanly_and_missing_sections_default_with_a_warning() {
         let mut raw = serde_json::to_value(sample()).unwrap();
-        for key in ["address", "assistant", "disabled_plugins", "home"] {
+        for key in [
+            "address",
+            "assistant",
+            "disabled_plugins",
+            "uninstalled_plugins",
+            "home",
+        ] {
             raw.as_object_mut().unwrap().remove(key);
         }
         raw["users"][0].as_object_mut().unwrap().remove("lang");
@@ -1396,6 +1441,7 @@ mod tests {
             payload.devices[0].enabled && !payload.devices[0].always_on && payload.disabled() == Some(HashSet::new())
         );
         assert_eq!((&payload.address, payload.users[0].lang), (&None, None));
+        assert_eq!(payload.uninstalled_plugins, Some(Vec::new()));
         assert_eq!(payload.assistant, crate::assistant::Recognition::default());
         assert_eq!((payload.devices[0].display_type, payload.devices[0].icon), (None, None));
         assert_eq!(payload.home, Some(Home { dashboard: Some(1) }));
@@ -1408,8 +1454,10 @@ mod tests {
                 (W, Section::Settings, Reason::Missing, Some("address")),
                 (W, Section::Settings, Reason::Missing, Some("assistant")),
                 (W, Section::Settings, Reason::Missing, Some("disabled_plugins")),
+                (W, Section::Settings, Reason::Missing, Some("uninstalled_plugins")),
             ]
         );
+        assert_eq!(current.payload.uninstalled_plugins, None);
         assert_eq!(current.payload.home, Some(Home { dashboard: None }));
         assert_eq!(current.payload.disabled_plugins, None);
         assert!(current.payload.keep_address && !old.payload.keep_address);
@@ -1438,7 +1486,7 @@ mod tests {
             raw.as_object_mut().unwrap().remove("home");
             raw["dashboards"][0]["id"] = json!(1);
             edit(&mut raw);
-            open(&sealed(&raw, FORMAT - 1), PASS).unwrap()
+            open(&sealed(&raw, 8), PASS).unwrap()
         };
         let filled = older(|_| {});
         assert_eq!(
@@ -1537,7 +1585,7 @@ mod tests {
                 dashboards: 1,
                 automations: 0,
                 connections: 0,
-                settings: 3,
+                settings: 4,
             }
         );
     }

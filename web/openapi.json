@@ -1827,6 +1827,38 @@
         }
       }
     },
+    "/plugins/{id}/reinstall": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "reinstall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowView"
+                }
+              }
+            }
+          },
+          "404": {},
+          "409": {},
+          "503": {}
+        }
+      }
+    },
     "/plugins/{id}/setup": {
       "post": {
         "tags": [
@@ -3486,7 +3518,8 @@
         "enum": [
           "install",
           "update",
-          "uninstall"
+          "uninstall",
+          "reinstall"
         ]
       },
       "FlowStatus": {
@@ -3896,13 +3929,29 @@
         "type": "object",
         "required": [
           "installed",
-          "updates"
+          "updates",
+          "removed"
         ],
         "properties": {
+          "built_in": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "installed": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Installed"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           },
           "scanner": {

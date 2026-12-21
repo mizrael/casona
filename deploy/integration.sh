@@ -167,13 +167,7 @@ case "$action" in
     ;;
   remove)
     compose rm -sf "$id"
-    image=$(./broker-image.sh)
-    docker run --rm --pull never --network none -v "$PWD/mosquitto:/m" "$image" sh -ec '
-      [ -e /m/passwd ] || exit 0
-      grep -q "^$1:" /m/passwd || exit 0
-      trap "chown 1883:1883 /m/passwd; chmod 600 /m/passwd" EXIT
-      chown root:root /m/passwd
-      mosquitto_passwd -D /m/passwd "$1"' _ "$id"
+    ./mqtt-user.sh -d "$id"
     docker compose -f docker-compose.yml kill -s HUP mosquitto
     rm -f "secrets/mqtt_${id}_password" "$copy" "integrations/$id.trust"
     echo "$id removed"

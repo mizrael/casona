@@ -18,6 +18,8 @@ When the author publishes a new version at the same link, an **Update** button a
 
 To remove it, open the integration and tap **Uninstall**. The confirmation shows how many connections and devices go with it, and the dashboards and automations that use them. Dashboards and automations stay; their widgets and steps for those devices stop working.
 
+Built-in integrations (Tapo, Mysa, Resideo, ESPHome and Neon Clock) uninstall the same way. Their container stops and stays stopped through restarts and updates. To bring one back, tap **+** in **Integrations** and tap it at the top of the page.
+
 The **+** button shows only when Casona can reach Docker (Docker Desktop, or Linux with Docker; see the [deploy notes](../notes/deploy.md)). The commands below always work.
 
 ## Add it from a link
@@ -76,4 +78,4 @@ If you added it from a file, pass the file too: `./integration.sh remove hello /
 
 It stops the container, deletes the broker user so the integration can't connect again, and forgets that you trusted its author. Connections you didn't remove stay in Casona and show as down.
 
-Built-in integrations can't be removed. Removing a connection works for every integration; see [Removing a connection](README.md#removing-a-connection).
+Built-in integrations are removed from the app only; `integration.sh` refuses them. Removing a connection works for every integration; see [Removing a connection](README.md#removing-a-connection).

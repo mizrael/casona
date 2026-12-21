@@ -121,6 +121,9 @@ struct RawState {
     scanner: String,
     #[serde(default)]
     updates: bool,
+    built_in: Option<Vec<String>>,
+    #[serde(default)]
+    removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -128,6 +131,8 @@ pub struct InstallerState {
     pub installed: Vec<Installed>,
     pub scanner: Option<Database>,
     pub updates: bool,
+    pub built_in: Option<Vec<String>>,
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -460,7 +465,18 @@ impl Installer {
     }
 
     pub async fn remove(&self, id: &str) -> Result<(), CallError> {
-        self.call("remove", id, &[], Duration::from_secs(300)).await.map(|_| ())
+        self.by_id("remove", id).await
+    }
+
+    pub async fn reinstall(&self, id: &str) -> Result<(), CallError> {
+        self.by_id("reinstall", id).await
+    }
+
+    async fn by_id(&self, op: &str, id: &str) -> Result<(), CallError> {
+        if !valid_id(id) {
+            return Err(CallError::Code("not_installed".into()));
+        }
+        self.call(op, id, &[], Duration::from_secs(300)).await.map(|_| ())
     }
 
     pub fn progress(&self, id: &str) -> Option<Progress> {
@@ -490,6 +506,10 @@ impl Installer {
             installed,
             scanner: scanner_status(&raw.scanner),
             updates: raw.updates,
+            built_in: raw
+                .built_in
+                .map(|ids| ids.into_iter().filter(|id| valid_id(id)).collect()),
+            removed: raw.removed.into_iter().filter(|id| valid_id(id)).collect(),
         })
     }
 

@@ -3138,7 +3138,7 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"installed": [{"id": "acme", "digest": digest}], "scanner": null, "updates": false})
+        json!({"installed": [{"id": "acme", "digest": digest}], "scanner": null, "updates": false, "built_in": null, "removed": []})
     );
     let (_, body, _) = call(&router, "GET", "/api/v1/plugins/acme/usage", Some(&admin), None).await;
     assert_eq!(body["entries"], 1);
@@ -3187,6 +3187,116 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
     .unwrap();
     let (_, body, _) = call(&router, "GET", "/api/v1/plugins", Some(&admin), None).await;
     assert_eq!(body, json!([]));
+}
+
+#[tokio::test]
+async fn built_ins_uninstall_and_reinstall_through_the_installer_and_persist() {
+    use casona::installer::Installer;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        let mut removed = false;
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            log.lock().unwrap().push(line.trim().to_owned());
+            let reply = match line.trim() {
+                "state - 0" => json!({"ok": true, "installed": [], "scanner": "",
+                    "built_in": ["tapo", "../x"], "removed": if removed { vec!["tapo"] } else { vec![] }}),
+                "remove tapo 0" => {
+                    removed = true;
+                    json!({"ok": true, "id": "tapo"})
+                }
+                "reinstall tapo 0" => {
+                    removed = false;
+                    json!({"ok": true, "id": "tapo"})
+                }
+                _ => json!({"ok": false, "code": "internal"}),
+            };
+            stream
+                .get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let pool = db::open(&dir.path().join("t.db")).await.unwrap();
+    let password = auth::random_secret();
+    auth::create_user(&pool, "admin", password.clone(), Role::Admin)
+        .await
+        .unwrap();
+    let logs = Logs::spawn(pool.clone());
+    let automations = Automations::load(pool.clone()).await.unwrap();
+    let state =
+        AppState::new(pool.clone(), Hub::spawn(vec![]), automations, logs).with_installer(Installer::new(socket));
+    let router = api::router(state.clone(), false, None);
+    let admin = login(&router, "admin", &password).await;
+    let uninstalled = || async {
+        sqlx::query_scalar::<_, String>("SELECT plugin FROM uninstalled_plugins")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+
+    let (_, body, _) = call(&router, "GET", "/api/v1/plugins/installer", Some(&admin), None).await;
+    assert_eq!((&body["built_in"], &body["removed"]), (&json!(["tapo"]), &json!([])));
+    let (status, _, _) = call(&router, "POST", "/api/v1/plugins/tapo/reinstall", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body, _) = call(&router, "DELETE", "/api/v1/plugins/tapo", Some(&admin), None).await;
+    assert_eq!(
+        (status, body["kind"].as_str()),
+        (StatusCode::ACCEPTED, Some("uninstall"))
+    );
+    assert_eq!(wait_flow(&router, &admin, &body).await, "done");
+    assert!(seen.lock().unwrap().contains(&"remove tapo 0".to_owned()));
+    assert_eq!(uninstalled().await, ["tapo"]);
+    let (status, _, _) = call(&router, "DELETE", "/api/v1/plugins/tapo", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body, _) = call(&router, "POST", "/api/v1/plugins/tapo/reinstall", Some(&admin), None).await;
+    assert_eq!(
+        (status, body["kind"].as_str()),
+        (StatusCode::ACCEPTED, Some("reinstall"))
+    );
+    assert_eq!(wait_flow(&router, &admin, &body).await, "done");
+    assert!(seen.lock().unwrap().contains(&"reinstall tapo 0".to_owned()));
+    assert!(uninstalled().await.is_empty());
+
+    sqlx::query("INSERT INTO uninstalled_plugins (plugin) VALUES ('tapo')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    seen.lock().unwrap().clear();
+    api::installs::spawn_reconcile(state);
+    for _ in 0..50 {
+        if seen.lock().unwrap().contains(&"remove tapo 0".to_owned()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(seen.lock().unwrap().contains(&"remove tapo 0".to_owned()));
+    assert_eq!(uninstalled().await, ["tapo"]);
+}
+
+async fn wait_flow(router: &Router, admin: &str, body: &Value) -> String {
+    let flow = format!("/api/v1/plugins/install/{}", body["flow"].as_str().unwrap());
+    for _ in 0..50 {
+        let (_, body, _) = call(router, "GET", &flow, Some(admin), None).await;
+        let status = body["status"].as_str().unwrap_or_default().to_owned();
+        if status != "installing" && status != "removing" {
+            return status;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    String::new()
 }
 
 #[tokio::test]

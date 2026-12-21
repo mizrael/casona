@@ -282,6 +282,7 @@ async fn serve(
         }
         casona::api::installs::spawn_notices(installer.clone(), state.notifications.clone());
         casona::installer::spawn_watch(installer, state.logs.clone());
+        casona::api::installs::spawn_reconcile(state.clone());
     }
     let plugins = state.plugins.as_ref().map(|(p, _)| p.clone());
     engine::spawn(
