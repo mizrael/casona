@@ -6,6 +6,7 @@ export type UpdateStatus = Schemas['UpdateStatus']
 export type Run = Schemas['UpdateRun']
 
 export const BACKUP_FRESH_MS = 24 * 3600 * 1000
+export const CHECK_MIN_MS = 400
 
 export const STEPS: { key: Key; icon: IconName }[] = [
   { key: 'update.verify', icon: 'shield' },
@@ -80,4 +81,10 @@ export function marks(run: Run): Mark[] {
 
 export function notesUrl(version: string): string {
   return `https://github.com/mizrael/casona/releases/tag/v${version}`
+}
+
+export async function atLeast<T>(task: Promise<T>, ms: number): Promise<T> {
+  const [result] = await Promise.allSettled([task, new Promise((done) => setTimeout(done, ms))])
+  if (result.status === 'rejected') throw result.reason
+  return result.value
 }

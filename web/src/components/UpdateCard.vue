@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, errorText } from '../api/client'
 import { locale, t } from '../i18n'
-import { STEPS, finished, marks, needsBackup, notesUrl, phase, reason, retryable, running, step, type UpdateStatus } from '../update'
+import { CHECK_MIN_MS, STEPS, atLeast, finished, marks, needsBackup, notesUrl, phase, reason, retryable, running, step, type UpdateStatus } from '../update'
 import Icon from './Icon.vue'
 import Toggle from './Toggle.vue'
+import UpdateCheckButton from './UpdateCheckButton.vue'
 
 const props = defineProps<{ version?: string; lastExport?: number | null }>()
 
@@ -38,8 +39,7 @@ function schedule() {
 async function check() {
   checking.value = true
   try {
-    const { data } = await api.POST('/update/check')
-    if (data) apply(data)
+    await atLeast(api.POST('/update/check').then(({ data }) => data && apply(data)), CHECK_MIN_MS)
   } finally {
     checking.value = false
   }
@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
         <small v-else-if="view === 'latest'" :class="{ bad: status?.check_failed }">{{ t('update.latest') }}<template v-if="checkedAt"> · {{ checkedAt }}</template></small>
       </span>
       <a v-if="view === 'available' && status?.latest" class="icon-btn" :href="notesUrl(status.latest)" target="_blank" rel="noopener noreferrer" :aria-label="t('update.notes')" :title="t('update.notes')"><Icon name="ext" /></a>
-      <button v-else-if="view === 'latest'" class="icon-btn" type="button" :disabled="checking" :aria-label="t('update.check')" :title="t('update.check')" @click="check"><Icon name="search" :class="{ spin: checking }" /></button>
+      <UpdateCheckButton v-else-if="view === 'latest'" :checking="checking" @check="check" />
     </div>
     <div v-if="view === 'running'" class="stages" role="progressbar" :aria-valuenow="at" aria-valuemin="0" :aria-valuemax="STEPS.length">
       <i v-for="(m, i) in segments" :key="i" :class="m"><b v-if="m === 'run' && downloading" :style="{ width: `${run?.percent}%` }"></b></i>

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { BACKUP_FRESH_MS, finished, marks, needsBackup, notesUrl, phase, reason, retryable, step, type Run, type UpdateStatus } from './update'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BACKUP_FRESH_MS, CHECK_MIN_MS, atLeast, finished, marks, needsBackup, notesUrl, phase, reason, retryable, step, type Run, type UpdateStatus } from './update'
 
 const run = (stage: Run['stage']): Run => ({ from: '0.1.0', to: '0.2.0', stage, percent: null, result: null, code: null })
 
@@ -49,5 +49,33 @@ describe('update', () => {
 
   it('links release notes by tag', () => {
     expect(notesUrl('0.2.0')).toBe('https://github.com/mizrael/casona/releases/tag/v0.2.0')
+  })
+
+  describe('atLeast', () => {
+    afterEach(() => { vi.useRealTimers() })
+
+    const settle = async <T>(task: Promise<T>) => {
+      let done = false
+      task.then(() => { done = true }, () => { done = true })
+      await vi.advanceTimersByTimeAsync(CHECK_MIN_MS - 1)
+      const early = done
+      await vi.advanceTimersByTimeAsync(1)
+      return { early, late: done }
+    }
+
+    it('keeps a fast result back until the minimum time has passed', async () => {
+      vi.useFakeTimers()
+      const task = atLeast(Promise.resolve('ok'), CHECK_MIN_MS)
+      expect(await settle(task)).toEqual({ early: false, late: true })
+      await expect(task).resolves.toBe('ok')
+    })
+
+    it('keeps a fast failure back too, then rethrows it', async () => {
+      vi.useFakeTimers()
+      const task = atLeast(Promise.reject(new Error('offline')), CHECK_MIN_MS)
+      task.catch(() => {})
+      expect(await settle(task)).toEqual({ early: false, late: true })
+      await expect(task).rejects.toThrow('offline')
+    })
   })
 })

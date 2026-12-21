@@ -469,11 +469,11 @@ nav.tabs.solo { display: none; }
 .steps .now.bad { background: #a3251a; }
 .checks li { min-height: 60px; }
 .checks .muted { color: var(--muted); display: flex; }
-.checks .ico.run .i, .btn .i.spin, .pill .i.spin, .empty .i.spin, .live .i.spin { animation: spin 1.2s linear infinite; }
+.checks .ico.run .i, .btn .i.spin, .icon-btn .i.spin, .pill .i.spin, .empty .i.spin, .live .i.spin { animation: spin 1.2s linear infinite; }
 .checks .ico.ok { background: var(--ok-soft); color: var(--ok); }
 .checks .ico.bad { background: #f6d9d5; color: #a3251a; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .checks .ico.run .i, .btn .i.spin, .pill .i.spin, .empty .i.spin, .live .i.spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .checks .ico.run .i, .btn .i.spin, .icon-btn .i.spin, .pill .i.spin, .empty .i.spin, .live .i.spin { animation: none; } }
 .addr-big { font-size: 22px; font-weight: 800; overflow-wrap: anywhere; text-align: center; margin: 8px 0 20px; }
 .fix { margin-top: 16px; }
 a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
