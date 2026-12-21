@@ -9,5 +9,5 @@
 - The writer drops posts from plugins that are off or not listed, checks `entry` belongs to the plugin, caps 5 rows per plugin (dismissed included) and 256 plugin rows in total. Drops log `Notification dropped` with code `invalid`, `too_many` or `rate_limit`.
 - Titles: logs' `clean()` plus ≤ 100 characters and no `://` or `www.`. `{en, it?}` or a string; the web shows the reader's language, else `en`. Core rows carry a `code` and `args` the web translates instead.
 - Plugins never send a path: `device` links to `/device/<id>` (derived from entry and key), else admin rows link to `/integrations/<plugin>`, else no link.
-- Updates: `update` (available, info) and `update.result` (done, info; failed, error) link to the Update screen; core posts the result once per update transaction.
+- Updates: `update` (available, info) and `update.result` (done, info; failed, error) link to `/settings/system/update`, a named SPA redirect to Settings > System (the Updates card; Inbox links only named routes); core posts the result once per update transaction.
 - Install checks: `installs::sync` derives one `install.<id>` notice per integration from the in-memory flows (running, findings, failed, expired; running wins) after each status change and every 30 s for expiry. Links go to the flow, which only the admin who started it can open.

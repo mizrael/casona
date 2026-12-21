@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BACKUP_FRESH_MS, needsBackup, notesUrl, reason, retryable, step, type Run } from './update'
+import { BACKUP_FRESH_MS, finished, marks, needsBackup, notesUrl, phase, reason, retryable, step, type Run, type UpdateStatus } from './update'
 
 const run = (stage: Run['stage']): Run => ({ from: '0.1.0', to: '0.2.0', stage, percent: null, result: null, code: null })
 
@@ -23,6 +23,28 @@ describe('update', () => {
     expect(retryable('bad_signature')).toBe(false)
     expect(retryable('start_failed')).toBe(false)
     expect(reason('weird').key).toBe('common.error')
+  })
+
+  it('picks the card state from the status', () => {
+    const status = (over: Partial<UpdateStatus>): UpdateStatus => ({ current: '0.1.0', latest: null, checked: null, check_failed: false, auto: false, supported: true, run: null, ...over })
+    expect(phase(status({}))).toBe('latest')
+    expect(phase(status({ latest: '0.2.0' }))).toBe('available')
+    expect(phase(status({ latest: '0.2.0', run: run('download') }))).toBe('running')
+    expect(phase(status({ latest: '0.2.0', run: { ...run('done'), result: 'failed', code: 'download_failed' } }))).toBe('failed')
+    expect(phase(status({ run: { ...run('done'), result: 'updated' } }))).toBe('latest')
+  })
+
+  it('reloads only when a run it watched finishes', () => {
+    const watching: UpdateStatus = { current: '0.1.0', latest: '0.2.0', checked: null, check_failed: false, auto: false, supported: true, run: run('restart') }
+    const done: UpdateStatus = { ...watching, current: '0.2.0', latest: null, run: { ...run('done'), result: 'updated' } }
+    expect(finished(watching, done)).toBe(true)
+    expect(finished(undefined, done)).toBe(false)
+    expect(finished(done, done)).toBe(false)
+  })
+
+  it('marks done, current and pending steps, and a rollback as bad', () => {
+    expect(marks(run('backup'))).toEqual(['ok', 'ok', 'run', 'wait', 'wait'])
+    expect(marks(run('rollback'))).toEqual(['ok', 'ok', 'ok', 'ok', 'bad'])
   })
 
   it('links release notes by tag', () => {

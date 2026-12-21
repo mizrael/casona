@@ -58,6 +58,26 @@ export function running(status: UpdateStatus): boolean {
   return !!status.run && !status.run.result
 }
 
+export type Phase = 'running' | 'failed' | 'available' | 'latest'
+
+export function phase(status: UpdateStatus): Phase {
+  const r = status.run
+  if (r && !r.result) return 'running'
+  if (r?.result && r.result !== 'updated') return 'failed'
+  return status.latest ? 'available' : 'latest'
+}
+
+export function finished(before: UpdateStatus | undefined, after: UpdateStatus): boolean {
+  return !!before && running(before) && after.run?.result === 'updated'
+}
+
+export type Mark = 'ok' | 'run' | 'bad' | 'wait'
+
+export function marks(run: Run): Mark[] {
+  const at = step(run)
+  return STEPS.map((_, i) => (i < at ? 'ok' : i === at ? (run.stage === 'rollback' ? 'bad' : 'run') : 'wait'))
+}
+
 export function notesUrl(version: string): string {
   return `https://github.com/mizrael/casona/releases/tag/v${version}`
 }

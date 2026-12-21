@@ -9,7 +9,7 @@
 - [plugins](plugins.md): MQTT contract, core plugin actor, turning integrations and devices off, updating connections in place, entry encryption, approval, Neon Clock radio, esphome, mysa, resideo, tapo plugs and hubs, install from a URL, in-app install and uninstall, uninstalling built-ins, manifest about fields, install record digest
 - [sdk-node](sdk-node.md): TypeScript plugin SDK, npm workspace, mqtt.js glue, Node image, audit exceptions
 - [automations](automations.md): automation shape, limits, dispatcher, loop guard, time zone
-- [web](web.md): Vue SPA serving, page titles, favicon, noindex, generated API types, live store, dashboards, device page, removing and updating connections, rooms, wizard limits, dev seed, UI language, profile, integration Info
+- [web](web.md): Vue SPA serving, page titles, favicon, noindex, generated API types, live store, dashboards, device page, removing and updating connections, rooms, wizard limits, dev seed, UI language, profile, integration Info, updates card
 - [discovery](discovery.md): discovery container, loopback MQTT listener, found items, validation and limits
 - [logs](logs.md): log table bounds, message checks, details sanitizing, related entries, plugin lifecycle, rate limit, what core logs
 - [metrics](metrics.md): Linux and container scope, private metrics history, rollups and retention
