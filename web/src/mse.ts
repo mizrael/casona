@@ -21,7 +21,12 @@ function source(): Source | undefined {
   return w.ManagedMediaSource ?? w.MediaSource
 }
 
-export function play(video: HTMLVideoElement, entity: string, onLive: (live: boolean) => void): () => void {
+export function play(
+  video: HTMLVideoElement,
+  entity: string,
+  onLive: (live: boolean) => void,
+  onEnd?: () => void,
+): () => void {
   const Media = source()
   let stopped = false
   let ws: WebSocket | null = null
@@ -48,6 +53,7 @@ export function play(video: HTMLVideoElement, entity: string, onLive: (live: boo
     video.addEventListener('playing', () => onLive(true), { once: true, signal: shown.signal })
     const queue: ArrayBuffer[] = []
     let buffer: SourceBuffer | null = null
+    let overflow = false
 
     const pump = () => {
       if (!buffer || buffer.updating) return
@@ -77,6 +83,7 @@ export function play(video: HTMLVideoElement, entity: string, onLive: (live: boo
         return
       }
       if (queue.length >= MAX_QUEUE) {
+        overflow = true
         socket.close()
         return
       }
@@ -88,6 +95,11 @@ export function play(video: HTMLVideoElement, entity: string, onLive: (live: boo
       if (stopped) return
       onLive(false)
       cleanup()
+      if (onEnd && !overflow) {
+        stopped = true
+        onEnd()
+        return
+      }
       retry = setTimeout(connect, delay * (0.5 + Math.random() / 2))
       delay = Math.min(delay * 2, RETRY_MAX)
     }
