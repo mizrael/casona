@@ -6,14 +6,13 @@ import { SUFFIX } from '../address'
 import Icon from '../components/Icon.vue'
 import ResourcePair from '../components/ResourcePair.vue'
 import SettingsHeader from '../components/SettingsHeader.vue'
+import UpdateCard from '../components/UpdateCard.vue'
 import { locale, t } from '../i18n'
 import { localTime, resolution } from '../metricHistory'
 import { useMetrics } from '../metrics'
 import { useRecognition } from '../recognition'
 
 const backup = ref<Schemas['BackupStatus']>()
-const latest = ref<string | null>(null)
-const updates = ref(false)
 const { snapshot, error: metricsError } = useMetrics(() => true, () => ({ range: 600, plugin: 'linux' }))
 const history = computed(() => snapshot.value?.history)
 const address = ref<AddressStatus | null>(null)
@@ -30,10 +29,6 @@ let timer: ReturnType<typeof setInterval>
 onMounted(async () => {
   void refresh()
   timer = setInterval(refresh, 30000)
-  void api.GET('/update').then(({ data }) => {
-    updates.value = !!data
-    latest.value = data?.latest ?? null
-  })
   const [result, secure] = await Promise.all([api.GET('/backup'), api.GET('/address')])
   backup.value = result.data
   address.value = secure.data ?? null
@@ -85,10 +80,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
       <span class="name">{{ t('title.logs') }}</span>
       <span class="chev"><Icon name="next" /></span>
     </RouterLink>
-    <component :is="updates ? RouterLink : 'footer'" v-if="backup?.core_version" :to="updates ? { name: 'update' } : undefined" class="version">
-      Casona v{{ backup.core_version }}<template v-if="backup.core_revision"> · {{ backup.core_revision }}</template>
-      <span v-if="latest" class="pill hot"><Icon name="up" />{{ latest }}</span>
-    </component>
+    <UpdateCard v-if="backup" :version="backup.core_version" :last-export="backup.last_export?.at" />
   </main>
 </template>
 
@@ -97,7 +89,4 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 .summary .row { padding: 0; min-height: 44px; }
 .summary > small { display: block; margin-top: 10px; color: var(--muted); }
 .ico.bad { background: #fbecea; color: #a3251a; }
-.version { display: flex; justify-content: center; align-items: center; gap: 10px; min-height: 48px; margin-top: 16px; border-radius: 14px; color: var(--muted); font-size: 14px; font-weight: 500; }
-a.version:hover { background: var(--card); }
-.version .pill .i { width: 16px; height: 16px; }
 </style>
