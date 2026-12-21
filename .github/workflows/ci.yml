@@ -52,7 +52,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df
         with:
           tool: cargo-audit@0.23.0
       - run: cargo audit
