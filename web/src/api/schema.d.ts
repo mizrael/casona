@@ -1354,6 +1354,11 @@ export interface components {
         Installed: {
             digest: string;
             id: string;
+            /** Format: int64 */
+            installed_at?: number | null;
+            publisher?: string | null;
+            repository?: string | null;
+            source?: string | null;
         };
         InstallerState: {
             built_in?: string[] | null;
@@ -1525,9 +1530,12 @@ export interface components {
             ids: number[];
         };
         PluginInfo: {
+            author?: string | null;
             enabled: boolean;
             events: string[];
+            homepage?: string | null;
             id: string;
+            license?: string | null;
             oauth_portal?: string | null;
             online: boolean;
             setup: Record<string, unknown>;

@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs'
 import {
   PluginError,
+  about,
   Problem,
   errorName,
   watch,
@@ -28,8 +28,7 @@ import type {
 } from 'mysa-js-sdk'
 import { ChallengeError, classify, failure, reason, Session, signIn } from './auth.js'
 
-const VERSION = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string })
-  .version
+const ABOUT = about(new URL('../../package.json', import.meta.url))
 
 export const SUPPORTED = /^(BB-V1|BB-V2|INF-V1)(-|$)/i
 const IN_FLOOR = /^INF-/i
@@ -55,7 +54,7 @@ export const RATE_LIMITED = 'Mysa is rate-limiting requests; '
 export const LIVE_UNAVAILABLE = 'Live updates from Mysa are unavailable; retrying'
 
 export const MANIFEST: JsonObject = {
-  version: VERSION,
+  ...ABOUT,
   setup: {
     type: 'object',
     properties: {

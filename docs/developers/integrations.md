@@ -43,10 +43,41 @@ manifest = {
     "version": "0.1.0",
     "setup": {...},   # JSON Schema of the first wizard form
     "events": {...},  # event name -> JSON Schema of its data
+    "author": "Ada Rivers",                  # optional
+    "license": "MIT",                        # optional
+    "homepage": "https://example.com/acme",  # optional
 }
 ```
 
 The web app draws the form from the schema, keeping property order. Use `title` for labels.
+
+`author`, `license` and `homepage` appear on the integration's **Info** page:
+
+| Field | Rule |
+|---|---|
+| `author` | 1-64 visible characters |
+| `license` | SPDX expression, at most 64 characters (letters, digits, `.+()-` and spaces) |
+| `homepage` | `https://` URL, at most 256 bytes, with no user name, query or fragment |
+
+Casona ignores a field that breaks a rule, logs a warning and keeps the rest of the manifest. Versions longer than 32 characters are cut. These fields need a Casona release newer than 0.1.8: older ones refuse the whole manifest.
+
+To fill them from your package metadata, use `about`. Python reads the installed distribution (`Version`, `Author` or the name in `Author-email`, `License-Expression`, `Project-URL: Homepage`):
+
+```python
+from casona_plugin import about
+
+manifest = {**about("casona-acme"), "setup": {...}}
+```
+
+Node reads `version`, `author` (a string or `{name}`), `license` and `homepage` from `package.json`:
+
+```ts
+import { about } from 'casona-plugin'
+
+const manifest = { ...about(new URL('../../package.json', import.meta.url)), setup: {...} }
+```
+
+Both throw at startup when a field breaks a rule.
 
 ## Kinds
 

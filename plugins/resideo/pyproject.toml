@@ -6,9 +6,13 @@ build-backend = "hatchling.build"
 name = "casona-resideo"
 version = "0.2.0"
 license = "GPL-3.0-or-later"
+authors = [{name = "Casona"}]
 description = "Casona plugin for Resideo Connect thermostats over Resideo's cloud"
 requires-python = ">=3.15"
 dependencies = ["casona-plugin", "httpx>=0.29.0,<1"]
+
+[project.urls]
+Homepage = "https://github.com/mizrael/casona/tree/main/plugins/resideo"
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]

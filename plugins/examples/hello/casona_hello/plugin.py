@@ -4,6 +4,9 @@ from casona_plugin import Device, Done, Entity, Plugin, PluginError
 
 MANIFEST = {
     "version": "0.1.0",
+    "author": "Casona",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/mizrael/casona/tree/main/plugins/examples/hello",
     "setup": {
         "type": "object",
         "properties": {"name": {"type": "string", "title": "Name", "minLength": 1, "maxLength": 32}},

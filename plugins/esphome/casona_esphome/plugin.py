@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from functools import partial
-from importlib.metadata import version
 from typing import Any
 
 from aioesphomeapi import (
@@ -20,7 +19,7 @@ from aioesphomeapi import (
     ReconnectLogic,
     SwitchInfo,
 )
-from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError, Problem
+from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError, Problem, about
 
 from casona_esphome.mapping import entity_keys, to_device, to_entity, to_value
 
@@ -37,7 +36,7 @@ CANNOT_REACH = "Cannot reach the node"
 SIGN_IN_REFUSED = "Sign-in refused: set the node up again"
 
 MANIFEST = {
-    "version": version("casona-esphome"),
+    **about("casona-esphome"),
     "setup": {
         "type": "object",
         "properties": {

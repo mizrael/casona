@@ -31,6 +31,7 @@ export const router = createRouter({
     { path: '/integrations', name: 'integrations', component: () => import('./views/Integrations.vue'), meta: { title: 'title.integrations', admin: true } },
     { path: '/integrations/add', name: 'integration-add', component: () => import('./views/IntegrationAdd.vue'), meta: { title: 'title.addIntegration', admin: true } },
     { path: '/integrations/install/:flow', name: 'integration-install', component: () => import('./views/IntegrationInstall.vue'), meta: { title: 'title.addIntegration', admin: true } },
+    { path: '/integrations/:id/info', name: 'integration-info', component: () => import('./views/IntegrationInfo.vue'), meta: { title: 'title.integrationInfo', admin: true } },
     { path: '/integrations/:id/uninstall', name: 'integration-uninstall', component: () => import('./views/IntegrationUninstall.vue'), meta: { title: 'title.uninstall', admin: true } },
     { path: '/integrations/found', name: 'found', component: () => import('./views/Found.vue'), meta: { title: 'title.found', admin: true } },
     { path: '/integrations/:id', name: 'integration', component: () => import('./views/Integration.vue'), meta: { title: 'title.integration', admin: true } },

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use utoipa::ToSchema;
 
+use crate::about::{self, About};
 use crate::cameras::{Cameras, valid_stream};
 use crate::contract::{
     CommandRequest, DevicesMessage, EntryUpdateRequest, EventMessage, LogLevel, LogMessage, MAX_TEXT, Manifest, Reason,
@@ -79,6 +80,12 @@ pub struct PluginInfo {
     pub events: Vec<String>,
     pub oauth_portal: Option<String>,
     pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub homepage: Option<String>,
 }
 
 pub struct SetupInput {
@@ -366,6 +373,7 @@ impl Plugins {
 #[derive(Default)]
 struct Plugin {
     manifest: Option<Manifest>,
+    about: About,
     setup: Option<jsonschema::Validator>,
     events: HashMap<String, jsonschema::Validator>,
     online: bool,
@@ -598,14 +606,18 @@ impl Actor {
             .map(|id| {
                 let p = self.plugins.get(id);
                 let manifest = p.and_then(|p| p.manifest.as_ref());
+                let about = p.map(|p| p.about.clone()).unwrap_or_default();
                 PluginInfo {
                     id: id.clone(),
                     online: self.plugin_up(id),
-                    version: manifest.map(|m| m.version.clone()),
+                    version: about.version,
                     setup: manifest.map(|m| m.setup.clone()),
                     events: manifest.map(|m| m.events.keys().cloned().collect()).unwrap_or_default(),
                     oauth_portal: manifest.and_then(|m| m.oauth.as_ref()).map(|o| o.portal.clone()),
                     enabled: !self.disabled.contains(id),
+                    author: about.author,
+                    license: about.license,
+                    homepage: about.homepage,
                 }
             })
             .collect()
@@ -1058,6 +1070,7 @@ impl Actor {
         let entry = self.plugins.entry(plugin.to_owned()).or_default();
         if payload.is_empty() {
             entry.manifest = None;
+            entry.about = About::default();
             entry.setup = None;
             entry.events.clear();
             self.logs.set_version(plugin, None);
@@ -1080,9 +1093,23 @@ impl Actor {
                 Ok((m, setup, events))
             });
         match parsed {
-            Ok((m, setup, events)) => {
-                tracing::info!(plugin, version = %m.version, "plugin manifest");
-                self.logs.set_version(plugin, Some(&m.version));
+            Ok((mut m, setup, events)) => {
+                let (about, dropped) = about::about(&m);
+                (m.author, m.license, m.homepage) = (None, None, None);
+                tracing::info!(
+                    plugin,
+                    version = about.version.as_deref().unwrap_or("?"),
+                    "plugin manifest"
+                );
+                if !dropped.is_empty() {
+                    self.logs.write(Log::new(
+                        plugin,
+                        LogLevel::Warning,
+                        format!("Manifest fields ignored: {}", dropped.join(", ")),
+                    ));
+                }
+                self.logs.set_version(plugin, about.version.as_deref());
+                entry.about = about;
                 entry.manifest = Some(m);
                 entry.setup = Some(setup);
                 entry.events = events;
@@ -1136,11 +1163,7 @@ impl Actor {
         let has_entries = self.entries.values().any(|e| e.plugin == plugin);
         let log = match (was_online, status) {
             (false, "online") if has_entries => {
-                let version = self
-                    .plugins
-                    .get(plugin)
-                    .and_then(|p| p.manifest.as_ref())
-                    .map(|m| &m.version);
+                let version = self.plugins.get(plugin).and_then(|p| p.about.version.as_ref());
                 Some(Log::new(
                     plugin,
                     LogLevel::Info,
@@ -2172,6 +2195,34 @@ mod tests {
         assert!(!f.hub.read(|s| s.entities[&relay].available));
         f.send("hub/plugins/esp/status", json!("online")).await;
         assert_eq!(f.next().await.0.topic, "hub/plugins/esp/start");
+    }
+
+    #[tokio::test]
+    async fn manifest_about_fields_are_checked_and_listed() {
+        let f = fixture().await;
+        f.plugins.sender().send(Input::Connected).await.unwrap();
+        f.send(
+            "hub/plugins/esp/manifest",
+            json!({"version": " 2.0.0 ", "setup": {"type": "object"},
+                   "author": "Ada Rivers", "license": "MIT", "homepage": "http://example.com"}),
+        )
+        .await;
+        f.settle().await;
+        let info = f.plugins.list().await.remove(0);
+        assert_eq!(
+            (
+                info.version.as_deref(),
+                info.author.as_deref(),
+                info.license.as_deref(),
+                info.homepage
+            ),
+            (Some("2.0.0"), Some("Ada Rivers"), Some("MIT"), None)
+        );
+        let logs = f.logged(1).await;
+        assert_eq!(
+            (logs[0].0.as_str(), logs[0].2, logs[0].3.as_str()),
+            ("esp", LogLevel::Warning, "Manifest fields ignored: homepage")
+        );
     }
 
     #[tokio::test]

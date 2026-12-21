@@ -3,7 +3,7 @@ from collections import defaultdict
 from contextlib import suppress
 from typing import Any, ClassVar
 
-from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, polls
+from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, about, polls
 
 from casona_mcp import radio
 from casona_mcp.client import Client, address, probe
@@ -78,7 +78,7 @@ class Clock:
 
 
 class McpPlugin(Plugin):
-    manifest: ClassVar = {"version": "0.1.0", "setup": form("host", title="Clock IP", minLength=1, maxLength=15)}
+    manifest: ClassVar = {**about("casona-mcp"), "setup": form("host", title="Clock IP", minLength=1, maxLength=15)}
 
     def __init__(self):
         self.clocks: dict[str, Clock] = {}

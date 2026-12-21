@@ -16,7 +16,9 @@ A check waits 10 minutes for your answer, even if you close the browser. After t
 
 When the author publishes a new version at the same link, an **Update** button appears on the integration's page (checked at most once a day). Updates are scanned too.
 
-To remove it, open the integration and tap **Uninstall**. The confirmation shows how many connections and devices go with it, and the dashboards and automations that use them. Dashboards and automations stay; their widgets and steps for those devices stop working.
+To see who made it, its version, licence and homepage, open the integration and tap **ⓘ**. For integrations installed in the app, **Info** also shows the website and author you trusted, the image digest and the install date.
+
+To remove it, open the integration and tap **Uninstall**, here or on its **Info** page. The confirmation shows how many connections and devices go with it, and the dashboards and automations that use them. Dashboards and automations stay; their widgets and steps for those devices stop working.
 
 Built-in integrations (Tapo, Mysa, Resideo, ESPHome and Neon Clock) uninstall the same way. Their container stops and stays stopped through restarts and updates. To bring one back, tap **+** in **Integrations** and tap it at the top of the page.
 

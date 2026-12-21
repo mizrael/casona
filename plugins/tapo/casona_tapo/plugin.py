@@ -6,11 +6,10 @@ from collections import defaultdict
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from importlib.metadata import version
 from typing import Any
 
 from aiohttp import ClientError
-from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, polls
+from casona_plugin import Device, Done, Entity, Form, Hub, Plugin, PluginError, Problem, PublishError, about, polls
 from onvif import ONVIFCamera
 from onvif.exceptions import ONVIFAuthError, ONVIFError
 from onvif.util import is_auth_error
@@ -38,7 +37,7 @@ CANNOT_REACH = "Cannot reach the camera"
 _EVENT = {"type": "object", "properties": {}, "additionalProperties": False}
 
 MANIFEST = {
-    "version": version("casona-tapo"),
+    **about("casona-tapo"),
     "setup": {
         "type": "object",
         "x-tapo": "host",

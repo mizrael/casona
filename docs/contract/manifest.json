@@ -30,6 +30,29 @@
           "type": "null"
         }
       ]
+    },
+    "author": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "license": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "homepage": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 256
     }
   },
   "required": [

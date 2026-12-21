@@ -1,3 +1,4 @@
+pub mod about;
 pub mod address;
 pub mod api;
 pub mod app;

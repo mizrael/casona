@@ -3140,6 +3140,26 @@ async fn uninstall_removes_the_container_then_the_connections_and_forgets_the_pl
         body,
         json!({"installed": [{"id": "acme", "digest": digest}], "scanner": null, "updates": false, "built_in": null, "removed": []})
     );
+    sqlx::query(
+        "INSERT INTO installed_plugins (id, url, repository, author, publisher, trusted_by, trusted_at, digest) VALUES ('acme', 'https://acme.example/c.yml?token=x', 'ghcr.io/acme/p', 'acme.example', 'acme', 1, 7, ?)",
+    )
+    .bind(format!("sha256:{}", "b".repeat(64)))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, body, _) = call(&router, "GET", "/api/v1/plugins/installer", Some(&admin), None).await;
+    assert_eq!(body["installed"], json!([{"id": "acme", "digest": digest}]));
+    sqlx::query("UPDATE installed_plugins SET digest = ?")
+        .bind(&digest)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, body, _) = call(&router, "GET", "/api/v1/plugins/installer", Some(&admin), None).await;
+    assert_eq!(
+        body["installed"],
+        json!([{"id": "acme", "digest": digest, "source": "https://acme.example/c.yml",
+                "publisher": "acme", "repository": "ghcr.io/acme/p", "installed_at": 7}])
+    );
     let (_, body, _) = call(&router, "GET", "/api/v1/plugins/acme/usage", Some(&admin), None).await;
     assert_eq!(body["entries"], 1);
     let (status, _, _) = call(&router, "DELETE", "/api/v1/plugins/ghost", Some(&admin), None).await;
