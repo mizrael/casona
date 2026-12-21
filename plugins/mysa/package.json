@@ -2,6 +2,8 @@
   "name": "casona-mysa",
   "version": "0.2.0",
   "license": "GPL-3.0-or-later",
+  "author": "Casona",
+  "homepage": "https://github.com/mizrael/casona/tree/main/plugins/mysa",
   "private": true,
   "description": "Casona plugin for Mysa thermostats through the Mysa cloud",
   "type": "module",

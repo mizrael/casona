@@ -495,6 +495,15 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 @media (max-width: 899px) { .device-header .device-switch { width: 100%; justify-content: flex-end; } }
 .install-hero { display: grid; place-items: center; gap: 10px; padding: 8px 0 18px; }
 .install-hero .name { font-size: 22px; font-weight: 800; flex: none; }
+.info-hero { gap: 6px; }
+.info-card { display: grid; gap: 2px; margin-bottom: 16px; }
+.info-card .row { min-height: 56px; }
+.info-card .name { min-width: 0; overflow-wrap: anywhere; }
+.info-card .name.link { color: var(--accent-ink); }
+.info-card .name .src, .info-card small.src { font-size: 14px; }
+.info-card .chev .i { width: 20px; height: 20px; }
+.info-card h3 { margin: 4px 6px 6px; }
+.lic { font-family: ui-monospace, Menlo, monospace; font-size: 16px; }
 .add-url .i.xl { color: var(--accent); }
 .src { font-family: ui-monospace, Menlo, monospace; font-size: 15px; word-break: break-all; }
 .facts { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 6px 2px 64px; }

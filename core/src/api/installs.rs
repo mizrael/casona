@@ -364,7 +364,28 @@ fn view(checked: &Checked, kind: FlowKind, source: &url::Url) -> FlowView {
 #[utoipa::path(get, path = "/plugins/installer", tag = "plugins",
     responses((status = 200, body = InstallerState), (status = 503)))]
 async fn installer_state(_: Admin, State(state): State<AppState>) -> ApiResult<Json<InstallerState>> {
-    Ok(Json(enabled(&state)?.state().await.map_err(refused)?))
+    let mut current = enabled(&state)?.state().await.map_err(refused)?;
+    let rows: Vec<(String, String, String, String, i64, Option<String>)> =
+        sqlx::query_as("SELECT id, url, repository, publisher, trusted_at, digest FROM installed_plugins")
+            .fetch_all(&state.pool)
+            .await?;
+    let rows: HashMap<_, _> = rows.into_iter().map(|r| (r.0.clone(), r)).collect();
+    for item in &mut current.installed {
+        let Some((_, url, repository, publisher, at, digest)) = rows.get(&item.id) else {
+            continue;
+        };
+        if digest.as_deref() != Some(item.digest.as_str()) {
+            continue;
+        }
+        item.source = installer::check_url(url).ok().map(|mut u| {
+            u.set_query(None);
+            u.into()
+        });
+        item.publisher = Some(publisher.clone());
+        item.repository = Some(repository.clone());
+        item.installed_at = Some(*at);
+    }
+    Ok(Json(current))
 }
 
 #[utoipa::path(post, path = "/plugins/install", tag = "plugins", request_body = InstallRequest,
@@ -551,7 +572,15 @@ async fn commit(state: AppState, view: FlowView, file: Vec<u8>, receipt: String,
     let status = match installer.commit(update, &receipt, &file).await {
         Ok(_) => match saved(&state, &view, user).await {
             Ok(()) if update && !online_within(&state, &view.id, ONLINE_WAIT).await => {
-                let _ = installer.rollback(&view.id).await;
+                if installer.rollback(&view.id).await.is_ok()
+                    && let Err(e) = sqlx::query("UPDATE installed_plugins SET digest = ? WHERE id = ?")
+                        .bind(&view.current_digest)
+                        .bind(&view.id)
+                        .execute(&state.pool)
+                        .await
+                {
+                    tracing::error!(error = %e, "restoring install digest failed");
+                }
                 state.logs.write(Log::new(
                     CORE,
                     LogLevel::Error,
@@ -582,14 +611,15 @@ async fn commit(state: AppState, view: FlowView, file: Vec<u8>, receipt: String,
 
 async fn saved(state: &AppState, view: &FlowView, user: i64) -> anyhow::Result<()> {
     if view.kind == FlowKind::Update {
-        sqlx::query("UPDATE installed_plugins SET pending = NULL WHERE id = ?")
+        sqlx::query("UPDATE installed_plugins SET pending = NULL, digest = ? WHERE id = ?")
+            .bind(&view.digest)
             .bind(&view.id)
             .execute(&state.pool)
             .await?;
         return Ok(());
     }
     sqlx::query(
-        "INSERT OR REPLACE INTO installed_plugins (id, url, repository, author, publisher, trusted_by, trusted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO installed_plugins (id, url, repository, author, publisher, trusted_by, trusted_at, digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&view.id)
     .bind(&view.source)
@@ -598,6 +628,7 @@ async fn saved(state: &AppState, view: &FlowView, user: i64) -> anyhow::Result<(
     .bind(view.image.as_deref().map(installer::publisher))
     .bind(user)
     .bind(now_ms())
+    .bind(&view.digest)
     .execute(&state.pool)
     .await?;
     Ok(())
@@ -966,6 +997,38 @@ pub fn spawn_reconcile(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn saved_records_the_digest_on_install_and_update_and_keeps_the_install_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::open(&dir.path().join("t.db")).await.unwrap();
+        let state = AppState::new(
+            pool.clone(),
+            crate::state::Hub::spawn(vec![]),
+            crate::automations::Automations::load(pool.clone()).await.unwrap(),
+            crate::logs::Logs::spawn(pool.clone()),
+        );
+        let mut view = flow(FlowStatus::Done, Instant::now()).view;
+        view.source = Some("https://acme.example/c.yml".into());
+        view.author = Some("acme.example".into());
+        view.image = Some("ghcr.io/acme/p".into());
+        view.digest = Some("sha256:old".into());
+        saved(&state, &view, 1).await.unwrap();
+        let read = || async {
+            sqlx::query_as::<_, (Option<String>, i64)>(
+                "SELECT digest, trusted_at FROM installed_plugins WHERE id = 'demo'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let (digest, at) = read().await;
+        assert_eq!(digest.as_deref(), Some("sha256:old"));
+        view.kind = FlowKind::Update;
+        view.digest = Some("sha256:new".into());
+        saved(&state, &view, 1).await.unwrap();
+        assert_eq!(read().await, (Some("sha256:new".into()), at));
+    }
 
     fn flow(status: FlowStatus, expires: Instant) -> Flow {
         Flow {

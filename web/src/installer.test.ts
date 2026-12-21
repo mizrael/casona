@@ -1,9 +1,11 @@
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it } from 'vitest'
 import TrustRow from './components/TrustRow.vue'
 import { setLang, t } from './i18n'
-import { ageDays, installError, shortDigest, sourceHost, stages, type FlowView } from './installer'
+import { ageDays, builtIn, httpsParts, installed, installError, shortDigest, sourceHost, stages, type FlowView } from './installer'
+import IntegrationInfo from './views/IntegrationInfo.vue'
 
 describe('installer helpers', () => {
   it('shows only the host of the effective source', () => {
@@ -53,5 +55,71 @@ describe('stages', () => {
     expect(at({ status: 'preparing', stage: 'download', percent: 43 })).toEqual([['run', 43], ['wait', null], ['wait', null]])
     expect(at({ status: 'preparing', stage: 'scan', percent: null })).toEqual([['ok', null], ['run', null], ['wait', null]])
     expect(at({ status: 'installing' })).toEqual([['ok', null], ['ok', null], ['run', null]])
+  })
+})
+
+describe('https links', () => {
+  it('keeps only plain https URLs and splits host from path', () => {
+    expect(httpsParts('https://Bücher.example:8443/casona')).toEqual({ href: 'https://xn--bcher-kva.example:8443/casona', host: 'xn--bcher-kva.example:8443', path: '/casona' })
+    expect(httpsParts('https://example.com')).toEqual({ href: 'https://example.com/', host: 'example.com', path: '' })
+    for (const bad of ['http://example.com', 'javascript:alert(1)', 'https://u:p@example.com', 'https://example.com/?t=1', 'https://example.com/#x', 'nope', null]) {
+      expect(httpsParts(bad)).toBeNull()
+    }
+  })
+})
+
+describe('integration info', () => {
+  afterEach(() => {
+    installed.value = null
+    builtIn.value = new Set()
+    setLang('en')
+  })
+
+  async function info() {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/integrations/:id/info', name: 'integration-info', component: IntegrationInfo },
+        { path: '/integrations/:id', name: 'integration', component: IntegrationInfo },
+        { path: '/integrations/:id/uninstall', name: 'integration-uninstall', component: IntegrationInfo },
+      ],
+    })
+    await router.push('/integrations/acme/info')
+    return renderToString(createSSRApp(IntegrationInfo).use(router))
+  }
+
+  const digest = `sha256:${'ab'.repeat(32)}`
+
+  it('shows the verified install record with Uninstall', async () => {
+    installed.value = new Map([['acme', { id: 'acme', digest, source: 'https://acme.example/casona/compose.yml', publisher: 'acme', repository: 'ghcr.io/acme/casona', installed_at: Date.UTC(2026, 11, 14) }]])
+    const html = await info()
+    expect(html).toContain('Installed from')
+    expect(html).toMatch(/acme\.example<small class="src">\/casona\/compose\.yml/)
+    expect(html).toContain('ghcr.io/acme/casona')
+    expect(html).toContain('sha256:abababababab<')
+    expect(html).toContain('Dec 14, 2026')
+    expect(html).toContain('Uninstall')
+    expect(html).not.toContain('href="https://acme.example')
+    setLang('it')
+    expect(await info()).toContain('Installata da')
+  })
+
+  it('shows only the digest when the install record does not match', async () => {
+    installed.value = new Map([['acme', { id: 'acme', digest }]])
+    const html = await info()
+    expect(html).toContain('sha256:abababababab<')
+    expect(html).not.toContain('acme.example')
+    expect(html).not.toContain('aria-label="Publisher"')
+  })
+
+  it('offers Uninstall for built-ins and nothing for an unknown integration', async () => {
+    installed.value = new Map()
+    let html = await info()
+    expect(html).not.toContain('info-card')
+    expect(html).not.toContain('Uninstall')
+    builtIn.value = new Set(['acme'])
+    html = await info()
+    expect(html).not.toContain('info-card')
+    expect(html).toContain('Uninstall')
   })
 })

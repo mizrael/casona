@@ -112,6 +112,14 @@ pub struct Committed {
 pub struct Installed {
     pub id: String,
     pub digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -501,6 +509,13 @@ impl Installer {
             .installed
             .into_iter()
             .filter(|i| valid_id(&i.id) && valid_digest(&i.digest))
+            .map(|i| Installed {
+                source: None,
+                publisher: None,
+                repository: None,
+                installed_at: None,
+                ..i
+            })
             .collect();
         Ok(InstallerState {
             installed,

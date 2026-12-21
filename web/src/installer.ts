@@ -5,6 +5,7 @@ import { t, type Key } from './i18n'
 export type Scan = Schemas['Scan']
 export type FlowView = Schemas['FlowView']
 export type Severity = Schemas['Severity']
+export type Installed = Schemas['Installed']
 
 const ERRORS: Record<string, Key> = {
   invalid_url: 'install.badUrl',
@@ -54,13 +55,25 @@ export function ageDays(built: string | null | undefined, now = Date.now()): num
   return Number.isNaN(at) ? null : Math.max(0, Math.floor((now - at) / 86_400_000))
 }
 
-export const installed = ref<Set<string> | null>(null)
+export function httpsParts(value: string | null | undefined): { href: string; host: string; path: string } | null {
+  if (!value) return null
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null
+  return { href: url.href, host: url.host, path: url.pathname === '/' ? '' : url.pathname }
+}
+
+export const installed = ref<Map<string, Installed> | null>(null)
 export const builtIn = ref<Set<string>>(new Set())
 export const removed = ref<string[]>([])
 
 export async function loadInstaller(): Promise<void> {
   const { data } = await api.GET('/plugins/installer')
-  installed.value = data ? new Set(data.installed.map((i) => i.id)) : null
+  installed.value = data ? new Map(data.installed.map((i) => [i.id, i])) : null
   builtIn.value = new Set(data?.built_in ?? [])
   removed.value = data?.removed ?? []
 }

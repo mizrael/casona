@@ -6,11 +6,10 @@ import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from importlib.metadata import version
 from typing import Any, TypeVar
 
 import httpx
-from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError, Problem, polls
+from casona_plugin import Device, Done, Form, Hub, Plugin, PluginError, Problem, about, polls
 
 from casona_resideo.client import API, LOGIN, AuthError, Client, ResideoError, SignInError, Tokens, Unreachable
 from casona_resideo.mapping import (
@@ -47,7 +46,7 @@ NO_LIST = "Resideo could not list this account's devices"
 SET_UP_AGAIN = "Sign-in refused: set the connection up again"
 
 MANIFEST = {
-    "version": version("casona-resideo"),
+    **about("casona-resideo"),
     "setup": {
         "type": "object",
         "properties": {"method": {"type": "string", "enum": list(METHODS), "title": "Sign-in method"}},

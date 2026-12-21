@@ -3921,6 +3921,31 @@
           },
           "id": {
             "type": "string"
+          },
+          "installed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "publisher": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -4636,6 +4661,12 @@
           "enabled"
         ],
         "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -4645,8 +4676,20 @@
               "type": "string"
             }
           },
+          "homepage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
+          },
+          "license": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "oauth_portal": {
             "type": [

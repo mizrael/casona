@@ -57,14 +57,17 @@ function icon(entry: string) {
 
 <template>
   <main class="app">
-    <header class="top">
+    <header class="top device-header">
       <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1>
         <span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>{{ pluginTitle(id) }}
         <StatusDot v-if="plugin?.enabled" :health="pluginHealth(plugin)" />
       </h1>
-      <RouterLink v-if="update" class="pill upd" :to="{ name: 'integration-install', params: { flow: update } }"><Icon name="download" />{{ t('install.update') }}</RouterLink>
-      <Toggle v-if="plugin" :on="plugin.enabled" :label="pluginTitle(id)" :disabled="busy" @toggle="toggle" />
+      <div class="device-switch">
+        <RouterLink v-if="update" class="pill upd" :to="{ name: 'integration-install', params: { flow: update } }"><Icon name="download" />{{ t('install.update') }}</RouterLink>
+        <RouterLink class="icon-btn" :to="{ name: 'integration-info', params: { id } }" :aria-label="t('info.info')"><Icon name="info" /></RouterLink>
+        <Toggle v-if="plugin" :on="plugin.enabled" :label="pluginTitle(id)" :disabled="busy" @toggle="toggle" />
+      </div>
     </header>
     <div class="device">
       <div>
