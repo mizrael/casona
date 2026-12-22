@@ -3,6 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/mizrael/casona)](https://github.com/mizrael/casona/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](docs/licensing.md)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mizrael/casona/badge)](https://scorecard.dev/viewer/?uri=github.com/mizrael/casona)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18489/badge)](https://www.bestpractices.dev/projects/18489)
 
 # Your home, your data, your control.
 
