@@ -22,7 +22,7 @@ pub struct DuckDns {
 impl DuckDns {
     pub fn new() -> anyhow::Result<Self> {
         let https = HttpsConnectorBuilder::new()
-            .try_with_platform_verifier()?
+            .with_provider_and_platform_verifier(crate::tls::provider())?
             .https_only()
             .enable_http1()
             .build();
@@ -120,7 +120,7 @@ mod tests {
             }
         });
         let https = HttpsConnectorBuilder::new()
-            .try_with_platform_verifier()
+            .with_provider_and_platform_verifier(crate::tls::provider())
             .unwrap()
             .https_or_http()
             .enable_http1()
@@ -164,7 +164,7 @@ mod tests {
         let base: &'static str = format!("http://{}/update", listener.local_addr().unwrap()).leak();
         drop(listener);
         let https = HttpsConnectorBuilder::new()
-            .try_with_platform_verifier()
+            .with_provider_and_platform_verifier(crate::tls::provider())
             .unwrap()
             .https_or_http()
             .enable_http1()
