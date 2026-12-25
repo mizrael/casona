@@ -38,6 +38,7 @@
 | typescript (`plugins/`) | 6.0 | 7.0 | typescript-eslint 8.75 peer `<6.1.0`; TS 7 has no JS API, so vue-tsc fails (`ERR_PACKAGE_PATH_NOT_EXPORTED`) | typescript-eslint, openapi-typescript and vue-tsc support TS 7 |
 | amazon-cognito-identity-js | 6.3.20 | 10.0 | mysa-js-sdk 3.5.0 pins it exactly | mysa-js-sdk moves to a newer version; bump both together |
 | uuid (override) | 11.1.1 | 14.0 | aws-iot-device-sdk-v2 `require`s it; 12+ is ESM-only | aws-iot-device-sdk-v2 depends on a fixed uuid; then drop the override |
+| zeep (tapo) | 4.3.3 | 5.0.0 | onvif-zeep-async 4.3.0 requires `<5.0.0`. CVE-2026-150361 is ignored in `ci.yml` and the Grype allowlist: it affects WS-Security signature verification, which tapo never uses and which needs `xmlsec`, not in the lock | onvif-zeep-async allows zeep 5 (its PR 315); then re-lock and drop both ignores |
 | node, @types/node | 26 | 26 (27 is alpha) | 27 is Current until LTS on 2027-10-20; distroless ships LTS lines only; Dependabot ignores 27.x | 27 reaches LTS and `distroless/nodejs27` exists; then drop both 27.x ignores |
 
 ## Known gaps
