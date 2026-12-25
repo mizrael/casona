@@ -311,7 +311,7 @@ impl Reading {
                 let mut fields = s.split_whitespace();
                 let quota = fields.next()?.parse::<u64>().ok()?;
                 let period = fields.next()?.parse::<u64>().ok()?;
-                (period > 0).then(|| quota as f64 / period as f64)
+                (period > 0).then_some(quota as f64 / period as f64)
             });
             data.core.memory_bytes = read("memory.current").and_then(|v| v.trim().parse().ok());
             data.core.memory_limit = memory_max.and_then(|v| v.trim().parse().ok());
@@ -351,7 +351,7 @@ impl Window {
             .and_then(|((total, idle), (old_total, old_idle))| {
                 let ticks = total.checked_sub(old_total)?;
                 let busy = ticks.checked_sub(idle.checked_sub(old_idle)?)?;
-                (ticks > 0).then(|| 100.0 * busy as f64 / ticks as f64)
+                (ticks > 0).then_some(100.0 * busy as f64 / ticks as f64)
             });
         for service in self.services.values_mut() {
             service.last_dropped = Some(std::mem::take(&mut service.dropped));
