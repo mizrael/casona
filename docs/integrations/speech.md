@@ -64,21 +64,21 @@ Best for a server you control: Casona trusts only your own certificate authority
    `origin` uses a name, not an IP; `ip` is the speech machine's private IPv4; `ca_pem` holds only the CA certificate.
 4. In the install folder, run `./init.sh`, then `docker compose up -d core`.
 
-![Recognition with a paired link: online, Test speech transcript and language choice](../images/speech-paired.webp)
+![Voice with a paired link: online, Test speech and the language choice](../images/speech-paired.webp)
 
-**Settings > System > Recognition** then shows **Online**; only the language is editable there. If the link is later removed or invalid, speech goes offline. Backups never include the link.
+**Settings > System > Voice** then shows **Online**; only the language is editable there. If the link is later removed or invalid, speech goes offline. Backups never include the link.
 
 ### Manual
 
 For a proxy with a certificate from a public CA, such as Let's Encrypt with a DNS challenge.
 
-1. Open **Settings > System > Recognition**.
-2. Enter **Speech server · HTTPS origin**, for example `https://speech.example.com:8443` (no path), and **LAN IP**, for example `192.168.1.30`. Tap **Next**.
+1. Open **Settings > System > Voice**.
+2. Enter **Speech server address (HTTPS)**, for example `https://speech.example.com:8443` (no path), and **LAN IP**, for example `192.168.1.30`. Tap **Next**.
 3. Pick the language and tap **Save**.
 
-![Recognition, manual step 1: HTTPS origin and LAN IP](../images/speech-manual.webp)
+![Voice, manual step 1: HTTPS origin and LAN IP](../images/speech-manual.webp)
 
-After restoring a backup, Recognition shows **Restored · Save to approve**: Casona doesn't contact the server until an admin saves again.
+After restoring a backup, Voice shows **Restored from a backup. Save to approve it.**: Casona doesn't contact the server until an admin saves again.
 
 ## Language
 
@@ -86,4 +86,4 @@ After restoring a backup, Recognition shows **Restored · Save to approve**: Cas
 
 ## Test speech
 
-On the Recognition page, hold **Hold to test**, speak, then release. Casona shows the transcript and language and runs nothing. A table shows speech, routing and validation timings.
+On the Voice page, hold **Hold to test**, speak, then release. Casona shows the transcript and language and runs nothing. A table shows typical and slow times for speech, routing and validation.
