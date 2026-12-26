@@ -4,7 +4,7 @@ import { deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from './
 import { deviceRows, deviceTree } from './deviceTree'
 import { deviceEntities } from './kinds'
 import { applyMessage, emptyState } from './live'
-import { LOOSE, candidates, defaultHome, deviceSummary, moved, resolve, widgetCamera } from './widgets'
+import { LOOSE, candidates, defaultHome, deviceSummary, homeLayout, moved, resolve, widgetCamera } from './widgets'
 
 const room = (id: number, name: string): Room => ({ id, name, icon: 'other', position: id })
 const device = (id: string, room: number | null): Device => ({ id, plugin: 'p', entry: 'e', key: id, name: id.toUpperCase(), room, available: true, enabled: true, always_on: false })
@@ -70,6 +70,13 @@ describe('camera live view', () => {
     expect(devicePatch(original, draft)).toEqual({})
     draft.always_on = true
     expect(devicePatch(original, draft)).toEqual({ always_on: true })
+  })
+
+  it('sends enabled only when Use this device changes', () => {
+    const original = device('c', 1)
+    const draft = deviceDraft(original)
+    draft.enabled = !original.enabled
+    expect(devicePatch(original, draft)).toEqual({ enabled: !original.enabled })
   })
 
   it('plays always-on cameras by themselves and on-demand ones on tap', () => {
@@ -155,7 +162,7 @@ describe('widgets', () => {
 
   it('puts the device control first and summarizes rows', () => {
     expect(deviceEntities('b', entities.values()).map((e) => e.key)).toEqual(['heat', 'win'])
-    expect(deviceSummary('b', entities.values())).toMatchObject({ main: '21.5°', small: '→ 22°' })
+    expect(deviceSummary('b', entities.values())).toMatchObject({ main: '21.5°', small: 'to 22°' })
     expect(deviceSummary('a', entities.values())).toMatchObject({ main: '20.5°', small: '48%' })
   })
 
@@ -171,5 +178,41 @@ describe('reordering', () => {
     expect(moved(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd'])
     expect(moved(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c'])
     expect(moved(['a', 'b'], 1, 0)).toEqual(['b', 'a'])
+  })
+})
+
+describe('home layout', () => {
+  it('makes the first thermostat the hero and groups the rest by room', () => {
+    const layout = homeLayout(defaultHome(rooms, devices.values()), world)
+    expect(layout.hero?.entity.id).toBe('b.heat')
+    expect(layout.sections.map((s) => [s.title, s.rows.map((r) => r.device.id)])).toEqual([
+      ['Kitchen', ['a']],
+      ['No room', ['c']],
+    ])
+  })
+
+  it('puts entity widgets in their room and keeps charts and metrics as cards', () => {
+    const layout = homeLayout(
+      [
+        { id: 1, type: 'value', entities: ['a.h'] },
+        { id: 2, type: 'group', room: 1 },
+        { id: 3, type: 'chart', entities: ['a.t'] },
+        { id: 4, type: 'value', metric: { plugin: 'linux', key: 'cpu_cores' } },
+        { id: 5, type: 'control', entities: ['b.heat'] },
+      ],
+      world,
+    )
+    expect(layout.hero?.device.id).toBe('b')
+    expect(layout.sections).toHaveLength(1)
+    expect(layout.sections[0].rows.map((r) => [r.device.id, r.entity?.id, r.title])).toEqual([['a', 'a.h', 'h']])
+    expect(layout.cards.map((w) => w.id)).toEqual([3, 4])
+  })
+
+  it('never promotes a value widget and keeps cameras from room groups', () => {
+    const value = homeLayout([{ id: 1, type: 'value', entities: ['b.heat'] }], world)
+    expect(value.hero).toBeUndefined()
+    expect(value.sections[0].rows.map((r) => r.entity?.id)).toEqual(['b.heat'])
+    const loose = homeLayout([{ id: LOOSE, type: 'group' }], { ...world, rooms: [] })
+    expect(loose.sections[0].cameras.map((c) => c.entity)).toEqual(['c.cam'])
   })
 })

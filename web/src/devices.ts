@@ -16,7 +16,7 @@ export const DEVICE_ICONS: Record<Schemas['DeviceIcon'], Key> = {
 
 const KIND_LABELS: Record<Kind, Key> = {
   sensor: 'device.sensor',
-  binary: 'device.binary',
+  binary: 'device.sensor',
   switch: 'automation.switch',
   dimmer: 'device.dimmer',
   thermostat: 'thermostat.title',
@@ -76,6 +76,7 @@ export function deviceDraft(device: Device) {
     display_type: device.display_type ?? null,
     icon: device.icon ?? null,
     always_on: device.always_on,
+    enabled: device.enabled,
   }
 }
 
@@ -87,5 +88,6 @@ export function devicePatch(initial: Device, draft: ReturnType<typeof deviceDraf
     ...(draft.display_type !== (initial.display_type ?? null) ? { display_type: draft.display_type } : {}),
     ...(draft.icon !== (initial.icon ?? null) ? { icon: draft.icon } : {}),
     ...(draft.always_on !== initial.always_on ? { always_on: draft.always_on } : {}),
+    ...(draft.enabled !== initial.enabled ? { enabled: draft.enabled } : {}),
   }
 }

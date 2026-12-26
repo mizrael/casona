@@ -4,12 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type Widget } from '../api/client'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import DashboardChips from '../components/DashboardChips.vue'
+import HomeRooms from '../components/HomeRooms.vue'
 import Icon from '../components/Icon.vue'
 import Voice from '../components/Voice.vue'
 import WidgetView from '../components/WidgetView.vue'
 import { commandError } from '../commands'
 import { t } from '../i18n'
-import { homeId, layout, loadLayout } from '../layout'
+import { homeId, layout, loadLayout, others } from '../layout'
 import { live } from '../live'
 import { useMetrics } from '../metrics'
 import { isAdmin, logout } from '../session'
@@ -142,35 +143,35 @@ async function signOut() {
 
 <template>
   <main :class="['app', { editing }]">
-    <header class="top">
-      <h1>{{ dashboard?.name ?? t('title.home') }}</h1>
-      <template v-if="isAdmin() && dashboard">
-        <button v-if="editing" class="btn" type="button" @click="setEditing(false)"><Icon name="check" />{{ t('common.done') }}</button>
-        <button v-else class="icon-btn" type="button" :aria-label="t('dashboard.edit')" @click="setEditing(true)"><Icon name="edit" /></button>
-      </template>
-      <template v-else-if="!isAdmin()">
-        <RouterLink class="icon-btn" :to="{ name: 'profile' }" :aria-label="t('title.profile')"><Icon name="user" /></RouterLink>
-        <button class="icon-btn" type="button" :aria-label="t('common.signOut')" @click="signOut"><Icon name="logout" /></button>
+    <header class="top dash-head">
+      <h1 :class="{ 'desk-title': !editing && others().length }">{{ dashboard?.name ?? t('title.home') }}</h1>
+      <DashboardChips v-if="!editing && others().length" :current="atHome ? null : id" />
+      <button v-if="editing" class="btn" type="button" @click="setEditing(false)">{{ t('common.done') }}</button>
+      <template v-else>
+        <template v-if="!isAdmin()">
+          <RouterLink class="icon-btn" :to="{ name: 'profile' }" :aria-label="t('title.profile')"><Icon name="user" /></RouterLink>
+          <button class="icon-btn" type="button" :aria-label="t('common.signOut')" @click="signOut"><Icon name="logout" /></button>
+        </template>
+        <Voice />
       </template>
     </header>
-    <DashboardChips v-if="!editing" :current="atHome ? null : id" />
     <p class="error" role="alert">{{ error || commandError || metricsError }}</p>
     <div v-if="!live.ready || !layout.loaded" class="empty" role="status" :aria-label="t('common.loading')"><Icon name="wifi" /></div>
     <div v-else-if="!dashboard && !atHome" class="empty" role="img" :aria-label="t('common.notFound')"><Icon name="x" /></div>
-    <div v-else class="widgets">
+    <div v-else-if="editing" class="widgets">
       <WidgetView
         v-for="(w, i) in widgets"
         :key="w.id"
         :class="{ dragging: dragging === i }"
         :widget="w"
         :metrics="w.metric ? snapshot : undefined"
-        :data-index="editing ? i : undefined"
+        :data-index="i"
         @pointerdown="grab($event, i)"
         @pointermove="drag"
         @pointerup="drop"
         @pointercancel="release"
       >
-        <div v-if="editing" class="tools">
+        <div class="tools">
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveUp')" :disabled="i === 0" @click="move(i, -1)"><Icon name="up" /></button>
           <button class="icon-btn" type="button" :aria-label="t('dashboard.moveDown')" :disabled="i === widgets.length - 1" @click="move(i, 1)"><Icon name="down" /></button>
           <ConfirmButton class="remove" :label="t('dashboard.removeWidget')" :title="widgetName(w) ? t('confirm.remove', { name: widgetName(w) }) : t('confirm.removeWidget')" :confirm="t('common.remove')" @confirm="remove(w)">
@@ -179,21 +180,20 @@ async function signOut() {
         </div>
       </WidgetView>
       <RouterLink
-        v-if="editing && widgets.length < MAX_WIDGETS"
+        v-if="widgets.length < MAX_WIDGETS"
         class="addtile"
         :to="{ name: 'widget-new', params: { id: dashboard?.id ?? '' } }"
         :aria-label="t('title.addWidget')"
       >
         <Icon name="plus" size="xl" />
       </RouterLink>
-      <div v-else-if="!editing && widgets.length === 0" class="empty" role="img" :aria-label="t('common.empty')"><Icon name="layout" /></div>
     </div>
-    <Voice v-if="!editing" />
+    <template v-else>
+      <HomeRooms v-if="widgets.length" :widgets="widgets" :metrics="snapshot" />
+      <p v-else class="muted-line">{{ t('home.empty') }}</p>
+      <div v-if="isAdmin() && dashboard" class="home-end">
+        <button class="btn text" type="button" @click="setEditing(true)"><Icon name="edit" />{{ t('dashboard.edit') }}</button>
+      </div>
+    </template>
   </main>
 </template>
-
-<style scoped>
-.app:not(.editing) { padding-bottom: 184px; }
-.app.solo { padding-bottom: 120px; }
-@media (min-width: 900px) { .app:not(.editing) { padding-bottom: 128px; } }
-</style>

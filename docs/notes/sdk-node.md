@@ -9,4 +9,4 @@ TypeScript implementation of the plugin contract (`plugins/sdk-node`, package `c
 - Hub warnings carry error class names only, never request data.
 - Image: built on `node:26.15.1-trixie-slim`, run on `gcr.io/distroless/nodejs26-debian13:nonroot` (both by digest, same Node line as CI and `@types/node`). Dev dependencies, sources, tests and other platforms' aws-crt binaries are removed.
 - CI runs `npm audit --omit=dev --audit-level=high`. uuid is overridden to a fixed version (see [dependencies](dependencies.md)).
-- `about(packageJson)` reads version, author, license and homepage once at startup and throws on what core would drop, mirroring sdk-python's `about(dist)`.
+- `about(packageJson, logo?)` reads version, author, license and homepage, and embeds an optional PNG as `logo`, once at startup and throws on what core would drop, mirroring sdk-python's `about(dist)`.

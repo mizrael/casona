@@ -1827,6 +1827,41 @@
         }
       }
     },
+    "/plugins/{id}/logo": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "operationId": "plugin_logo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
     "/plugins/{id}/reinstall": {
       "post": {
         "tags": [
@@ -4658,7 +4693,8 @@
           "online",
           "setup",
           "events",
-          "enabled"
+          "enabled",
+          "logo"
         ],
         "properties": {
           "author": {
@@ -4690,6 +4726,9 @@
               "string",
               "null"
             ]
+          },
+          "logo": {
+            "type": "boolean"
           },
           "oauth_portal": {
             "type": [

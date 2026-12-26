@@ -116,9 +116,10 @@ export function formatState(e: Entity): string {
 
 export const PRIMARY: Kind[] = ['camera', 'thermostat', 'dimmer', 'switch', 'button', 'media_player']
 
+const ORDER: Kind[] = ['camera', 'thermostat', 'dimmer', 'switch', 'media_player', 'sensor', 'binary', 'button']
+
 function rank(e: Entity): number {
-  const i = PRIMARY.indexOf(e.kind)
-  return i < 0 ? PRIMARY.length : i
+  return ORDER.indexOf(e.kind)
 }
 
 export function compareEntities(a: Entity, b: Entity): number {

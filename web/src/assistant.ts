@@ -19,7 +19,7 @@ export function describeAction(action: Schemas['VoiceAction'], lang?: Lang | nul
     switch (action.command) {
       case 'turn_on': return label('common.on')
       case 'turn_off': return label('common.off')
-      case 'play': return [label('radio.play'), data.source].filter(Boolean).join(' · ')
+      case 'play': return [label('radio.play'), data.source].filter(Boolean).join(' ')
       case 'stop': return label('radio.stop')
       case 'press': return label('voice.press')
       case 'set_volume': return `${label('radio.volume')} ${data.volume}%`
@@ -31,7 +31,7 @@ export function describeAction(action: Schemas['VoiceAction'], lang?: Lang | nul
   return {
     icon: entity ? entityIcon(entity) : 'dots' as const,
     name: device?.name ?? entity?.name ?? action.entity,
-    detail: [entity?.name !== device?.name && entity?.name, room?.name].filter(Boolean).join(' · '),
+    detail: [entity?.name !== device?.name && entity?.name, room?.name].filter(Boolean).join(', '),
     command: command(),
   }
 }

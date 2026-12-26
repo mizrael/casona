@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type PluginInfo } from '../api/client'
 import Icon from '../components/Icon.vue'
+import IntegrationHeader from '../components/IntegrationHeader.vue'
+import Toggle from '../components/Toggle.vue'
 import { locale, t } from '../i18n'
 import { builtIn, httpsParts, installed, loadInstaller, shortDigest } from '../installer'
 import { pluginTitle } from '../integrations'
@@ -10,14 +12,26 @@ import { usePageTitle } from '../title'
 
 const route = useRoute()
 const id = computed(() => String(route.params.id))
-usePageTitle(() => `${pluginTitle(id.value)} · ${t('info.info')}`)
+usePageTitle(() => `${pluginTitle(id.value)}, ${t('info.info')}`)
 const plugin = ref<PluginInfo | null>(null)
 const showDigest = ref(false)
 
-onMounted(async () => {
-  const [{ data }] = await Promise.all([api.GET('/plugins'), loadInstaller()])
+const busy = ref(false)
+
+async function load() {
+  const { data } = await api.GET('/plugins')
   plugin.value = data?.find((p) => p.id === id.value) ?? null
-})
+}
+
+onMounted(() => Promise.all([load(), loadInstaller()]))
+
+async function toggle() {
+  if (!plugin.value) return
+  busy.value = true
+  await api.PATCH('/plugins/{id}', { params: { path: { id: id.value } }, body: { enabled: !plugin.value.enabled } })
+  await load()
+  busy.value = false
+}
 
 const install = computed(() => installed.value?.get(id.value) ?? null)
 const homepage = computed(() => httpsParts(plugin.value?.homepage))
@@ -32,16 +46,17 @@ const about = computed(() => !!(plugin.value?.author || plugin.value?.license ||
 </script>
 
 <template>
-  <main class="app narrow">
-    <header class="top">
-      <RouterLink class="icon-btn" :to="{ name: 'integration', params: { id } }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
-      <h1>{{ t('info.info') }}</h1>
-    </header>
-    <div class="install-hero info-hero">
-      <span :class="['mono', 'lg', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>
-      <span class="name">{{ pluginTitle(id) }}</span>
-      <bdi v-if="plugin?.version" class="ver" dir="auto">{{ plugin.version }}</bdi>
-    </div>
+  <main class="app">
+    <IntegrationHeader :id="id" tab="about" :logo="plugin?.logo" />
+    <section v-if="plugin" class="card list">
+      <div class="row">
+        <span class="name">{{ t('info.use', { name: pluginTitle(id) }) }}</span>
+        <Toggle :on="plugin.enabled" :label="t('info.use', { name: pluginTitle(id) })" :disabled="busy" @toggle="toggle" />
+      </div>
+      <div v-if="plugin.version" class="row">
+        <span class="name">{{ t('info.version') }}<small><bdi dir="auto">{{ plugin.version }}</bdi></small></span>
+      </div>
+    </section>
     <section v-if="about" class="card info-card">
       <div v-if="plugin?.author" class="row" :aria-label="t('info.author')">
         <span class="ico"><Icon name="user" /></span><span class="name"><bdi dir="auto">{{ plugin.author }}</bdi></span>

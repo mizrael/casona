@@ -2,12 +2,12 @@
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, errorText, type StoredAutomation } from '../api/client'
-import { fromBody, nameFromId, type Draft } from '../automation'
+import { fromBody, nameFromId, sentence } from '../automation'
 import ConfirmButton from '../components/ConfirmButton.vue'
 import Icon from '../components/Icon.vue'
 import Toggle from '../components/Toggle.vue'
 import { t } from '../i18n'
-import type { IconName } from '../icons'
+import { live } from '../live'
 
 const list = ref<StoredAutomation[]>([])
 const loaded = ref(false)
@@ -21,12 +21,13 @@ async function load() {
 
 onMounted(load)
 
-function flow(draft: Draft | null): IconName[] {
-  if (!draft) return []
-  const when: Record<Draft['when']['kind'], IconName> = { threshold: 'thermo', onoff: 'power', event: 'bell', time: 'clock' }
-  const onlyIf: Record<Draft['onlyIf']['kind'], IconName | null> = { always: null, between: 'moon', onoff: 'power' }
-  const act: Record<Draft['act']['kind'], IconName> = { switch: 'bulb', mode: 'flame', press: 'hand' }
-  return [when[draft.when.kind], onlyIf[draft.onlyIf.kind], act[draft.act.kind]].filter((i): i is IconName => i !== null)
+function entityName(id: string): string {
+  const entity = live.entities.get(id)
+  const device = entity && live.devices.get(entity.device)
+  if (!entity) return id
+  if (!device || device.name === entity.name) return entity.name
+  const siblings = [...live.entities.values()].filter((e) => e.device === device.id).length
+  return siblings > 1 ? `${device.name} ${entity.name.toLowerCase()}` : device.name
 }
 
 async function toggle(a: StoredAutomation) {
@@ -53,26 +54,22 @@ async function remove(id: string) {
 
 <template>
   <main class="app">
-    <header class="top"><h1>{{ t('nav.automations') }}</h1></header>
+    <header class="top">
+      <h1>{{ t('nav.automations') }}</h1>
+      <RouterLink class="btn" :to="{ name: 'automation-new' }"><Icon name="plus" />{{ t('title.newAutomation') }}</RouterLink>
+    </header>
     <p class="error" role="alert">{{ error }}</p>
-    <div v-if="loaded && list.length === 0" class="empty" role="img" :aria-label="t('automation.empty')"><Icon name="zap" /></div>
-    <div class="grid">
-      <div v-for="a in list" :key="a.id" class="card row">
+    <div v-if="loaded && list.length === 0" class="empty state">
+      <strong>{{ t('automation.empty') }}</strong>
+    </div>
+    <section v-else-if="list.length" class="card list">
+      <div v-for="a in list" :key="a.id" :class="['row', { off: a.enabled === false }]">
         <component :is="fromBody(a.id, a) ? RouterLink : 'span'" :to="{ name: 'automation', params: { id: a.id } }" class="link">
-          <span class="name">
-            {{ nameFromId(a.id) }}
-            <span class="flow" aria-hidden="true">
-              <template v-for="(i, n) in flow(fromBody(a.id, a))" :key="n">
-                <Icon v-if="n > 0" name="arrow" />
-                <span class="ico"><Icon :name="i" /></span>
-              </template>
-            </span>
-          </span>
+          <span class="name">{{ nameFromId(a.id) }}<small>{{ sentence(a, entityName) }}</small></span>
         </component>
         <ConfirmButton v-if="!fromBody(a.id, a)" :label="t('common.deleteName', { name: nameFromId(a.id) })" :title="t('confirm.delete', { name: nameFromId(a.id) })" :confirm="t('common.delete')" @confirm="remove(a.id)"><p>{{ t('confirm.automation') }}</p></ConfirmButton>
         <Toggle :on="a.enabled ?? true" :label="nameFromId(a.id)" @toggle="toggle(a)" />
       </div>
-    </div>
-    <RouterLink class="btn fab" :to="{ name: 'automation-new' }" :aria-label="t('title.newAutomation')"><Icon name="plus" size="lg" /></RouterLink>
+    </section>
   </main>
 </template>

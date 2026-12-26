@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import RemoveConnection from '../components/RemoveConnection.vue'
-import StatusDot from '../components/StatusDot.vue'
+import HealthText from '../components/HealthText.vue'
 import { deviceRows } from '../deviceTree'
 import { t } from '../i18n'
 import { deviceHealth, pluginTitle } from '../integrations'
@@ -20,7 +20,7 @@ const id = computed(() => String(route.params.entry))
 const { plugins, entries, loaded, devicesOf, health } = useInventory()
 const entry = computed(() => entries.value.find((e) => e.id === id.value))
 const connections = computed(() => entry.value
-  ? { name: 'integration', params: { id: entry.value.plugin }, query: { connections: '1' } }
+  ? { name: 'integration', params: { id: entry.value.plugin }, query: { tab: 'connections' } }
   : { name: 'integrations' })
 usePageTitle(() => entry.value?.title)
 const state = computed(() => (entry.value ? health(entry.value) : 'idle'))
@@ -52,7 +52,7 @@ const updatable = computed(() => {
         <RouterLink :to="{ name: 'device', params: { id: r.device.id } }">
           <span class="ico"><Icon :name="r.icon" /></span>
           <span class="name">{{ r.device.name }}<small class="where"><Icon v-if="r.room" :name="roomIcon(r.room)" />{{ r.room?.name ?? t('rooms.none') }}</small></span>
-          <StatusDot :health="deviceHealth(r.device)" />
+          <HealthText :health="deviceHealth(r.device)" />
         </RouterLink>
         <RouterLink class="edit-device" :to="{ name: 'device-edit', params: { id: r.device.id }, state: { fromDevice: true } }" :aria-label="t('device.edit', { name: r.device.name })">
           <Icon name="edit" />{{ t('common.edit') }}

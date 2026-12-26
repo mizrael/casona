@@ -1,6 +1,6 @@
 # Settings
 
-![Settings, System tab with Performance, Recognition, Secure address, Backup, Logs and Updates](../images/settings.webp)
+![Settings, System tab: an available update first, then Performance, Voice, Secure address, Backup and Logs](../images/settings.webp)
 
 **Settings** has **Users**, **API tokens**, **Rooms**, **[Dashboards](../using/dashboards.md)** and **System**. **System** holds:
 

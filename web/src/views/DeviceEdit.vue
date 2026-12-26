@@ -7,12 +7,14 @@ import RemoveConnection from '../components/RemoveConnection.vue'
 import RoomChips from '../components/RoomChips.vue'
 import RoomForm from '../components/RoomForm.vue'
 import Seg from '../components/Seg.vue'
+import Toggle from '../components/Toggle.vue'
 import { DEVICE_ICONS, DISPLAY_TYPES, deviceDraft, deviceIcon, devicePatch, displayType, onBattery } from '../devices'
 import { t } from '../i18n'
 import { deviceEntities } from '../kinds'
 import { layout } from '../layout'
 import { live } from '../live'
 import { useInventory } from '../inventory'
+import { pluginTitle } from '../integrations'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,7 +30,8 @@ const streamModes = computed(() => [
 ])
 const autoType = computed(() => displayType({ ...device.value, display_type: null }, first.value))
 const appearance = computed(() => ({ ...device.value, ...draft.value }))
-const { entries } = useInventory()
+const { entries, plugins, loaded } = useInventory()
+const pluginOff = computed(() => plugins.value.find((p) => p.id === device.value?.plugin)?.enabled === false)
 const entryTitle = computed(() => entries.value.find((e) => e.id === device.value?.entry)?.title ?? device.value?.name ?? '')
 const draft = ref<ReturnType<typeof deviceDraft>>()
 let initial: Device | undefined
@@ -62,6 +65,7 @@ function close() {
 async function save() {
   if (!initial || !draft.value || busy.value) return
   const body = devicePatch(initial, draft.value)
+  if (pluginOff.value) delete body.enabled
   if (!Object.keys(body).length) return close()
   busy.value = true
   error.value = ''
@@ -91,6 +95,10 @@ async function save() {
     </header>
     <RoomForm v-if="adding" @saved="added" />
     <form v-else-if="device && draft" @submit.prevent="save">
+      <div class="field use-row">
+        <span class="field-label">{{ t('device.use') }}<small v-if="pluginOff">{{ t('device.pluginOff', { name: pluginTitle(device.plugin) }) }}</small></span>
+        <Toggle :on="draft.enabled" :label="t('device.use')" :disabled="!loaded || pluginOff" @toggle="draft.enabled = !draft.enabled" />
+      </div>
       <div class="field">
         <label for="name"><Icon name="edit" />{{ t('common.name') }}</label>
         <input id="name" v-model="draft.name" autocomplete="off" />
@@ -106,7 +114,7 @@ async function save() {
       <div class="field">
         <label for="display-type"><Icon name="devices" />{{ t('device.type') }}</label>
         <select id="display-type" v-model="draft.display_type">
-          <option :value="null">{{ t('modes.auto') }}{{ autoType ? ` · ${autoType}` : '' }}</option>
+          <option :value="null">{{ autoType ? t('device.autoType', { type: autoType }) : t('modes.auto') }}</option>
           <option v-for="(label, type) in DISPLAY_TYPES" :key="type" :value="type">{{ t(label) }}</option>
         </select>
       </div>

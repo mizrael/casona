@@ -8,7 +8,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 
 | Topic | Dir | Payload |
 |---|---|---|
-| `manifest` (retained) | p→c | `{version, setup, events, oauth?: {portal}, author?, license?, homepage?}`; `setup` and each `events.<name>` are JSON Schema 2020-12 |
+| `manifest` (retained) | p→c | `{version, setup, events, oauth?: {portal}, author?, license?, homepage?, logo?}`; `setup` and each `events.<name>` are JSON Schema 2020-12 |
 | `status` (retained, LWT) | p→c | `online`, `offline` (clean shutdown), `crashed` (fatal error) or `lost` (LWT) (plain text) |
 | `setup` | c→p req | `{id, expires, data, context, callback}` → `form {schema, context}` \| `redirect {url, context}` \| `done {title, data}` \| `error {message}` |
 | `start` | c→p req | `{id, expires, entry, data}` → `ok` \| `error` |
@@ -27,6 +27,7 @@ All under `hub/plugins/<plugin id>/`. QoS 1. The plugin id is the MQTT username;
 - Receivers drop expired requests and answer a repeated id with the cached reply.
 - serde_json has `preserve_order`, so setup schemas keep the plugin's property order through core to the form; the generated `docs/contract` schemas follow struct field order.
 - Manifest `author`, `license`, `homepage` (`about.rs`) decode as raw JSON and are checked after, so a wrong type or failed rule drops only that field, with one warning naming the fields. Versions are trimmed and cut to 32 chars before logs, tracing or the API. Older cores refuse manifests with them (`deny_unknown_fields`), so the SDKs send them only through `about()`. No manifest `name`: titles come from the id, so a plugin can't pose as another.
+- Manifest `logo` (approved by @mizrael with the deslop-ui work): only `data:image/png;base64,`, at most 16 KiB decoded, a complete PNG (IHDR first, 1–512 px a side, IDAT, IEND last, every chunk CRC checked, no decoder); anything else is dropped like the other about fields. Core keeps the bytes and serves them at admin-only `GET /plugins/{id}/logo` as `image/png` under the API's `nosniff` and CSP, so the page loads it same-origin (CSP has no `data:` images) and never fetches a third-party URL. No SVG: it can carry script when opened directly. `PluginInfo.logo` says whether one exists; the web falls back to the letter tile. Built-ins ship no logos (trademarks).
 - `details::hidden` also rejects soft hyphen, ALM, Mongolian vowel separator, line/paragraph separators and tag characters, everywhere it is used.
 - Messages carry keys, not ids; core derives ids from entry + keys, so ownership is "the entry belongs to the plugin in the topic".
 - Entities arrive unavailable with `null` state; the plugin sends `state` for each.

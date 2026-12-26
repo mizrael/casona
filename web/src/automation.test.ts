@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fromBody, idFromName, toBody, type Draft } from './automation'
+import { fromBody, idFromName, sentence, toBody, type Draft } from './automation'
 
 describe('automation drafts', () => {
   const drafts: Draft[] = [
@@ -52,5 +52,29 @@ describe('automation drafts', () => {
   it('makes ids from names', () => {
     expect(idFromName(' Heating off > 21° ')).toBe('heating_off_21')
     expect(idFromName('Caffè')).toBe('caffe')
+  })
+})
+
+describe('automation sentences', () => {
+  const name = (id: string) => ({ 'a.lamp': 'Floor lamp', 'b.heat': 'Bedroom heater' })[id] ?? id
+
+  it('reads a wizard automation as one sentence', () => {
+    expect(sentence({ enabled: true, when: { time: '19:30' }, do: [{ command: 'a.lamp', name: 'turn_on' }] }, name)).toBe('At 19:30, turn on Floor lamp')
+    expect(
+      sentence(
+        {
+          enabled: true,
+          when: { state: 'b.heat', field: 'current', below: 17 },
+          if: { time: { after: '22:00', before: '06:00' } },
+          do: [{ command: 'b.heat', name: 'set_mode', data: { mode: 'heat' } }],
+        },
+        name,
+      ),
+    ).toBe('When Bedroom heater drops below 17 between 22:00 and 06:00, set Bedroom heater to Heat')
+  })
+
+  it('counts the steps it cannot describe', () => {
+    expect(sentence({ enabled: true, when: { time: '23:30' }, do: [{ command: 'a.lamp', name: 'turn_off' }, { wait: 5 }] }, name)).toBe('At 23:30, 2 steps')
+    expect(sentence({ enabled: true, when: { state: 'b.heat', to: 'x' }, do: [{ wait: 5 }] }, name)).toBe('1 step')
   })
 })

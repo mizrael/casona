@@ -9,7 +9,7 @@ Start with **Settings > System > Logs**. It opens on **Warnings**; pick **All** 
 | Nothing shows as found | Docker Desktop on a Mac can't see LAN multicast. Add devices manually. |
 | **Add** is missing on an integration | The integration is offline or turned off. Wait until it shows again, or turn it on. |
 | A device is unavailable | Check it has power and network, and that its IP didn't change. |
-| A device or integration shows a power icon | It's turned off. An admin turns it back on with the switch on its page. |
+| A device or integration shows **Off** | It's turned off. An admin turns a device back on from its page or with **Use this device** in Edit, and an integration with **Use** on its **About** tab. |
 | An error says "set ... up again" | [Set the connection up again](integrations/README.md#setting-a-connection-up-again). |
 | Secure address isn't reachable | See [If the name isn't reachable](settings/secure-address.md#if-the-name-isnt-reachable). |
 

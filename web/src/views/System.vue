@@ -4,26 +4,33 @@ import { RouterLink } from 'vue-router'
 import { api, type AddressStatus, type Schemas } from '../api/client'
 import { SUFFIX } from '../address'
 import Icon from '../components/Icon.vue'
-import ResourcePair from '../components/ResourcePair.vue'
 import SettingsHeader from '../components/SettingsHeader.vue'
 import UpdateCard from '../components/UpdateCard.vue'
 import { locale, t } from '../i18n'
-import { localTime, resolution } from '../metricHistory'
-import { useMetrics } from '../metrics'
+import { formatMetric, useMetrics } from '../metrics'
 import { useRecognition } from '../recognition'
 
 const backup = ref<Schemas['BackupStatus']>()
-const { snapshot, error: metricsError } = useMetrics(() => true, () => ({ range: 600, plugin: 'linux' }))
-const history = computed(() => snapshot.value?.history)
+const { snapshot, error: metricsError } = useMetrics()
 const address = ref<AddressStatus | null>(null)
 const { status, refresh, error } = useRecognition()
 const configured = computed(() => status.value?.managed || !!status.value?.settings.origin)
-const subtitle = computed(() => {
+const gib = (bytes?: number | null) => formatMetric(bytes == null ? null : bytes / 1024 ** 3, 1)
+const performance = computed(() => {
+  if (metricsError.value) return metricsError.value
+  const s = snapshot.value
+  if (!s) return ''
+  return t('system.performance', { cpu: formatMetric(s.cpu_percent), used: gib(s.used_bytes), total: gib(s.total_bytes) })
+})
+const voice = computed(() => {
+  if (error.value) return error.value
+  if (!status.value) return ''
   if (!configured.value) return t('recognition.unset')
-  if (!status.value?.online) return t('common.offline')
+  if (!status.value.online) return t('common.offline')
   const lang = status.value.settings.language
   return lang === 'it' ? 'Italiano' : lang === 'en' ? 'English' : t('recognition.autoLabel')
 })
+const voiceDown = computed(() => !!error.value || (configured.value && status.value?.online === false))
 let timer: ReturnType<typeof setInterval>
 
 onMounted(async () => {
@@ -41,52 +48,38 @@ const day = (at: number) => new Date(at).toLocaleDateString(locale.value, { day:
 <template>
   <main class="app narrow">
     <SettingsHeader />
-    <RouterLink class="card summary" :to="{ name: 'resources' }">
-      <div class="row">
-        <span class="ico on"><Icon name="gauge" /></span>
-        <span class="name">{{ t('title.resources') }}<small>{{ metricsError || t('metrics.linux') }}</small></span>
-        <span class="chev"><Icon name="next" /></span>
-      </div>
-      <ResourcePair :host="snapshot" :history="history" linked />
-      <div v-if="history" class="axis">
-        <span>{{ localTime(history.start, false) }}</span>
-        <span>10 min · {{ resolution(history) }}</span>
-        <span>{{ localTime(history.end, false) }}</span>
-      </div>
-      <small v-else-if="snapshot">{{ t('metrics.historyUnavailable') }}</small>
-    </RouterLink>
-    <RouterLink class="card row" :to="{ name: 'recognition' }">
-      <span :class="['ico', { on: status?.online, bad: configured && !status?.online }]"><Icon name="wave" /></span>
-      <span class="name">{{ t('title.recognition') }}<small v-if="error || status">{{ error || subtitle }}</small></span>
-      <span v-if="configured && !error" :class="['sdot', { bad: !status?.online }]" role="img" :aria-label="t(status?.online ? 'common.online' : 'common.offline')"></span>
-      <span class="chev"><Icon name="next" /></span>
-    </RouterLink>
-    <RouterLink v-if="address" class="card row" :to="{ name: 'address' }">
-      <span :class="['ico', { on: address.name }]"><Icon name="globe" /></span>
-      <span class="name">
-        {{ address.name ? `${address.name}${SUFFIX}` : t('title.address') }}
-        <small v-if="address.expires" class="where"><Icon name="lock" />{{ day(address.expires) }}</small>
-      </span>
-      <span v-if="address.name" :class="['sdot', address.ok ? '' : 'bad']" role="img" :aria-label="address.ok ? t('common.ok') : t('common.error')"></span>
-      <span class="chev"><Icon name="next" /></span>
-    </RouterLink>
-    <RouterLink class="card row" :to="{ name: 'backup' }">
-      <span class="ico"><Icon name="download" /></span>
-      <span class="name">{{ t('title.backup') }}<small v-if="backup?.last_export">{{ day(backup.last_export.at) }}</small></span>
-      <span class="chev"><Icon name="next" /></span>
-    </RouterLink>
-    <RouterLink class="card row" :to="{ name: 'logs' }">
-      <span class="ico"><Icon name="log" /></span>
-      <span class="name">{{ t('title.logs') }}</span>
-      <span class="chev"><Icon name="next" /></span>
-    </RouterLink>
     <UpdateCard v-if="backup" :version="backup.core_version" :last-export="backup.last_export?.at" />
+    <section class="card list">
+      <RouterLink class="row" :to="{ name: 'resources' }">
+        <span class="name">{{ t('title.resources') }}<small :class="{ bad: metricsError }">{{ performance }}</small></span>
+        <span class="chev"><Icon name="next" /></span>
+      </RouterLink>
+      <RouterLink class="row" :to="{ name: 'recognition' }">
+        <span class="name">{{ t('title.recognition') }}<small :class="{ bad: voiceDown }">{{ voice }}</small></span>
+        <span class="chev"><Icon name="next" /></span>
+      </RouterLink>
+      <RouterLink v-if="address" class="row" :to="{ name: 'address' }">
+        <span class="name">
+          {{ t('title.address') }}
+          <small v-if="address.name" :class="{ bad: !address.ok }">
+            {{ address.ok ? '' : `${t('common.error')}: ` }}{{ address.name }}{{ SUFFIX }}
+          </small>
+          <small v-if="address.expires">{{ t('address.expires', { date: day(address.expires) }) }}</small>
+        </span>
+        <span class="chev"><Icon name="next" /></span>
+      </RouterLink>
+      <RouterLink class="row" :to="{ name: 'backup' }">
+        <span class="name">{{ t('title.backup') }}<small v-if="backup?.last_export">{{ t('system.backup', { date: day(backup.last_export.at) }) }}</small></span>
+        <span class="chev"><Icon name="next" /></span>
+      </RouterLink>
+      <RouterLink class="row" :to="{ name: 'logs' }">
+        <span class="name">{{ t('title.logs') }}</span>
+        <span class="chev"><Icon name="next" /></span>
+      </RouterLink>
+    </section>
   </main>
 </template>
 
 <style scoped>
-.summary { display: block; margin-bottom: 12px; }
-.summary .row { padding: 0; min-height: 44px; }
-.summary > small { display: block; margin-top: 10px; color: var(--muted); }
-.ico.bad { background: #fbecea; color: #a3251a; }
+.name small.bad { color: #a3251a; font-weight: 600; }
 </style>

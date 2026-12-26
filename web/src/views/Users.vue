@@ -33,16 +33,12 @@ async function remove(id: number) {
       <template v-for="u in users" :key="u.id">
         <RouterLink v-if="u.id === me?.id" class="row" :to="{ name: 'profile' }" :aria-label="`${u.name}, ${t('users.yours', { lang: lang.toUpperCase() })}`">
           <span class="ico on"><Icon name="user" /></span>
-          <span class="name">{{ u.name }}<small class="where"><Icon name="globe" />{{ lang.toUpperCase() }}</small></span>
-          <span v-if="u.role === 'admin'" class="pill hot"><Icon name="shield" />{{ t('users.admin') }}</span>
-          <span v-else class="pill">{{ t('users.user') }}</span>
+          <span class="name">{{ u.name }}<small>{{ t(u.role === 'admin' ? 'users.admin' : 'users.user') }}</small></span>
           <span class="chev"><Icon name="next" /></span>
         </RouterLink>
         <div v-else class="row">
           <span class="ico"><Icon name="user" /></span>
-          <span class="name">{{ u.name }}</span>
-          <span v-if="u.role === 'admin'" class="pill hot"><Icon name="shield" />{{ t('users.admin') }}</span>
-          <span v-else class="pill">{{ t('users.user') }}</span>
+          <span class="name">{{ u.name }}<small>{{ t(u.role === 'admin' ? 'users.admin' : 'users.user') }}</small></span>
           <ConfirmButton :label="t('common.deleteName', { name: u.name })" :title="t('confirm.delete', { name: u.name })" :confirm="t('common.delete')" @confirm="remove(u.id)"><p>{{ t('confirm.user') }}</p></ConfirmButton>
         </div>
       </template>

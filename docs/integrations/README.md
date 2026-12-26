@@ -13,14 +13,14 @@ How to connect your devices to Casona. You need to be an admin.
 
 ## Where things are
 
-![Integrations tab with the found card and five integrations, one turned off](../images/integrations.webp)
+![Integrations tab with a new device found and six integrations, one turned off](../images/integrations.webp)
 
-![An integration turned off: switch in the header, its devices dimmed with a power icon](../images/integration.webp)
+![An integration's page with the Devices, Connections, Log and About tabs and Add connection](../images/integration.webp)
 
 ![Found devices with add and ignore buttons](../images/found.webp)
-- **Integrations** (tab bar) lists every integration. Open one to see its connections, its latest log lines and the **Add** button. **Add** shows only while the integration is online and on.
-- The switch next to an integration's name turns it off: Casona stops all its connections, its devices show a power icon and its found devices are hidden. Nothing is deleted; turn it back on to start them again. The integration's container keeps running; stop it on the host to free its memory.
-- When Casona finds a device on your network, a card with a count appears at the top of **Integrations** and a badge on the tab. Open it and tap a device to add it: its address is already known, so the wizard skips that field. Tap the crossed-out eye, then **Ignore**, to hide one. Only three show at a time; add any others by hand.
+- **Integrations** (tab bar) lists every integration, with its logo when it has one. An integration shows **Not responding**, **Offline** or **Off** only when it's one of those. Open one for its **Devices**, **Connections**, **Log** and **About** tabs. **Add connection** shows only while the integration is online and on.
+- **Use** on the **About** tab turns an integration off: Casona stops all its connections, its devices show **Off** and its found devices are hidden. Nothing is deleted; turn it back on to start them again. The integration's container keeps running; stop it on the host to free its memory.
+- When Casona finds a device on your network, a **New device found** card appears at the top of **Integrations** and a badge on the tab. Tap **Set up** and tap a device to add it: its address is already known, so the wizard skips that field. Tap the crossed-out eye, then **Ignore**, to hide one. Only three show at a time; add any others by hand.
 - The last wizard step lists the new devices, five per page. Pick a room for each, tap **Next** for more, then **Done**.
 - **Settings > System > Logs** shows what happened. It opens on **Warnings**; pick **All** to see info lines such as recoveries. Tap a line for details and related entries.
 

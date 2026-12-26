@@ -1,7 +1,8 @@
 # Automations
 
-![Automations list with two enabled automations](../images/automations.webp)
-The **Automations** tab lists automations with a switch to turn each on or off. Tap **+** to add one in three steps:
+![Automations list: each automation's name, what it does in one sentence and a switch](../images/automations.webp)
+
+The **Automations** tab lists automations, each with a sentence saying what it does and a switch to turn it on or off. Tap **New automation** to add one in three steps:
 
 1. **When**: a reading goes above or below a value, something turns on or off, an event fires (for example a button press), or a time of day.
 2. **Only if**: always, between two times, or while something is on or off.
