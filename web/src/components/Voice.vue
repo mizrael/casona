@@ -24,6 +24,10 @@ const notice = computed(() => error.value ?? (reply.value ? undefined : mic.noti
 const lang = computed(() => reply.value?.language)
 const actions = computed(() => reply.value?.actions.map((action) => describeAction(action, lang.value)))
 const success = computed(() => reply.value?.outcome === 'ok' && !error.value)
+const confirmLabel = computed(() => {
+  const list = actions.value ?? []
+  return list.length === 1 ? list[0].command : inLanguage('voice.runAll', lang.value).replace('{n}', String(list.length))
+})
 let statusTimer: ReturnType<typeof setInterval>
 onMounted(() => {
   void refresh()
@@ -68,17 +72,11 @@ function typeCommand() {
         <div class="said">…</div>
       </template>
       <template v-else>
-        <div v-if="reply || (!notice && mic.state === 'granted')" class="badges">
-          <span v-if="!reply" class="pill ok"><Icon name="check" />{{ t('voice.ready') }}</span>
-          <span v-if="lang" class="pill">{{ lang.toUpperCase() }}</span>
-          <span v-if="pending" class="pill"><Icon name="shield" /></span>
-        </div>
         <div v-if="reply?.text" class="said" :lang="lang ?? undefined">“{{ reply.text }}”</div>
         <div v-if="notice" class="errbox" role="alert" :lang="lang ?? undefined">
           <Icon :name="notice === 'voice.expired' ? 'clock' : !mic.available ? 'micoff' : 'err'" />
           {{ inLanguage(notice, lang) }}
         </div>
-        <div v-if="!reply && (!mic.available || !notice)" :class="['bigmic', mic.available ? 'ready' : 'off']"><Icon :name="mic.available ? 'mic' : 'micoff'" size="xl" /></div>
         <section v-if="pending || success" :class="['card', success ? 'done' : 'confirm']" :lang="lang ?? undefined">
           <div v-for="(action, i) in actions" :key="i" class="row">
             <span class="ico"><Icon :name="action.icon" /></span>
@@ -90,13 +88,10 @@ function typeCommand() {
       </template>
     </div>
     <template v-if="pending">
-      <div class="timer" role="timer">
-        <div class="bar"><span :style="{ flex: remaining }"></span><span class="off" :style="{ flex: 30 - remaining }"></span></div>
-        {{ remaining }} s
-      </div>
+      <div class="timer" role="timer">{{ t('voice.within', { n: remaining }) }}</div>
       <div class="actions">
         <button type="button" class="btn secondary" @click="close"><Icon name="x" />{{ t('common.cancel') }}</button>
-        <button type="button" class="btn" @click="submit()"><Icon name="check" />{{ t('voice.confirm') }}</button>
+        <button type="button" class="btn" @click="submit()">{{ confirmLabel }}</button>
       </div>
     </template>
     <template v-else-if="!mic.recording && !busy">
@@ -114,7 +109,7 @@ function typeCommand() {
 
 <style scoped>
 .mic-fab { touch-action: none; user-select: none; -webkit-touch-callout: none; }
-.mic-fab { width: 72px; height: 72px; background: var(--ink); box-shadow: 0 8px 20px #0004; }
+.mic-fab { width: 72px; height: 72px; background: var(--ink); }
 @media (max-width: 899px) {
   .mic-fab { left: 50%; transform: translateX(-50%); }
   .solo .mic-fab { bottom: 20px; }
@@ -125,21 +120,14 @@ function typeCommand() {
   .sheet { margin: auto; border-radius: 28px; padding: 28px; }
 }
 .voice-close { position: absolute; top: 14px; right: 14px; background: var(--bg); }
-.voice-close.target { background: #fbecea; color: #a3251a; box-shadow: 0 0 0 4px #f6d9d5; }
+.voice-close.target { background: #fbecea; color: #a3251a; }
+.sheet > [aria-live] { min-height: 40px; }
 .errbox { margin-right: 56px; }
-.badges { display: flex; gap: 4px; align-items: center; justify-content: center; min-height: 48px; }
 .bigmic { width: 132px; height: 132px; border-radius: 50%; border: 0; display: grid; place-items: center; margin: 28px auto; color: white; }
-.rec { background: #a3251a; box-shadow: 0 0 0 14px #f6d9d5, 0 0 0 28px #fbecea; }
-.bigmic.off { background: #e3dbd0; color: var(--muted); }
-.bigmic.ready { background: var(--accent); box-shadow: 0 0 0 12px var(--accent-soft); }
+.rec { background: #a3251a; }
 .busy, .copy button { background: var(--accent); color: white; }
-@media (prefers-reduced-motion: no-preference) {
-  .busy { animation: pulse 1.2s ease-in-out infinite; }
-}
-@keyframes pulse { 50% { box-shadow: 0 0 0 16px var(--accent-soft); } }
 .said { font-size: 24px; font-weight: 800; text-align: center; margin: 8px 0 16px; }
 .timer { padding-top: 12px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--muted); }
-.bar { height: 6px; margin-bottom: 8px; }
 .done { background: var(--ok-soft); }
 .check { background: var(--ok); color: white; }
 .confirm { border: 3px solid var(--accent); }

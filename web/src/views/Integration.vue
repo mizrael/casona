@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import DeviceTree from '../components/DeviceTree.vue'
 import Icon from '../components/Icon.vue'
 import LogList from '../components/LogList.vue'
-import StatusDot from '../components/StatusDot.vue'
+import HealthText from '../components/HealthText.vue'
 import Toggle from '../components/Toggle.vue'
 import { deviceRows, deviceTree } from '../deviceTree'
 import { t } from '../i18n'
@@ -61,7 +61,7 @@ function icon(entry: string) {
       <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
       <h1>
         <span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>{{ pluginTitle(id) }}
-        <StatusDot v-if="plugin?.enabled" :health="pluginHealth(plugin)" />
+        <HealthText v-if="plugin?.enabled" :health="pluginHealth(plugin)" />
       </h1>
       <div class="device-switch">
         <RouterLink v-if="update" class="pill upd" :to="{ name: 'integration-install', params: { flow: update } }"><Icon name="download" />{{ t('install.update') }}</RouterLink>
@@ -83,7 +83,7 @@ function icon(entry: string) {
               <span class="ico"><Icon name="user" /></span>
               <span class="name">{{ e.title }}</span>
               <span class="pill"><Icon :name="icon(e.id)" />{{ devicesOf(e.id).length }}</span>
-              <StatusDot :health="health(e)" />
+              <HealthText :health="health(e)" />
               <span class="chev"><Icon name="next" /></span>
             </RouterLink>
           </template>

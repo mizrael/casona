@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Schemas } from '../api/client'
-import { t, type Key, type Lang } from '../i18n'
+import { t, type Key } from '../i18n'
 import { statusError, transcribe } from '../speech'
 import { useMicrophone } from '../useMicrophone'
 import Icon from './Icon.vue'
 import MicButton from './MicButton.vue'
 import MicMeter from './MicMeter.vue'
 
-const props = defineProps<{ online: boolean; language?: Lang | null; disabled: boolean }>()
+const props = defineProps<{ online: boolean; disabled: boolean }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
 const transcript = ref<Schemas['Transcription']>()
 const error = ref<Key>()
@@ -57,7 +57,6 @@ async function submit(clip: Blob) {
   <section class="card test">
     <div class="heading">
       <h2><Icon name="wave" />{{ t('recognition.test') }}</h2>
-      <span class="pill">{{ language?.toUpperCase() ?? t('recognition.autoLabel') }} · {{ t('recognition.textOnly') }}</span>
     </div>
     <button v-if="!online" type="button" class="btn secondary block" disabled><Icon name="micoff" />{{ t('common.offline') }}</button>
     <template v-else-if="mic.recording">
@@ -87,5 +86,5 @@ async function submit(clip: Blob) {
 .transcript { background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; margin-bottom: 12px; }
 .transcript .pill { margin-right: 6px; }
 .transcript p { margin: 6px 0 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
-.actions .rec { flex: 1; min-width: 0; padding: 0 10px; background: #a3251a; box-shadow: 0 0 0 6px #fbecea; }
+.actions .rec { flex: 1; min-width: 0; padding: 0 10px; background: #a3251a; }
 </style>

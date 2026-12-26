@@ -23,8 +23,8 @@ const rooms = computed(() => [
 const type = computed(() => types.value.find((o) => o.value === route.query.type))
 const room = computed(() => rooms.value.find((o) => o.value === route.query.room))
 const filters = computed(() => [
-  { key: 'type', icon: 'devices', all: t('devices.types'), options: types.value, selected: type.value },
-  { key: 'room', icon: 'house', all: t('devices.rooms'), options: rooms.value, selected: room.value },
+  { key: 'type', all: t('devices.types'), options: types.value, selected: type.value },
+  { key: 'room', all: t('devices.rooms'), options: rooms.value, selected: room.value },
 ] as const)
 const tree = computed(() => deviceTree(rows.value, type.value?.value, room.value?.value))
 
@@ -49,14 +49,14 @@ function change(key: string, event: Event) {
 </script>
 
 <template>
-  <main class="app narrow">
+  <main class="app">
     <header class="top">
-      <h1>{{ t('nav.devices') }}<span v-if="type || room" class="pill" aria-live="polite">{{ tree.count }}</span></h1>
+      <h1>{{ t('nav.devices') }}</h1>
       <button v-if="type || room" class="icon-btn" :aria-label="t('devices.reset')" @click="router.replace({ query: {} })"><Icon name="x" /></button>
     </header>
     <div class="device-filters">
       <label v-for="f in filters" :key="f.key" :class="{ active: f.selected }">
-        <Icon :name="f.icon" /><span>{{ f.selected?.label ?? f.all }}</span><Icon name="down" />
+        <span>{{ f.selected?.label ?? f.all }}</span><Icon name="down" />
         <select :aria-label="f.all" :value="f.selected?.value ?? ''" @change="change(f.key, $event)">
           <option value="">{{ f.all }}</option>
           <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -68,7 +68,7 @@ function change(key: string, event: Event) {
       <strong>{{ t('devices.offline') }}</strong>
       <a v-if="secure" class="btn" :href="secure.url"><Icon name="ext" />{{ t('common.open') }} {{ secure.host }}</a>
     </div>
-    <section v-if="tree.count" class="card device-list"><DeviceTree :branches="tree.branches" details /></section>
+    <section v-if="tree.count" class="card list device-list"><DeviceTree :branches="tree.branches" details /></section>
     <div v-else-if="live.ready" class="empty small" role="img" :aria-label="t('devices.empty')"><Icon name="search" /></div>
     <div v-else-if="!live.lost" class="empty state" role="status"><Icon name="auto" class="spin" /><strong>{{ t('devices.connecting') }}</strong></div>
   </main>

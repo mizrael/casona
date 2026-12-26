@@ -22,12 +22,12 @@ afterEach(() => {
 
 it('keeps reply language separate from controls and resolves live targets', () => {
   live.entities.set(action.entity, { id: action.entity, key: 'radio', device: 'clock', name: 'Kitchen radio', kind: 'media_player', available: true, state: null })
-  expect(describeAction(action, 'it')).toMatchObject({ name: 'Kitchen radio', command: 'Riproduci · Jazz' })
-  expect(t('voice.confirm')).toBe('Confirm')
+  expect(describeAction(action, 'it')).toMatchObject({ name: 'Kitchen radio', command: 'Riproduci Jazz' })
+  expect(t('voice.runAll')).toBe('Run {n} commands')
   setLang('it')
-  expect(describeAction(action, 'en').command).toBe('Play · Jazz')
+  expect(describeAction(action, 'en').command).toBe('Play Jazz')
   expect(inLanguage('voice.unrecognized', 'en')).toBe('Didn’t catch that')
-  expect(t('voice.confirm')).toBe('Conferma')
+  expect(t('voice.runAll')).toBe('Esegui {n} comandi')
 })
 
 it('shows the requested brightness in the utterance language', () => {

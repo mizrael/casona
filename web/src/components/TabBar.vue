@@ -22,7 +22,6 @@ const current = computed(() => (route.name === 'dashboard' || route.name === 'wi
 
 <template>
   <nav :class="['tabs', { solo: !isAdmin() }]" :aria-label="t('nav.main')">
-    <span class="brand" aria-hidden="true"><Icon name="house" size="lg" /></span>
     <RouterLink class="mobile" to="/" :aria-current="onDashboard ? 'page' : undefined">
       <span class="tab-ico"><Icon name="layout" /></span>{{ t('nav.dashboards') }}
     </RouterLink>

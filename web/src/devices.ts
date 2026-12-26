@@ -16,7 +16,7 @@ export const DEVICE_ICONS: Record<Schemas['DeviceIcon'], Key> = {
 
 const KIND_LABELS: Record<Kind, Key> = {
   sensor: 'device.sensor',
-  binary: 'device.binary',
+  binary: 'device.sensor',
   switch: 'automation.switch',
   dimmer: 'device.dimmer',
   thermostat: 'thermostat.title',

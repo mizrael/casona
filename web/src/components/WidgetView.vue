@@ -16,7 +16,7 @@ import CameraView from './CameraView.vue'
 import ChartBody from './ChartBody.vue'
 import Dimmer from './Dimmer.vue'
 import Icon from './Icon.vue'
-import StatusDot from './StatusDot.vue'
+import HealthText from './HealthText.vue'
 import Thermostat from './Thermostat.vue'
 import Toggle from './Toggle.vue'
 
@@ -127,7 +127,7 @@ async function run(name: string) {
           <RouterLink :class="['row', { 'off-line': d.enabled && !d.available, off: !d.enabled }]" :to="{ name: 'device', params: { id: d.id } }">
             <span :class="['ico', { heat: rows.get(d.id)?.icon === 'flame' }]"><Icon :name="rows.get(d.id)?.icon ?? 'cpu'" /></span>
             <span class="name">{{ d.name }}</span>
-            <StatusDot v-if="!d.enabled" health="off" />
+            <HealthText v-if="!d.enabled" health="off" />
             <span v-else class="val">
               <span v-if="rows.get(d.id)?.summary.pill" :class="['pill', rows.get(d.id)?.summary.pill?.on ? 'hot' : 'ok']">{{ rows.get(d.id)?.summary.pill?.text }}</span>
               {{ rows.get(d.id)?.summary.main }} <small>{{ rows.get(d.id)?.summary.small }}</small>

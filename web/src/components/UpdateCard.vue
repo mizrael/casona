@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.updates { margin-top: 12px; }
+.updates { margin-bottom: 12px; }
 .updates > .row:first-child { padding-top: 0; }
 .updates .row > a.icon-btn { flex: none; min-height: 0; }
 .updates .actions { margin: 4px 0 10px; }

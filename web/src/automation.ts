@@ -1,5 +1,6 @@
 import type { AutomationBody, Schemas } from './api/client'
-import type { Mode } from './kinds'
+import { t } from './i18n'
+import { MODE_LABELS, type Mode } from './kinds'
 
 export type WhenDraft =
   | { kind: 'threshold'; entity: string; field: string | null; dir: 'above' | 'below'; value: number }
@@ -118,4 +119,48 @@ export function fromBody(id: string, body: AutomationBody): Draft | null {
   const act = doDraft(body.do)
   if (!when || !onlyIf || !act) return null
   return { name: nameFromId(id), enabled: body.enabled ?? true, when, onlyIf, act }
+}
+
+function whenText(w: WhenDraft, name: (entity: string) => string): string {
+  switch (w.kind) {
+    case 'time':
+      return t('auto.at', { time: w.at })
+    case 'event':
+      return t('auto.event', { name: w.type })
+    case 'onoff':
+      return t(w.on ? 'auto.turnsOn' : 'auto.turnsOff', { name: name(w.entity) })
+    case 'threshold':
+      return t(w.dir === 'above' ? 'auto.above' : 'auto.below', { name: name(w.entity), value: w.value })
+  }
+}
+
+function ifText(c: IfDraft, name: (entity: string) => string): string {
+  switch (c.kind) {
+    case 'always':
+      return ''
+    case 'between':
+      return t('auto.between', { from: c.after, to: c.before })
+    case 'onoff':
+      return t(c.on ? 'auto.whileOn' : 'auto.whileOff', { name: name(c.entity) })
+  }
+}
+
+function doText(d: DoDraft, name: (entity: string) => string): string {
+  switch (d.kind) {
+    case 'switch':
+      return t(d.on ? 'auto.turnOn' : 'auto.turnOff', { name: name(d.entity) })
+    case 'press':
+      return t('auto.press', { name: name(d.entity) })
+    case 'mode':
+      return t('auto.mode', { name: name(d.entity), mode: t(MODE_LABELS[d.mode]) })
+  }
+}
+
+export function sentence(body: AutomationBody, name: (entity: string) => string): string {
+  const when = whenDraft(body.when)
+  const onlyIf = ifDraft(body.if)
+  const act = doDraft(body.do)
+  const trigger = when ? [whenText(when, name), onlyIf && ifText(onlyIf, name)].filter(Boolean).join(' ') : ''
+  const action = onlyIf && act ? doText(act, name) : body.do.length === 1 ? t('auto.oneStep') : t('auto.steps', { n: body.do.length })
+  return trigger ? `${trigger}, ${action}` : action
 }

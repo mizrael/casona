@@ -4,7 +4,7 @@ import type { IconName } from './icons'
 
 export type Health = 'ok' | 'bad' | 'idle' | 'off'
 
-export const HEALTH_LABEL: Record<Health, Key> = { ok: 'common.online', bad: 'common.error', idle: 'common.offline', off: 'common.off' }
+export const HEALTH_LABEL: Record<Health, Key> = { ok: 'common.online', bad: 'health.bad', idle: 'common.offline', off: 'common.off' }
 
 export const LEVEL_ICON: Record<LogLevel, IconName> = { info: 'info', warning: 'warn', error: 'err' }
 

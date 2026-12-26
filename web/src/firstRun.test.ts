@@ -47,7 +47,7 @@ it('keeps manual setup available as discoveries arrive', async () => {
   setLang('it')
   live.found = 2
   const found = await screen(FirstDevice, '/first-run/device')
-  expect(found).toContain('2 trovati')
+  expect(found).toContain('2 nuovi dispositivi trovati')
   expect(found).toContain('href="/integrations/found"')
   expect(found).toContain('Aggiungi manualmente')
 })
