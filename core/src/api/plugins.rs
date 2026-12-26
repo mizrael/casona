@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::IntoResponse;
 use axum::response::Redirect as Found303;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,6 +33,7 @@ const CALLBACK: &str = "/api/v1/setup/callback";
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_plugins))
+        .routes(routes!(plugin_logo))
         .routes(routes!(patch_plugin))
         .routes(routes!(start_setup))
         .routes(routes!(continue_setup))
@@ -50,6 +53,13 @@ fn enabled(state: &AppState) -> ApiResult<&(Plugins, Entries)> {
 #[utoipa::path(get, path = "/plugins", tag = "plugins", responses((status = 200, body = Vec<PluginInfo>)))]
 async fn list_plugins(_: Admin, State(state): State<AppState>) -> ApiResult<Json<Vec<PluginInfo>>> {
     Ok(Json(enabled(&state)?.0.list().await))
+}
+
+#[utoipa::path(get, path = "/plugins/{id}/logo", tag = "plugins",
+    responses((status = 200, content_type = "image/png", body = Vec<u8>), (status = 404)))]
+async fn plugin_logo(_: Admin, Path(id): Path<String>, State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let logo = enabled(&state)?.0.logo(&id).await.ok_or(ApiError::NotFound)?;
+    Ok(([(CONTENT_TYPE, HeaderValue::from_static("image/png"))], logo.to_vec()))
 }
 
 #[derive(Deserialize, ToSchema)]

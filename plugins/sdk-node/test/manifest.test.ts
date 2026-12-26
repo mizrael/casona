@@ -40,3 +40,27 @@ describe('about', () => {
     }
   })
 })
+
+function png(width = 64, height = 64, extra = 0): URL {
+  const header = Buffer.alloc(24)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header)
+  header.writeUInt32BE(13, 8)
+  header.write('IHDR', 12, 'latin1')
+  header.writeUInt32BE(width, 16)
+  header.writeUInt32BE(height, 20)
+  const file = join(mkdtempSync(join(tmpdir(), 'logo-')), 'logo.png')
+  writeFileSync(file, Buffer.concat([header, Buffer.alloc(5 + extra)]))
+  return pathToFileURL(file)
+}
+
+describe('about logo', () => {
+  it('embeds a small PNG', () => {
+    assert.match(about(pkg({ version: '1.0.0' }), png()).logo ?? '', /^data:image\/png;base64,iVBORw0KGgo/)
+  })
+
+  it('refuses a logo core would drop', () => {
+    assert.throws(() => about(pkg({ version: '1.0.0' }), png(1024, 64)))
+    assert.throws(() => about(pkg({ version: '1.0.0' }), png(64, 64, 16 * 1024)))
+    assert.throws(() => about(pkg({ version: '1.0.0' }), pkg({ not: 'a png' })))
+  })
+})

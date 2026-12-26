@@ -55,3 +55,29 @@ def test_about_refuses_what_core_would_drop(monkeypatch, fields):
     fake(monkeypatch, fields)
     with pytest.raises(ValueError):
         about("casona-demo")
+
+
+def _png(width=64, height=64, extra=0):
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + b"\x00\x00\x00\rIHDR"
+        + width.to_bytes(4, "big")
+        + height.to_bytes(4, "big")
+        + bytes(5 + extra)
+    )
+
+
+def test_about_embeds_a_png_logo(monkeypatch, tmp_path):
+    fake(monkeypatch, [("Version", "1.0.0")])
+    path = tmp_path / "logo.png"
+    path.write_bytes(_png())
+    assert about("casona-demo", logo=path)["logo"].startswith("data:image/png;base64,iVBORw0KGgo")
+
+
+@pytest.mark.parametrize("data", [b"<svg/>", _png(1024, 64), _png(extra=16 * 1024)])
+def test_about_refuses_a_logo_core_would_drop(monkeypatch, tmp_path, data):
+    fake(monkeypatch, [("Version", "1.0.0")])
+    path = tmp_path / "logo.png"
+    path.write_bytes(data)
+    with pytest.raises(ValueError):
+        about("casona-demo", logo=path)

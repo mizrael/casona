@@ -3,14 +3,15 @@ import { t } from '../i18n'
 import { pluginTitle, type Health } from '../integrations'
 import HealthText from './HealthText.vue'
 import Icon from './Icon.vue'
+import PluginMark from './PluginMark.vue'
 
-defineProps<{ id: string; tab: 'devices' | 'connections' | 'log' | 'about'; health?: Health; canAdd?: boolean }>()
+defineProps<{ id: string; tab: 'devices' | 'connections' | 'log' | 'about'; health?: Health; canAdd?: boolean; logo?: boolean }>()
 </script>
 
 <template>
   <header class="top integration-head">
     <RouterLink class="icon-btn" :to="{ name: 'integrations' }" :aria-label="t('common.back')"><Icon name="back" /></RouterLink>
-    <h1><span :class="['mono', id]" aria-hidden="true">{{ pluginTitle(id).charAt(0) }}</span>{{ pluginTitle(id) }}</h1>
+    <h1><PluginMark :id="id" :logo="logo" />{{ pluginTitle(id) }}</h1>
     <HealthText v-if="health" :health="health" />
     <slot />
     <RouterLink v-if="canAdd" class="btn" :to="{ name: 'plugin-setup', params: { id } }"><Icon name="plus" />{{ t('integrations.addConnection') }}</RouterLink>

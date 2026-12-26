@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import Icon from '../components/Icon.vue'
 import HealthText from '../components/HealthText.vue'
+import PluginMark from '../components/PluginMark.vue'
 import { t } from '../i18n'
 import { useInventory } from '../inventory'
 import { pluginTitle } from '../integrations'
@@ -26,7 +27,7 @@ onMounted(loadInstaller)
     <div v-if="loaded && plugins.length === 0" class="empty state"><strong>{{ t('integrations.empty') }}</strong></div>
     <section v-else-if="plugins.length" class="card list grid-list">
       <RouterLink v-for="p in plugins" :key="p.id" :class="['row', { off: !p.enabled }]" :to="{ name: 'integration', params: { id: p.id } }">
-        <span :class="['mono', p.id]" aria-hidden="true">{{ pluginTitle(p.id).charAt(0) }}</span>
+        <PluginMark :id="p.id" :logo="p.logo" />
         <span class="name">{{ pluginTitle(p.id) }}</span>
         <HealthText :health="pluginHealth(p)" />
         <span class="chev"><Icon name="next" /></span>

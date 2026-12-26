@@ -1,6 +1,7 @@
 # Web UI
 
 - UI design follows the `deslop-ui` skill linked from `AGENTS.md`; it replaced the old rules (graphics instead of text, icon-only states). Status shows only when it isn't OK, as words (`HealthText`); rows use words, not icon chains or `·` separators; no glows, gradients or pulses.
+- Integration logos (`PluginMark.vue`) load from `/api/v1/plugins/{id}/logo` only when `PluginInfo.logo` is set, on the Integrations list and integration header; elsewhere and on a load error the letter tile stays.
 - Automations list each one as a sentence (`automation.ts` `sentence`); bodies the wizard can't show read as their trigger and step count. Recognition is called Voice in the UI.
 
 - Vue 3 + TS + Vite in `web/`; core serves `CASONA_WEB` (image: `/web`) with `index.html` fallback, so the SPA is same-origin and keeps `script-src 'self'`. `/assets/*` are content-hashed and cached immutable (a missing asset is a 404, never `index.html`); `/api/*` is `no-store` (login and token secrets); the rest is `no-cache`.

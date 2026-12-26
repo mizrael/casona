@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -86,6 +87,7 @@ pub struct PluginInfo {
     pub license: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub homepage: Option<String>,
+    pub logo: bool,
 }
 
 pub struct SetupInput {
@@ -162,6 +164,7 @@ pub enum Input {
     Refresh(String),
     ReplaceDisabled(HashSet<String>, oneshot::Sender<()>),
     List(oneshot::Sender<Vec<PluginInfo>>),
+    Logo(String, oneshot::Sender<Option<Arc<[u8]>>>),
     Statuses(oneshot::Sender<HashMap<String, EntryStatus>>),
     Online(oneshot::Sender<Vec<String>>),
     Expired(String),
@@ -351,6 +354,12 @@ impl Plugins {
             return Vec::new();
         }
         rx.await.unwrap_or_default()
+    }
+
+    pub async fn logo(&self, plugin: &str) -> Option<Arc<[u8]>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Input::Logo(plugin.to_owned(), reply)).await.ok()?;
+        rx.await.ok().flatten()
     }
 
     pub async fn statuses(&self) -> HashMap<String, EntryStatus> {
@@ -563,6 +572,9 @@ impl Actor {
                 let _ = self.hub.send(Update::DisabledPlugins(self.disabled.clone())).await;
                 let _ = done.send(());
             }
+            Input::Logo(plugin, reply) => {
+                let _ = reply.send(self.plugins.get(&plugin).and_then(|p| p.about.logo.clone()));
+            }
             Input::List(reply) => {
                 let _ = reply.send(self.list());
             }
@@ -636,6 +648,7 @@ impl Actor {
                     author: about.author,
                     license: about.license,
                     homepage: about.homepage,
+                    logo: about.logo.is_some(),
                 }
             })
             .collect()
@@ -1098,7 +1111,7 @@ impl Actor {
         match parsed {
             Ok((mut m, setup, events)) => {
                 let (about, dropped) = about::about(&m);
-                (m.author, m.license, m.homepage) = (None, None, None);
+                (m.author, m.license, m.homepage, m.logo) = (None, None, None, None);
                 tracing::info!(
                     plugin,
                     version = about.version.as_deref().unwrap_or("?"),
@@ -2226,6 +2239,27 @@ mod tests {
             (logs[0].0.as_str(), logs[0].2, logs[0].3.as_str()),
             ("esp", LogLevel::Warning, "Manifest fields ignored: homepage")
         );
+    }
+
+    #[tokio::test]
+    async fn manifest_logo_is_kept_as_png_bytes() {
+        use base64::Engine;
+        let f = fixture().await;
+        f.plugins.sender().send(Input::Connected).await.unwrap();
+        let png = about::test_png(64, 64, 0);
+        let logo = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&png)
+        );
+        f.send(
+            "hub/plugins/esp/manifest",
+            json!({"version": "1.0.0", "setup": {"type": "object"}, "logo": logo}),
+        )
+        .await;
+        f.settle().await;
+        assert!(f.plugins.list().await[0].logo);
+        assert_eq!(f.plugins.logo("esp").await.as_deref(), Some(&png[..]));
+        assert_eq!(f.plugins.logo("other").await, None);
     }
 
     #[tokio::test]

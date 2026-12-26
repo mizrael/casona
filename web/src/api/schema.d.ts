@@ -740,6 +740,22 @@ export interface paths {
         patch: operations["patch_plugin"];
         trace?: never;
     };
+    "/plugins/{id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["plugin_logo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins/{id}/reinstall": {
         parameters: {
             query?: never;
@@ -1536,6 +1552,7 @@ export interface components {
             homepage?: string | null;
             id: string;
             license?: string | null;
+            logo: boolean;
             oauth_portal?: string | null;
             online: boolean;
             setup: Record<string, unknown>;
@@ -3738,6 +3755,33 @@ export interface operations {
                 content?: never;
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    plugin_logo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": number[];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

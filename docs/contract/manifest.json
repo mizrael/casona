@@ -53,6 +53,13 @@
         "null"
       ],
       "maxLength": 256
+    },
+    "logo": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 22000
     }
   },
   "required": [

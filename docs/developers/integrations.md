@@ -58,8 +58,9 @@ The web app draws the form from the schema, keeping property order. Use `title` 
 | `author` | 1-64 visible characters |
 | `license` | SPDX expression, at most 64 characters (letters, digits, `.+()-` and spaces) |
 | `homepage` | `https://` URL, at most 256 bytes, with no user name, query or fragment |
+| `logo` | `data:image/png;base64,` PNG, at most 16 KiB and 512 × 512 pixels; shown next to the integration's name instead of its letter |
 
-Casona ignores a field that breaks a rule, logs a warning and keeps the rest of the manifest. Versions longer than 32 characters are cut. These fields need a Casona release newer than 0.1.8: older ones refuse the whole manifest.
+Casona ignores a field that breaks a rule, logs a warning and keeps the rest of the manifest. Versions longer than 32 characters are cut. These fields need a Casona release newer than 0.1.8, and `logo` one newer than 0.1.11: older ones refuse the whole manifest.
 
 To fill them from your package metadata, use `about`. Python reads the installed distribution (`Version`, `Author` or the name in `Author-email`, `License-Expression`, `Project-URL: Homepage`):
 
@@ -77,7 +78,7 @@ import { about } from 'casona-plugin'
 const manifest = { ...about(new URL('../../package.json', import.meta.url)), setup: {...} }
 ```
 
-Both throw at startup when a field breaks a rule.
+Both take a PNG file as an optional second argument and embed it as `logo`: `about("casona-acme", logo=Path(__file__).with_name("logo.png"))` or `about(pkgUrl, new URL('../logo.png', import.meta.url))`. Both throw at startup when a field breaks a rule.
 
 ## Kinds
 

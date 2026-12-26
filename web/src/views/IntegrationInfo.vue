@@ -47,7 +47,7 @@ const about = computed(() => !!(plugin.value?.author || plugin.value?.license ||
 
 <template>
   <main class="app">
-    <IntegrationHeader :id="id" tab="about" />
+    <IntegrationHeader :id="id" tab="about" :logo="plugin?.logo" />
     <section v-if="plugin" class="card list">
       <div class="row">
         <span class="name">{{ t('info.use', { name: pluginTitle(id) }) }}</span>

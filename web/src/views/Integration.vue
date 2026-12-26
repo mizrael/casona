@@ -41,7 +41,7 @@ onMounted(async () => {
 
 <template>
   <main class="app">
-    <IntegrationHeader :id="id" :tab="tab" :health="plugin && pluginHealth(plugin)" :can-add="plugin?.online && plugin.enabled">
+    <IntegrationHeader :id="id" :tab="tab" :logo="plugin?.logo" :health="plugin && pluginHealth(plugin)" :can-add="plugin?.online && plugin.enabled">
       <RouterLink v-if="update" class="btn secondary" :to="{ name: 'integration-install', params: { flow: update } }">{{ t('install.update') }}</RouterLink>
     </IntegrationHeader>
     <section v-if="tab === 'connections'" class="card list">
