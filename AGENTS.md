@@ -5,6 +5,7 @@ Casona is a self-hosted home automation hub: Rust core, Vue web app, Python and 
 - [Contributing](CONTRIBUTING.md): tests, checks, dependencies, commit sign-off.
 - [Developers](docs/developers/README.md): build, test and run each part, with simulated devices.
 - [Architecture notes](docs/notes/README.md): read the ones for the area you change.
+- [`deslop-ui` skill](https://github.com/gwevans/skills/blob/bccaa78faec6bbc4ea8eb2b726323bed6b570739/skills/deslop-ui/SKILL.md): use it when building, changing or reviewing UI in `web/`. Casona's own rules, such as the [web notes](docs/notes/web.md), win on conflict.
 - [CI](.github/workflows/ci.yml): lint, test and audit commands per area. Run the ones for what you changed.
 
 ## Always
