@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { DAY, chart, type Point } from '../history'
 import { t } from '../i18n'
 import { number } from '../kinds'
-import Icon from './Icon.vue'
 
 export interface Series {
   points: Point[]
@@ -31,9 +30,9 @@ const summary = computed(() =>
       <polyline v-for="(l, i) in lines" :key="l.s.label + i" :class="['line', `l${series.indexOf(l.s) + 1}`]" :points="l.g!.line" />
     </svg>
     <div v-if="single" class="split minmax">
-      <span class="pill"><Icon name="minus" />{{ number(single.min) }}{{ series[0].unit }}</span>
-      <span class="pill"><Icon name="plus" />{{ number(single.max) }}{{ series[0].unit }}</span>
+      <span>{{ t('chart.low', { value: `${number(single.min)}${series[0].unit}` }) }}</span>
+      <span class="high">{{ t('chart.high', { value: `${number(single.max)}${series[0].unit}` }) }}</span>
     </div>
   </div>
-  <div v-else class="empty small" role="img" :aria-label="summary"><Icon name="chart" /></div>
+  <p v-else class="muted-line">{{ t('chart.empty') }}</p>
 </template>

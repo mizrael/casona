@@ -72,6 +72,13 @@ describe('camera live view', () => {
     expect(devicePatch(original, draft)).toEqual({ always_on: true })
   })
 
+  it('sends enabled only when Use this device changes', () => {
+    const original = device('c', 1)
+    const draft = deviceDraft(original)
+    draft.enabled = !original.enabled
+    expect(devicePatch(original, draft)).toEqual({ enabled: !original.enabled })
+  })
+
   it('plays always-on cameras by themselves and on-demand ones on tap', () => {
     const cam = entity('c', 'cam', 'camera', null)
     const list = [entity('c', 'privacy', 'switch', false), cam]

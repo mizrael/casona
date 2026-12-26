@@ -53,7 +53,7 @@ const LABELS: Record<Setpoint, Key> = { heat: 'thermostat.heatTo', cool: 'thermo
   <section :class="compact ? 'tstat' : 'card hero'" :aria-label="t('thermostat.title')">
     <div :class="compact ? 'big' : 'now'">{{ number(state?.current) }}<small>{{ unit }}</small></div>
     <div v-for="s in shown" :key="s" class="setpoint">
-      <span :class="['target', s]"><Icon :name="s === 'heat' ? 'flame' : 'snow'" /><span class="sr">{{ t(LABELS[s]) }}</span></span>
+      <span :class="['target', s]">{{ t(LABELS[s]) }}</span>
       <Stepper :model-value="draft[s]" :step="step" unit="°" :label="t(LABELS[s])" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
     </div>
     <div class="seg mode" role="group" :aria-label="t('thermostat.mode')">

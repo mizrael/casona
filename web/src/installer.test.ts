@@ -82,6 +82,8 @@ describe('integration info', () => {
         { path: '/integrations/:id/info', name: 'integration-info', component: IntegrationInfo },
         { path: '/integrations/:id', name: 'integration', component: IntegrationInfo },
         { path: '/integrations/:id/uninstall', name: 'integration-uninstall', component: IntegrationInfo },
+        { path: '/integrations', name: 'integrations', component: IntegrationInfo },
+        { path: '/integrations/:id/setup', name: 'plugin-setup', component: IntegrationInfo },
       ],
     })
     await router.push('/integrations/acme/info')

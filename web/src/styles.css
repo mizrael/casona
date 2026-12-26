@@ -610,3 +610,22 @@ a.card.row + a.card.row, a.card.row + section.card { margin-top: 12px; }
 .grid-list { display: grid; column-gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
 .found-card .btn { min-height: 44px; padding: 0 20px; font-size: 16px; }
 .top .btn.secondary { background: var(--card); border: 0; box-shadow: inset 0 0 0 2px var(--line); }
+.integration-head h1 { min-width: 0; }
+.integration-head .btn { flex: none; }
+.integration-tabs { margin-bottom: 16px; }
+@media (min-width: 900px) { .integration-tabs { max-width: 560px; } }
+@media (max-width: 899px) { .integration-head { flex-wrap: wrap; } .integration-head > .btn { order: 9; flex: 1 1 100%; } }
+.muted-line { color: var(--muted); padding: 8px 12px; margin: 0; }
+.entity-main { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 900px) { .entity-main.pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); } }
+.entity-main h3 { color: var(--ink); font-size: 17px; }
+.entity-main .now { font-size: 64px; margin: 0 0 12px; }
+.device-buttons { margin-top: 16px; }
+.device-header .btn { flex: none; }
+.reads button { align-items: flex-start; padding: 8px 16px; font-size: 20px; text-align: left; }
+.reads button span { font-size: 14px; font-weight: 600; color: var(--muted); }
+.reads { margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; }
+.off-blank { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 16px; min-height: 0; color: var(--ink); }
+.minmax { color: var(--muted); font-size: 14px; font-weight: 600; }
+.minmax .high { text-align: right; }
+.chart .area { fill: none; }

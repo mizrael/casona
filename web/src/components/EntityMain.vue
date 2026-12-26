@@ -4,8 +4,8 @@ import type { Entity, Event } from '../api/client'
 import { command } from '../commands'
 import { streamsAlways } from '../devices'
 import { clock, numericPoints, segments, type Change } from '../history'
-import { t } from '../i18n'
-import { current, deviceEntities, entityIcon, formatState, number, shortUnit } from '../kinds'
+import { t, type Key } from '../i18n'
+import { current, deviceEntities, formatState, number, shortUnit } from '../kinds'
 import { live } from '../live'
 import type { IconName } from '../icons'
 import CameraView from './CameraView.vue'
@@ -17,6 +17,7 @@ import Thermostat from './Thermostat.vue'
 import Timeline from './Timeline.vue'
 
 const props = defineProps<{ entity: Entity; control: boolean; changes: Change[]; events: Event[]; now: number }>()
+const history = computed(() => !props.control || props.entity.kind === 'thermostat' || props.entity.kind === 'switch')
 const busy = ref(false)
 const alwaysOn = computed(() => {
   const device = live.devices.get(props.entity.device)
@@ -40,6 +41,12 @@ const presses = computed(() =>
     .reverse(),
 )
 
+function sourceLabel(source: string): Key {
+  if (source.startsWith('user:')) return 'device.byPerson'
+  if (source.startsWith('automation:')) return 'device.byAutomation'
+  return 'device.byDevice'
+}
+
 function sourceIcon(source: string): IconName {
   if (source.startsWith('user:')) return 'user'
   if (source.startsWith('automation:')) return 'zap'
@@ -54,7 +61,7 @@ async function run(name: string) {
 </script>
 
 <template>
-  <div :class="{ 'off-line': !entity.available }">
+  <div :class="['entity-main', { pair: control && history, 'off-line': !entity.available }]">
     <Thermostat v-if="control && entity.kind === 'thermostat'" :entity="entity" />
     <MediaPlayer v-else-if="control && entity.kind === 'media_player'" :entity="entity" />
     <Dimmer v-else-if="control && entity.kind === 'dimmer'" :entity="entity" />
@@ -85,30 +92,26 @@ async function run(name: string) {
         </li>
       </ul>
     </section>
-    <section v-else class="card" :aria-label="entity.name">
-      <h3><Icon name="clock" />24 h</h3>
-      <Chart
-        v-if="entity.kind === 'sensor' || entity.kind === 'thermostat'"
-        :series="[{ points, unit, label: entity.name }]"
-        :now="now"
-      />
+    <section v-if="history && entity.kind !== 'camera'" class="card" :aria-label="entity.name">
+      <h3>{{ t('device.last24') }}</h3>
+      <template v-if="entity.kind === 'sensor' || entity.kind === 'thermostat'">
+        <p v-if="!control" class="now">{{ formatState(entity) }}</p>
+        <Chart :series="[{ points, unit, label: entity.name }]" :now="now" />
+      </template>
       <template v-else-if="entity.kind === 'binary' || entity.kind === 'switch'">
-        <div class="hero-mini">
-          <span :class="['pill', 'state', entity.state === true ? 'hot' : 'ok']"><Icon :name="entityIcon(entity)" />{{ formatState(entity) }}</span>
-        </div>
+        <p v-if="!control" class="now">{{ formatState(entity) }}</p>
         <Timeline :segments="bars" :label="entity.name" />
         <ul class="events">
           <li v-for="c in recent" :key="c.t">
-            <span :class="['pill', { hot: c.state === true, ok: c.state === false }]">{{ c.state === true ? t('common.on') : c.state === false ? t('common.off') : '–' }}</span>
-            <span v-if="c.source" class="by"><Icon :name="sourceIcon(c.source)" /></span>
+            <span>{{ c.state === true ? t('common.on') : c.state === false ? t('common.off') : '–' }}</span>
+            <span v-if="c.source" class="by" :title="t(sourceLabel(c.source))"><Icon :name="sourceIcon(c.source)" /></span>
             <time>{{ clock(c.t) }}</time>
           </li>
         </ul>
       </template>
       <ul v-else-if="entity.kind === 'button'" class="events">
         <li v-for="e in presses" :key="e.id">
-          <span class="ico on"><Icon name="bell" /></span>
-          <span class="by"><Icon :name="sourceIcon(e.source)" /></span>
+          <span class="by" :title="t(sourceLabel(e.source))"><Icon :name="sourceIcon(e.source)" /></span>
           <time>{{ clock(e.time) }}</time>
         </li>
       </ul>

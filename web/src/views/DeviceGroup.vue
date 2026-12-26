@@ -20,7 +20,7 @@ const id = computed(() => String(route.params.entry))
 const { plugins, entries, loaded, devicesOf, health } = useInventory()
 const entry = computed(() => entries.value.find((e) => e.id === id.value))
 const connections = computed(() => entry.value
-  ? { name: 'integration', params: { id: entry.value.plugin }, query: { connections: '1' } }
+  ? { name: 'integration', params: { id: entry.value.plugin }, query: { tab: 'connections' } }
   : { name: 'integrations' })
 usePageTitle(() => entry.value?.title)
 const state = computed(() => (entry.value ? health(entry.value) : 'idle'))

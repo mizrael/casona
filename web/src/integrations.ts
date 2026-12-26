@@ -1,4 +1,4 @@
-import type { Device, EntryInfo, Entity, LogLevel, PluginInfo } from './api/client'
+import type { Device, EntryInfo, LogLevel, PluginInfo } from './api/client'
 import { locale, t, type Key } from './i18n'
 import type { IconName } from './icons'
 
@@ -31,13 +31,6 @@ export function pluginHealth(plugin: PluginInfo, entries: Health[]): Health {
   if (!plugin.enabled) return 'off'
   if (!plugin.online) return 'idle'
   return entries.includes('bad') ? 'bad' : 'ok'
-}
-
-export function groupIcon(entities: Entity[]): IconName {
-  if (entities.some((e) => e.kind === 'thermostat')) return 'flame'
-  if (entities.some((e) => e.kind === 'camera')) return 'video'
-  if (entities.some((e) => e.kind === 'media_player')) return 'music'
-  return 'cpu'
 }
 
 export function logTime(ms: number, now = new Date()): string {
