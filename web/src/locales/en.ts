@@ -634,4 +634,7 @@ export const en = {
   'chart.low': "Low {value}",
   'chart.high': "High {value}",
   'chart.empty': "No readings in the last 24 hours",
+  'home.to': "to {value}",
+  'home.empty': "Add widgets to choose what this dashboard shows.",
+  'home.offAt': "Off",
 }

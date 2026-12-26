@@ -58,7 +58,7 @@ function typeCommand() {
 </script>
 
 <template>
-  <button class="btn fab mic-fab" type="button" :aria-label="mic.available ? t('voice.hold') : t('logs.command')" aria-haspopup="dialog" :disabled="!!busy" v-on="mic.press" @click="!$event.detail && !mic.holding && !busy && open()">
+  <button class="mic-btn" type="button" :aria-label="mic.available ? t('voice.hold') : t('logs.command')" aria-haspopup="dialog" :disabled="!!busy" v-on="mic.press" @click="!$event.detail && !mic.holding && !busy && open()">
     <Icon :name="mic.available ? 'mic' : 'micoff'" size="lg" />
   </button>
   <dialog ref="sheet" class="sheet" :aria-label="t('voice.title')" @cancel.prevent="close">
@@ -108,12 +108,6 @@ function typeCommand() {
 </template>
 
 <style scoped>
-.mic-fab { touch-action: none; user-select: none; -webkit-touch-callout: none; }
-.mic-fab { width: 72px; height: 72px; background: var(--ink); }
-@media (max-width: 899px) {
-  .mic-fab { left: 50%; transform: translateX(-50%); }
-  .solo .mic-fab { bottom: 20px; }
-}
 .sheet { width: 100%; max-width: 560px; max-height: 95dvh; margin: auto auto 0; border: 0; border-radius: 28px 28px 0 0; color: var(--ink); padding: 20px 20px max(40px, env(safe-area-inset-bottom)); overflow-wrap: anywhere; }
 .sheet::backdrop { background: #f6f2eca6; backdrop-filter: blur(2px); }
 @media (min-width: 900px) {

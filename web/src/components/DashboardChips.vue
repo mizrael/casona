@@ -2,7 +2,6 @@
 import { nextTick, ref, watch } from 'vue'
 import { t } from '../i18n'
 import { others } from '../layout'
-import Icon from './Icon.vue'
 
 const props = defineProps<{ current: number | null }>()
 const nav = ref<HTMLElement>()
@@ -19,7 +18,7 @@ watch(
 
 <template>
   <nav ref="nav" class="dchips" :aria-label="t('nav.dashboards')">
-    <RouterLink :to="{ name: 'home' }" :aria-current="current === null ? 'page' : undefined"><Icon name="house" />{{ t('title.home') }}</RouterLink>
+    <RouterLink :to="{ name: 'home' }" :aria-current="current === null ? 'page' : undefined">{{ t('title.home') }}</RouterLink>
     <RouterLink
       v-for="d in others()"
       :key="d.id"

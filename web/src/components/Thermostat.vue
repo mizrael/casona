@@ -7,7 +7,7 @@ import { MODE_ICONS, MODE_LABELS, number, shownSetpoints, supportedModes, type M
 import Icon from './Icon.vue'
 import Stepper from './Stepper.vue'
 
-const props = defineProps<{ entity: Entity; compact?: boolean }>()
+const props = defineProps<{ entity: Entity; compact?: boolean; hero?: boolean }>()
 const state = computed(() => props.entity.state as Thermostat | null)
 const unit = computed(() => state.value?.unit ?? '°C')
 const mode = computed<Mode>(() => state.value?.mode ?? 'off')
@@ -50,13 +50,14 @@ const LABELS: Record<Setpoint, Key> = { heat: 'thermostat.heatTo', cool: 'thermo
 </script>
 
 <template>
-  <section :class="compact ? 'tstat' : 'card hero'" :aria-label="t('thermostat.title')">
-    <div :class="compact ? 'big' : 'now'">{{ number(state?.current) }}<small>{{ unit }}</small></div>
+  <section :class="hero ? 'tstat-hero' : compact ? 'tstat' : 'card hero'" :aria-label="t('thermostat.title')">
+    <div :class="compact || hero ? 'big' : 'now'">{{ number(state?.current) }}<small v-if="!hero">{{ unit }}</small><template v-else>°</template></div>
+    <span v-if="hero && !shown.length" class="target">{{ t(MODE_LABELS[mode]) }}</span>
     <div v-for="s in shown" :key="s" class="setpoint">
       <span :class="['target', s]">{{ t(LABELS[s]) }}</span>
       <Stepper :model-value="draft[s]" :step="step" unit="°" :label="t(LABELS[s])" :color="COLORS[s]" @update:model-value="setpoint(s, $event)" />
     </div>
-    <div class="seg mode" role="group" :aria-label="t('thermostat.mode')">
+    <div v-if="!hero" class="seg mode" role="group" :aria-label="t('thermostat.mode')">
       <button
         v-for="m in modes"
         :key="m"

@@ -636,4 +636,7 @@ export const it: Record<keyof typeof en, string> = {
   'chart.low': "Minima {value}",
   'chart.high': "Massima {value}",
   'chart.empty': "Nessuna lettura nelle ultime 24 ore",
+  'home.to': "a {value}",
+  'home.empty': "Aggiungi widget per scegliere cosa mostra questa dashboard.",
+  'home.offAt': "Spento",
 }
