@@ -1302,9 +1302,9 @@ pycryptodome==4.7.0 \
     --hash=sha256:dbe44790ea13c3aa128ae095c6a878a7d3a32a2e55e9535f6b66785b269810d5 \
     --hash=sha256:eeebfc9b0b2517999c7fcc9c86ebf7fedb89ead5b6be151f29e7feb92d1a385d
     # via pytapo
-pytapo==3.4.45 \
-    --hash=sha256:8f145ee5202abf274a505e551295a02911a6b8f170d3c18c5fef91a943aac8a6 \
-    --hash=sha256:aa2e99768fd1706d39648c425e39e58319044cf7a3794058e72b4f0ea19ba27c
+pytapo==3.4.46 \
+    --hash=sha256:35f8bcce9e91418546889d65ef51aac1440a8684f61fb9f992ac8ce2b99c07fb \
+    --hash=sha256:4644262c2cff0f65901eab5a90a2405b1bf128d01433ccdaee64d2f211d4ebbe
     # via -r tapo/requirements.in
 python-kasa==0.13.0 \
     --hash=sha256:26d97e6ff2491ff299a19064155729c21949169ce0487d77c8b5d7965de4d92a \
@@ -1483,7 +1483,7 @@ yarl==1.25.1 \
     # via
     #   aiohttp
     #   onvif-zeep-async
-zeep==4.3.3 \
+zeep[async]==4.3.3 \
     --hash=sha256:5adfae35582848819f8bb97b6ea9f1a34a2d4851a539f830e14dbab09961dd18 \
     --hash=sha256:99d5059f92f721020998695fd9c85289ccb03ec5a2398ad49c6dbe43f19cfb94
     # via onvif-zeep-async
