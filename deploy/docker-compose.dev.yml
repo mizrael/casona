@@ -7,13 +7,13 @@ x-announce: &announce
 
 services:
   sim-node:
-    image: ghcr.io/esphome/esphome:2026.12.2@sha256:fdb7390acb8882e11648b96b1fb40c0dff3955ae49ff3c589e111bec717ca122
+    image: ghcr.io/esphome/esphome:2026.12.3@sha256:ea612bdd139049795a2198cf11535867a393342de2e4c131d3d776be808cfa22
     command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "run", "node.yaml", "--no-logs"]
     volumes: [../plugins/esphome/dev:/config]
     networks: [bus]
 
   sim-node-2:
-    image: ghcr.io/esphome/esphome:2026.12.2@sha256:fdb7390acb8882e11648b96b1fb40c0dff3955ae49ff3c589e111bec717ca122
+    image: ghcr.io/esphome/esphome:2026.12.3@sha256:ea612bdd139049795a2198cf11535867a393342de2e4c131d3d776be808cfa22
     command: ["-s", "api_key", "${SIM_NODE_KEY:?set SIM_NODE_KEY}", "-s", "name", "sim-node-2", "-s", "friendly_name", "Sim Node 2",
       "-s", "mac", "00:00:5e:00:53:7a", "-s", "base_temp", "18", "run", "node.yaml", "--no-logs"]
     volumes: [../plugins/esphome/dev:/config]
@@ -61,7 +61,7 @@ services:
         ipv4_address: 172.31.250.10
 
   sim-camera-rtsp:
-    image: bluenviron/mediamtx:1.22.1-ffmpeg@sha256:60dfca38d79bdf40b608011396ef4f0ed8435c8d5419d99776dee0d0964d180e
+    image: bluenviron/mediamtx:1.23.0-ffmpeg@sha256:5eaaa67d61e2202458684c8b7da2c4f91f9536970a69db37858b3044a8b016d0
     network_mode: service:sim-camera
     environment:
       MTX_AUTHINTERNALUSERS_1_PASS: ${SIM_CAMERA_PASSWORD:?set SIM_CAMERA_PASSWORD}
