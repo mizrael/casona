@@ -25,6 +25,7 @@
 - Two looping scan jobs, not one per image: each Grype run re-downloads its DB.
 - Images: every `FROM` and third-party compose `image:` is pinned by tag and digest. First-party services set `pull_policy: build`, so compose builds from the pinned Dockerfiles instead of pulling the mutable `ghcr.io/mizrael/*` tags. Bump with `docker buildx imagetools inspect <image:tag>`.
 - Fuzzing: cargo-fuzz targets in `core/fuzz` (backup open and import, plugin manifest, plugin MQTT messages) run under ClusterFuzzLite (`fuzz.yml`): 10 min on PRs touching core, 1 h weekly. Its lock is audited and Dependabot-tracked.
+- Dependabot bumps that edit `core/Cargo.toml` leave `core/fuzz/Cargo.lock` stale, so `fuzz` fails at `cargo fetch --locked`. Supersede them with `cargo update -p <crate>` run in `core/fuzz`.
 - The fuzz image pins base-builder-rust by digest but installs a dated nightly, since the bundled 2025 one is older than sqlx's MSRV; bump both together. The ClusterFuzzLite actions run their own `:v1` images, which the SHA pin doesn't cover. `third-party-image` skips this build-only image.
 - `build.sh` replaces OSS-Fuzz's sanitizer `CFLAGS`, so C code (SQLite, aws-lc) builds uninstrumented: `cc` applies `CFLAGS` to host builds too, and the instrumented SQLite in the sqlx-macros proc macro fails to load (`__sancov_lowest_stack`). The fuzzed code is Rust.
 - Actions are pinned to commit SHAs of their latest release; dtolnay/rust-toolchain is pinned to its `stable` branch head. `persist-credentials: false` on checkout.
